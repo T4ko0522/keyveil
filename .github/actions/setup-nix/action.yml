@@ -1,0 +1,21 @@
+name: Set up Nix
+description: Install Nix and optionally share the development tools through the Nix store cache.
+inputs:
+  cache:
+    description: Use "prepare" to populate the cache, "restore" to read it, or "off" to skip it.
+    default: restore
+runs:
+  using: composite
+  steps:
+    - uses: nixbuild/nix-quick-install-action@v36
+    - uses: nix-community/cache-nix-action@v7.0.2
+      if: inputs.cache != 'off'
+      with:
+        primary-key: nix-dev-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', '.github/actions/setup-nix/action.yml') }}
+        save: ${{ inputs.cache == 'prepare' }}
+    - name: Prepare development shell and formatter
+      if: inputs.cache == 'prepare'
+      shell: bash
+      run: |
+        nix develop -c true
+        nix build --no-link .#formatter.x86_64-linux

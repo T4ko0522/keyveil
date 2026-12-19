@@ -2,18 +2,62 @@ name: Rust and Nix
 on: [push, pull_request]
 permissions:
   contents: read
+
 jobs:
-  check:
+  prepare:
+    name: Prepare Nix tools
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
-      - run: nix fmt -- --ci
-      - run: nix develop -c deadnix --fail .
-      - run: nix develop -c cargo fmt --all --check
-      - run: nix develop -c cargo fmt --all --manifest-path poc/Cargo.toml --check
-      - run: nix develop -c cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: nix develop -c cargo clippy --locked --manifest-path poc/Cargo.toml --workspace --all-targets -- -D warnings
-      - run: nix develop -c cargo test --locked --workspace --all-features
-      - run: nix develop -c cargo test --locked --manifest-path poc/Cargo.toml --workspace
+      - uses: ./.github/actions/setup-nix
+        with:
+          cache: prepare
+
+  format:
+    name: ${{ matrix.name }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Nix and Markdown formatting
+            command: nix fmt -- --ci
+          - name: deadnix
+            command: nix develop -c deadnix --fail .
+          - name: Rust formatting (Keyveil)
+            command: nix develop -c cargo fmt --all --check
+          - name: Rust formatting (PoC)
+            command: nix develop -c cargo fmt --all --manifest-path poc/Cargo.toml --check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-nix
+      - run: ${{ matrix.command }}
+
+  rust:
+    name: Rust (${{ matrix.workspace }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - workspace: Keyveil
+            args: --all-features
+          - workspace: PoC
+            args: --manifest-path poc/Cargo.toml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-nix
+      - run: nix develop -c cargo clippy --locked --workspace --all-targets ${{ matrix.args }} -- -D warnings
+      - run: nix develop -c cargo test --locked --workspace ${{ matrix.args }}
+
+  preview:
+    name: Nix preview
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-nix
+        with:
+          cache: 'off'
       - run: nix build .#preview

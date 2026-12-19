@@ -24,7 +24,7 @@ scene は touch、check、agent、secret、confirm、collapsed、countdown、run
 
 詳細の `+` を選択した場合だけ本文でスクロールを受け付ける。本文は折り返す。秘密入力は Rune SecretInput を使用し、折りたたみと閉じる操作で消去する。送信アダプターは実装しない。
 
-ネイティブ設定は上辺中央、余白 0、幅 644、部分入力、on-demand キーボード。入力透過、複数出力、実表示完了、フォーカス解除は実機未検証。指紋からチェックへはクロスフェードを適用する。プレビューの成功表示は模擬状態のみ。
+ネイティブ設定は上辺中央、余白 0、幅 644、部分入力、on-demand キーボード。設定の `[overlay]` で `output` に出力名を指定できる。未設定・未接続時はコンポジターに配置を委ね、指定先の再接続で [表示を戻す](../poc/p02-layer-shell/implementation.md)。指紋からチェックへはクロスフェードを適用する。プレビューの成功表示は模擬状態のみ。
 
 連続フレームで [指紋からチェック](assets/keyveil-touch-strip.png)、[カウントダウン](assets/keyveil-countdown-strip.png)、[経過時間](assets/keyveil-running-strip.png)、[成功後の非表示](assets/keyveil-success-strip.png) を視覚確認した。
 

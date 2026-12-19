@@ -16,6 +16,7 @@ pub(super) fn accent(s: &OverlayState) -> Color {
 
 pub(super) fn control(button: El, animate: bool) -> El {
     let button = button
+        .hit()
         .radius(10.)
         .hover_fill(Color::WHITE.alpha(0.09))
         .press_fill(Color::WHITE.alpha(0.17));

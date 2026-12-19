@@ -68,7 +68,7 @@ fn command_block(s: &OverlayState, animate: bool) -> (El, f32) {
         .fill(Color::srgb(0x202020))
         .color(Color::WHITE)
         .child(if expanded {
-            region.scroll(rune::ScrollSpec::default())
+            region.hit().scroll(rune::ScrollSpec::default())
         } else {
             region.center()
         });
@@ -226,7 +226,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .h(if code.is_some() { 80. } else { 104. })
                 .child(content);
             body = body.child(if s.details_open {
-                region.scroll(rune::ScrollSpec::default())
+                region.hit().scroll(rune::ScrollSpec::default())
             } else {
                 region.clip_soft(0.)
             });
@@ -256,6 +256,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     .child(
                         rune::secret_input(&s.secret, rune::TextStyle::new(16., 400.))
                             .key("secret")
+                            .hit()
                             .w_full()
                             .h(32.)
                             .on_secret_edit(|s: &mut OverlayState| &mut s.secret),

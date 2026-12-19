@@ -12,7 +12,7 @@ logind の対象セッションで Lock、LockedHint、Active の変更を購読
 
 タッチの純粋関数は要求 ID が一致する明示的な Confirmed イベントだけを認める。待機終了を成功・タッチへ変換しない。`WaitingFile` は inotify による待機ファイルの開閉監視を提供する。開閉を Waiting/Ended に変換し、削除・移動・監視喪失はエラーとする。設定の `[touch] waiting_file` に指定したファイルだけを監視し、同じインストール先の `keyveil notify` を起動する。通知の引数や標準入力に公開文脈・秘密は渡さない。閉じる・ロック・観測喪失で標準入力を閉じ、500 ms で終了しなければ停止する。監視開始前から開いているファイルは検出できない。本人所有の通常ファイルに加え、`/run/user/<UID>/pam-u2f-authpending` に限り、root 所有でグループ・その他に書き込み権限のない通常ファイルも許可する。外部から送信されたイベントの認証機能も提供しない。
 
-systemd と Home Manager は定義のみ。ホストへの導入・有効化は行っていない。配布用パッケージ内の CLI、daemon、unit、Skill の配置を確認した。
+systemd と Home Manager は定義のみ。ホストへの導入・有効化は行っていない。配布用 unit と Home Manager は同じパッケージ内の keyveild を絶対パスで指定する。
 
 ## 状態購読と設定
 

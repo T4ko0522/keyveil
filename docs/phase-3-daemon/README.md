@@ -7,3 +7,5 @@ Unix ソケット、表示権管理、クライアント、systemd user service 
 隔離した D-Bus で[短時間のロックとスリープの失効](../poc/p12-session-lock/implementation.md)を確認。状態購読、設定検証と再読み込みを隔離した CLI とデーモンで確認した。通知の送信・取消と失敗後の再試行は模擬検証。実機での通知消去は未確認。
 
 `nix develop -c cargo run --offline --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin notifications -- target/debug/keyveild` で、一時 D-Bus の模擬通知サーバーと実 daemon を接続。待機 1 秒後の送信、終了時と reload による無効化時の同一 ID の取消、子プロセスの回収を確認した。実デスクトップへの送信は行っていない。
+
+[配布用 unit の起動パス #25](https://github.com/T4ko0522/keyveil/issues/25) を修正。開発版 keyveild をビルド後、`nix develop -c cargo test --offline --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --test unit -- --ignored` で配布処理の unit 部分を一時ディレクトリに適用し、絶対パスと systemd-analyze の検証が通った。ホストへの導入・起動は行っていない。

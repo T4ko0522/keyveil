@@ -61,6 +61,7 @@ rustPlatform.buildRustPackage {
     install -Dm644 integrations/opencode/keyveil.js "$out/share/keyveil/integrations/opencode/keyveil.js"
     install -Dm644 skills/keyveil-sudo/SKILL.md "$out/share/keyveil/skills/keyveil-sudo/SKILL.md"
     install -Dm644 systemd/keyveild.service "$out/lib/systemd/user/keyveild.service"
+    sed -i "s|^ExecStart=keyveild$|ExecStart=$out/bin/keyveild|" "$out/lib/systemd/user/keyveild.service"
   '';
   meta.mainProgram = if preview then "keyveil-preview" else "keyveil";
 }

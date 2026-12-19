@@ -38,11 +38,13 @@ fn keyboard(socket: &Path, root: &Path) -> (Connection, Keyboard) {
     (conn, device)
 }
 
-enum Action {
-    Focus,
-    Revoke,
+#[path = "focus.rs"]
+mod focus;
+enum Lease {
+    Mock(mpsc::Sender<()>, thread::JoinHandle<()>),
+    Daemon(focus::Fixture),
 }
-fn lease(root: &Path) -> (mpsc::Sender<Action>, thread::JoinHandle<()>) {
+fn lease(root: &Path) -> (mpsc::Sender<()>, thread::JoinHandle<()>) {
     let listener = UnixListener::bind(root.join("keyveil/daemon.sock")).unwrap();
     let (tx, rx) = mpsc::channel();
     let task = thread::spawn(move || {
@@ -64,13 +66,9 @@ fn lease(root: &Path) -> (mpsc::Sender<Action>, thread::JoinHandle<()>) {
         };
         let mut revoked = false;
         loop {
-            let reply = if let Ok(command) = rx.try_recv() {
-                if matches!(command, Action::Focus) {
-                    Event::Focus { id: id.clone() }
-                } else {
-                    revoked = true;
-                    Event::Revoked { id: id.clone() }
-                }
+            let reply = if rx.try_recv().is_ok() {
+                revoked = true;
+                Event::Revoked { id: id.clone() }
             } else {
                 Event::Granted { id: id.clone() }
             };
@@ -96,7 +94,19 @@ pub(super) fn exercise(
     msg: impl Fn(&str),
 ) {
     let (conn, kb) = keyboard(socket, root);
-    let (action, server) = lease(root);
+    let owner = match env::args().nth(3).as_deref() {
+        None => {
+            let (tx, server) = lease(root);
+            Lease::Mock(tx, server)
+        }
+        Some(mode @ ("--focus" | "--sleep")) => Lease::Daemon(focus::Fixture::start(
+            root,
+            &askpass,
+            &client,
+            mode == "--sleep",
+        )),
+        _ => panic!("expected --focus or --sleep"),
+    };
     let mut dialog = Process(
         askpass
             .arg("Fixture")
@@ -163,12 +173,12 @@ pub(super) fn exercise(
         (n.1 > 30).then_some(n)
     });
     let initial_layout = layout();
-    if env::args().nth(3).as_deref() == Some("--focus") {
+    if let Lease::Daemon(live) = &owner {
         // Wait for the initial surface creation and post-presentation key policy.
         let next = || events.recv_timeout(Duration::from_secs(3)).unwrap();
         assert_eq!(next(), "on-demand");
         assert_eq!(next(), "on-demand");
-        action.send(Action::Focus).unwrap();
+        live.focus(&client);
         assert_eq!(next(), "on-demand");
         assert_eq!(
             events.recv_timeout(Duration::from_millis(850)),
@@ -201,9 +211,12 @@ pub(super) fn exercise(
         (f.0 > first.0 + 20 && f.1 > 30 && f.1.abs_diff(first.1) > 10).then_some(())
     });
     assert_ne!(layout(), initial_layout);
-    action.send(Action::Revoke).unwrap();
+    match &owner {
+        Lease::Daemon(live) => live.revoke(),
+        Lease::Mock(tx, _) => tx.send(()).unwrap(),
+    }
     let status = await_value(|| dialog.0.try_wait().unwrap());
-    assert!(!status.success());
+    assert_eq!(status.code(), Some(1));
     let mut bytes = Vec::new();
     dialog
         .0
@@ -213,8 +226,11 @@ pub(super) fn exercise(
         .read_to_end(&mut bytes)
         .unwrap();
     assert!(bytes.is_empty());
-    server.join().unwrap();
+    match owner {
+        Lease::Mock(_, server) => server.join().unwrap(),
+        Lease::Daemon(live) => live.verify_return(&client),
+    }
     println!(
-        "input_pixels_changed=true caps_on_off=true layout_changed=true release_after_revocation=true stdout_empty=true"
+        "input_pixels_changed=true caps_on_off=true layout_changed=true revoked=true stdout_empty=true"
     );
 }

@@ -65,3 +65,5 @@ Niri の 3 出力で作業出力と全画面状態を取得した。Niri の非�
 隔離した Sway で通常のワークスペースも全画面として扱う[不具合 #24](https://github.com/T4ko0522/keyveil/issues/24)を再現。判定をコンテナに限定し、[全画面の切替と背面フォーカス](../poc/p03-input-region/implementation.md#仮想-2-出力での切替)と[ホバー時の入力領域](../poc/p09-animation/implementation.md)を確認した。
 
 [全画面解除後のフォーカス移動 #2](https://github.com/T4ko0522/keyveil/issues/2)を修正し、[隔離した Niri での再表示](../poc/p02-layer-shell/implementation.md#全画面の切替)と UI の対象テスト 21 件を確認した。
+
+[実 CLI ・ daemon ・ AskPass の連携](../poc/p10-secret-input/implementation.md#実-cli-からのフォーカス要求と失効)でも #27 を再現。模擬ロックとスリープでは入力値を返さず終了した。

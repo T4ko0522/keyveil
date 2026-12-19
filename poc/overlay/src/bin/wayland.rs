@@ -64,6 +64,13 @@ fn region(line: &str) -> Option<[i32; 4]> {
         .ok()
 }
 fn main() {
+    if env::args_os().next().is_some_and(|arg| {
+        Path::new(&arg)
+            .file_name()
+            .is_some_and(|name| name == "loginctl")
+    }) {
+        return keyveil_daemon_poc::fixture::loginctl().unwrap();
+    }
     if env::args().nth(1).as_deref() == Some("--idle") {
         thread::sleep(Duration::from_secs(90));
         return;

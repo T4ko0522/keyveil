@@ -6,7 +6,7 @@
 
 ## 背景
 
-[製品仕様](../../keyveil-spec.md) は on-demand とショートカットによるフォーカスを求める。[Sway 1.12 での検証](../poc/p10-secret-input/implementation.md#仮想キーボードと表示権の失効)では、表示中の AskPass に模擬 Focus を送り、on-demand の再指定から 850 ms 間はキーボードのフォーカスが移らず、入力欄のクリック後に移った。[Issue #27](https://github.com/T4ko0522/keyveil/issues/27)
+[製品仕様](../../keyveil-spec.md) は on-demand とショートカットによるフォーカスを求める。[Sway 1.12 での検証](../poc/p10-secret-input/implementation.md#仮想キーボードと表示権の失効)では、表示中の AskPass に模擬 Focus と実 CLI の `keyveil focus` を別々に試し、on-demand の再指定から 850 ms 間はキーボードのフォーカスが移らず、入力欄のクリック後に移った。[Issue #27](https://github.com/T4ko0522/keyveil/issues/27)
 
 ## 選択肢と影響
 

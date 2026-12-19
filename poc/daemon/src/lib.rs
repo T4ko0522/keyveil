@@ -1,4 +1,5 @@
 //! These probes never contact an authentication service or a physical key.
+pub mod fixture;
 #[cfg(test)]
 mod tests {
     use keyveil_daemon::{Command, Event, Kind, Manager, TouchEvent, WaitingFile, confirms_touch};

@@ -139,14 +139,11 @@ fn trial(
         format!("[logging]\nlevel='{level}'\n"),
     )?;
     let fixture = accepted
-        .then(|| session::Session::start(&root))
+        .then(|| keyveil_daemon_poc::fixture::Session::start(&root))
         .transpose()?;
     let mut command = isolated(daemon, &root);
     if let Some(fixture) = &fixture {
-        command
-            .env("XDG_SESSION_ID", "fixture")
-            .env("DBUS_SYSTEM_BUS_ADDRESS", &fixture.address)
-            .env("PATH", root.join("bin"));
+        fixture.configure(&mut command, &root);
     }
     let mut daemon = Process(command.spawn()?);
     let socket = root.join("runtime/keyveil/daemon.sock");
@@ -278,7 +275,7 @@ fn run() -> io::Result<()> {
         })
         .unwrap_or(false)
     {
-        return session::loginctl();
+        return keyveil_daemon_poc::fixture::loginctl();
     }
     let args = env::args_os().skip(1).collect::<Vec<_>>();
     require(args.len() == 3)?;

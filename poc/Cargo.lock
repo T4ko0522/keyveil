@@ -478,6 +478,7 @@ name = "keyveil-poc-overlay"
 version = "0.1.0"
 dependencies = [
  "keyveil-daemon",
+ "keyveil-daemon-poc",
  "keyveil-overlay",
  "serde_json",
  "wayland-client",

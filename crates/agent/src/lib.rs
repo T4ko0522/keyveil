@@ -7,6 +7,7 @@ mod opencode;
 mod options;
 mod pi;
 mod provider;
+pub mod preview;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,6 +17,8 @@ use std::{
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Invocation {
+    #[serde(skip)]
+    pub plan: Option<preview::AgentPlan>,
     pub impact: String,
     pub executable: PathBuf,
     pub arguments: Vec<String>,
@@ -27,11 +30,13 @@ pub struct Invocation {
 impl Invocation {
     pub fn parse(args: &[String], cwd: PathBuf) -> Result<Self, String> {
         let mut impact = None;
+        let mut plan_json = None;
         let (mut harness, mut provider, mut model) = (None, None, None);
         let mut i = 0;
         while i < args.len() && args[i] != "--" {
             let target = match args[i].as_str() {
                 "--impact" => &mut impact,
+                "--plan-json" => &mut plan_json,
                 "--harness" => &mut harness,
                 "--provider" => &mut provider,
                 "--model" => &mut model,
@@ -60,6 +65,7 @@ impl Invocation {
             return Err("NUL is unsupported".into());
         }
         let invocation = Self {
+            plan: plan_json.as_deref().map(preview::AgentPlan::parse).transpose().map_err(str::to_owned)?,
             impact,
             executable,
             arguments: args[i + 2..].to_vec(),

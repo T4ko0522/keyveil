@@ -10,6 +10,7 @@ fn configured(global: &str, local: &str, models: &str, args: &[&str]) -> keyveil
     std::fs::write(agent.join("models.json"), models).unwrap();
     std::fs::write(cwd.join(".pi/settings.json"), local).unwrap();
     let inv = Invocation {
+        plan: None,
         impact: "test".into(),
         executable: "/bin/true".into(),
         arguments: vec![],
@@ -119,6 +120,7 @@ fn active_session_metadata_overrides_launch_and_settings() {
     )
     .unwrap();
     let inv = Invocation {
+        plan: None,
         impact: "test".into(),
         executable: "/bin/true".into(),
         arguments: vec![],

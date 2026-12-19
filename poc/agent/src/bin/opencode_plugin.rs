@@ -37,6 +37,7 @@ fn loopback() {
     }
 }
 fn probe(path: &Path) {
+    let parallel = env::args().any(|arg| arg == "--parallel");
     let names = [
         "HOME",
         "XDG_CONFIG_HOME",
@@ -82,6 +83,31 @@ fn probe(path: &Path) {
         ),
     )
     .unwrap();
+    if parallel {
+        let peer = path.with_file_name(if path.file_name().unwrap() == "result" {
+            "result-peer"
+        } else {
+            "result"
+        });
+        let expected_call = if path.file_name().unwrap() == "result" {
+            "tool_probe"
+        } else {
+            "tool_peer"
+        };
+        if matching {
+            assert_eq!(env::var("KEYVEIL_OPENCODE_CALL").unwrap(), expected_call);
+        }
+        fs::write(path.with_extension("ready"), "ready").unwrap();
+        let start = Instant::now();
+        while !peer.with_extension("ready").exists() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "shell calls did not overlap"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::write(path.with_extension("done"), "overlapped").unwrap();
+    }
 }
 fn event(name: &str, json: &str) -> String {
     format!("event: {name}\ndata: {json}\n\n")
@@ -119,6 +145,25 @@ fn response(command: &str, tools: bool) -> String {
         "content_block_stop",
         r#"{"type":"content_block_stop","index":0}"#,
     );
+    if tools && command.ends_with("--parallel") {
+        let second = command.replace("/result --parallel", "/result-peer --parallel");
+        let input = format!(r#"{{"command":"{second}","description":"Run peer metadata probe"}}"#);
+        let escaped = input.replace('\\', "\\\\").replace('"', "\\\"");
+        result += &event(
+            "content_block_start",
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tool_peer","name":"shell","input":{}}}"#,
+        );
+        result += &event(
+            "content_block_delta",
+            &format!(
+                r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"input_json_delta","partial_json":"{escaped}"}}}}"#
+            ),
+        );
+        result += &event(
+            "content_block_stop",
+            r#"{"type":"content_block_stop","index":1}"#,
+        );
+    }
     result += &event(
         "message_delta",
         &format!(
@@ -187,8 +232,14 @@ fn run(root: &Path, opencode: &Path, plugin: &Path) {
             .all(|line| line.split_whitespace().next() == Some("lo")),
         "non-loopback network route in isolated probe"
     );
-    for enabled in [false, true] {
-        let dir = root.join(if enabled { "on" } else { "off" });
+    for (enabled, parallel) in [(false, false), (true, false), (true, true)] {
+        let dir = root.join(if parallel {
+            "parallel"
+        } else if enabled {
+            "on"
+        } else {
+            "off"
+        });
         fs::create_dir_all(dir.join("config/opencode/plugins")).unwrap();
         fs::create_dir_all(dir.join("work")).unwrap();
         if enabled {
@@ -199,9 +250,10 @@ fn run(root: &Path, opencode: &Path, plugin: &Path) {
         fs::write(dir.join("config/opencode/opencode.json"),format!(r#"{{"model":"anthropic/claude-opus-4-6","small_model":"anthropic/claude-opus-4-6","enabled_providers":["anthropic"],"provider":{{"anthropic":{{"npm":"@ai-sdk/anthropic","name":"Isolated","options":{{"baseURL":"http://{address}/v1","apiKey":"dummy"}},"models":{{"claude-sonnet-4-6":{{"name":"Plugin model","limit":{{"context":10000,"output":1000}}}},"claude-opus-4-6":{{"name":"Fallback model","limit":{{"context":10000,"output":1000}}}}}}}}}},"permission":{{"*":"allow"}},"share":"disabled","snapshot":false}}"#)).unwrap();
         let result = dir.join("result");
         let command = format!(
-            "{} --probe {}",
+            "{} --probe {}{}",
             env::current_exe().unwrap().display(),
-            result.display()
+            result.display(),
+            if parallel { " --parallel" } else { "" }
         );
         let api = std::thread::spawn(move || {
             for stream in listener.incoming().take(10).flatten() {
@@ -244,6 +296,24 @@ fn run(root: &Path, opencode: &Path, plugin: &Path) {
         assert!(status.success(), "isolated OpenCode failed");
         drop(api);
         let value = fs::read_to_string(&result).expect("shell did not invoke the metadata probe");
+        if parallel {
+            for path in [&result, &result.with_file_name("result-peer")] {
+                let value = fs::read_to_string(path).unwrap();
+                assert!(path.with_extension("ready").exists());
+                assert!(
+                    path.with_extension("done").exists(),
+                    "both probes must cross the barrier"
+                );
+                assert!(
+                    value
+                        == "matching=true\ncall=true\nwith=claude-sonnet-4-6\nwithout=claude-opus-4-6\n"
+                        || value
+                            == "matching=false\ncall=false\nwith=claude-opus-4-6\nwithout=claude-opus-4-6\n"
+                );
+                println!("parallel=true\n{value}");
+            }
+            continue;
+        }
         let expected = if enabled {
             "matching=true\ncall=true\nwith=claude-sonnet-4-6\nwithout=claude-opus-4-6\n"
         } else {
@@ -296,5 +366,13 @@ mod tests {
         assert!(stream.contains("input_json_delta"));
         assert!(stream.contains("tool_use"));
         assert!(stream.ends_with("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"));
+    }
+    #[test]
+    fn parallel_stream_contains_distinct_calls_and_outputs() {
+        let stream = response("/fixture --probe /result --parallel", true);
+        assert!(stream.contains("tool_probe"));
+        assert!(stream.contains("tool_peer"));
+        assert!(stream.contains("/result-peer --parallel"));
+        assert_eq!(stream.matches("event: content_block_stop").count(), 2);
     }
 }

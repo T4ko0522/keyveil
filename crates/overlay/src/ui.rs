@@ -257,7 +257,11 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 details_height + 12.
             }
     } else if s.scene == Scene::Secret || s.scene == Scene::Confirm {
-        116.
+        116. + if s.details.is_empty() {
+            0.
+        } else {
+            details_height + 12.
+        }
     } else if s.details.is_empty() {
         if matches!(s.scene, Scene::Running | Scene::Countdown) {
             84.
@@ -351,7 +355,8 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                             .hit()
                             .w_full()
                             .h(32.)
-                            .on_secret_edit(|s: &mut OverlayState| &mut s.secret),
+                            .on_secret_edit(|s: &mut OverlayState| &mut s.secret)
+                            .on_submit(|s: &mut OverlayState, _| s.submit_credential()),
                     ),
             );
         }
@@ -359,7 +364,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             body = body.child(
                 row()
                     .gap(12.)
-                    .child(button("OK", |s| s.event(Event::Close)))
+                    .child(button("OK", |s| s.submit_credential()))
                     .child(button("×", |s| s.event(Event::Close))),
             );
         }

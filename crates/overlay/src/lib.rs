@@ -41,11 +41,20 @@ impl From<&str> for SourceLabel {
     }
 }
 
+#[cfg(feature = "rune-ui")]
+#[derive(Debug)]
+pub enum CredentialAnswer {
+    Secret(rune::SecretString),
+    Confirmed,
+}
+
 #[derive(Debug)]
 pub struct OverlayState {
     permit: Option<LaunchPermit>,
     #[cfg(feature = "rune-ui")]
     pub secret: rune::SecretInput,
+    #[cfg(feature = "rune-ui")]
+    answer: Option<CredentialAnswer>,
     pub scene: Scene,
     pub touch: Touch,
     pub touch_progress: f32,
@@ -81,6 +90,25 @@ impl LaunchPermit {
     }
 }
 impl OverlayState {
+    #[cfg(feature = "rune-ui")]
+    pub fn take_answer(&mut self) -> Option<CredentialAnswer> {
+        self.answer.take()
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub fn submit_credential(&mut self) {
+        if self.closed || self.collapsed {
+            return;
+        }
+        self.answer = match self.scene {
+            Scene::Secret => Some(CredentialAnswer::Secret(self.secret.take_secret())),
+            Scene::Confirm => Some(CredentialAnswer::Confirmed),
+            _ => return,
+        };
+        self.secret.clear_and_hide();
+        self.closed = true;
+    }
+
     pub fn launch_permit(&mut self) -> LaunchPermit {
         self.permit
             .get_or_insert_with(|| {
@@ -96,6 +124,8 @@ impl OverlayState {
             scene,
             #[cfg(feature = "rune-ui")]
             secret: rune::SecretInput::empty(),
+            #[cfg(feature = "rune-ui")]
+            answer: None,
             touch: Touch::Waiting,
             touch_progress: 0.,
             collapsed: false,
@@ -133,6 +163,7 @@ impl OverlayState {
             || (matches!(event, Event::Escape) && self.focused)
         {
             self.secret.clear_and_hide();
+            self.answer = None;
         }
         match event {
             Event::ToggleCollapse => {

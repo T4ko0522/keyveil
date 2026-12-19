@@ -1,0 +1,17 @@
+[package]
+name = "keyveil-overlay"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+rune-ui = ["dep:rune"]
+
+[dependencies]
+keyveil-core = { path = "../core" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "7e4a5140dc494a94978c0487e974cfc56ecbfffb", optional = true, default-features = false, features = ["full-runtime", "text-full", "embedded-fonts", "cpu-boot", "headless", "devtools", "keys-overlay", "text-edit", "svg"] }
+
+[[bin]]
+name = "keyveil-preview"
+path = "src/bin/preview.rs"
+required-features = ["rune-ui"]

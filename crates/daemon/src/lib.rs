@@ -1,0 +1,401 @@
+//! Public display-lease protocol. No secret input or execution command is accepted.
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::VecDeque,
+    io::{self, BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
+    path::Path,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    AgentSudo,
+    Notification,
+    Interaction,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Command {
+    Request {
+        id: String,
+        kind: Kind,
+        deadline_ms: u64,
+    },
+    Release {
+        id: String,
+    },
+    Cancel {
+        id: String,
+    },
+    Poll,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Event {
+    Granted { id: String },
+    Queued,
+    Revoked { id: String },
+    Idle,
+    Rejected,
+}
+#[derive(Debug, Clone)]
+struct Lease {
+    owner: u64,
+    id: String,
+    kind: Kind,
+    deadline: u64,
+    revoked: bool,
+}
+#[derive(Default)]
+pub struct Manager {
+    active: Option<Lease>,
+    queue: VecDeque<Lease>,
+    locked: bool,
+}
+impl Manager {
+    pub fn command(&mut self, owner: u64, command: Command, now: u64) -> Event {
+        self.expire(now);
+        match command {
+            Command::Request {
+                id,
+                kind,
+                deadline_ms,
+            } => {
+                if self.locked
+                    || deadline_ms <= now
+                    || id.is_empty()
+                    || id.len() > 128
+                    || self
+                        .active
+                        .iter()
+                        .chain(self.queue.iter())
+                        .any(|l| (l.owner == owner) || (kind == Kind::AgentSudo && l.kind == kind))
+                {
+                    return Event::Rejected;
+                }
+                let lease = Lease {
+                    owner,
+                    id: id.clone(),
+                    kind,
+                    deadline: deadline_ms,
+                    revoked: false,
+                };
+                if self.active.is_none() {
+                    self.active = Some(lease);
+                    Event::Granted { id }
+                } else {
+                    self.queue.push_back(lease);
+                    Event::Queued
+                }
+            }
+            Command::Release { id } => {
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|l| l.owner == owner && l.id == id)
+                {
+                    self.active = None;
+                    self.promote();
+                    Event::Idle
+                } else {
+                    Event::Rejected
+                }
+            }
+            Command::Cancel { id } => {
+                self.queue.retain(|l| !(l.owner == owner && l.id == id));
+                if let Some(l) = self
+                    .active
+                    .as_mut()
+                    .filter(|l| l.owner == owner && l.id == id)
+                {
+                    l.revoked = true;
+                    Event::Revoked { id }
+                } else {
+                    Event::Idle
+                }
+            }
+            Command::Poll => match self.active.as_ref().filter(|l| l.owner == owner) {
+                Some(l) if l.revoked => Event::Revoked { id: l.id.clone() },
+                Some(l) => Event::Granted { id: l.id.clone() },
+                None if self.queue.iter().any(|l| l.owner == owner) => Event::Queued,
+                None => Event::Idle,
+            },
+        }
+    }
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+    fn promote(&mut self) {
+        if !self.locked {
+            self.active = self.queue.pop_front();
+        }
+    }
+    pub fn expire(&mut self, now: u64) {
+        self.queue.retain(|l| l.deadline > now);
+        if let Some(l) = self.active.as_mut().filter(|l| l.deadline <= now) {
+            l.revoked = true;
+        }
+    }
+    pub fn disconnect(&mut self, owner: u64) {
+        self.queue.retain(|l| l.owner != owner);
+        if self.active.as_ref().is_some_and(|l| l.owner == owner) {
+            self.active = None;
+            self.promote();
+        }
+    }
+    pub fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
+        if locked {
+            self.queue.clear();
+            if let Some(l) = self.active.as_mut() {
+                l.revoked = true;
+            }
+        }
+    }
+}
+
+pub const MAX_FRAME: usize = 8192;
+pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let n = buf
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(buf.len(), |n| n + 1);
+        if bytes.len() + n > MAX_FRAME {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "oversized frame",
+            ));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+        reader.consume(n);
+        if bytes.last() == Some(&b'\n') {
+            return Ok(bytes);
+        }
+    }
+}
+pub struct Client {
+    reader: BufReader<UnixStream>,
+}
+impl Client {
+    pub fn connect(path: &Path) -> io::Result<Self> {
+        use std::os::fd::AsRawFd;
+        let stream = UnixStream::connect(path)?;
+        let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+        let mut size = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let status = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                &mut cred as *mut _ as *mut _,
+                &mut size,
+            )
+        };
+        if status < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if cred.uid != unsafe { libc::geteuid() } {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+        stream.set_write_timeout(Some(std::time::Duration::from_secs(1)))?;
+        Ok(Self {
+            reader: BufReader::new(stream),
+        })
+    }
+    pub fn send(&mut self, command: &Command) -> io::Result<Event> {
+        serde_json::to_writer(self.reader.get_mut(), command)?;
+        self.reader.get_mut().write_all(b"\n")?;
+        Ok(serde_json::from_slice(&read_frame(&mut self.reader)?)?)
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TouchEvent {
+    Waiting,
+    Ended,
+    Confirmed { request: String },
+}
+pub fn confirms_touch(event: &TouchEvent, request: &str) -> bool {
+    matches!(event, TouchEvent::Confirmed { request: id } if id == request)
+}
+
+/// Observes file activity only. Closing a waiting file never proves a touch.
+pub struct WaitingFile {
+    fd: std::os::fd::OwnedFd,
+}
+impl WaitingFile {
+    pub fn watch(path: &Path) -> io::Result<Self> {
+        use std::os::{
+            fd::FromRawFd,
+            unix::{ffi::OsStrExt, fs::MetadataExt},
+        };
+        let meta = std::fs::symlink_metadata(path)?;
+        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::other("unsafe waiting file"));
+        }
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+        use std::os::fd::AsRawFd;
+        let wd = unsafe {
+            libc::inotify_add_watch(
+                fd.as_raw_fd(),
+                name.as_ptr(),
+                libc::IN_OPEN
+                    | libc::IN_CLOSE_WRITE
+                    | libc::IN_CLOSE_NOWRITE
+                    | libc::IN_DELETE_SELF
+                    | libc::IN_MOVE_SELF
+                    | libc::IN_DONT_FOLLOW,
+            )
+        };
+        if wd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { fd })
+    }
+    /// Nonblocking drain. The caller must already know which operation owns this file.
+    pub fn drain(&self) -> io::Result<Vec<TouchEvent>> {
+        use std::os::fd::AsRawFd;
+        let mut bytes = [0u8; 4096];
+        let n = unsafe { libc::read(self.fd.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len()) };
+        if n < 0 {
+            let e = io::Error::last_os_error();
+            return if e.kind() == io::ErrorKind::WouldBlock {
+                Ok(Vec::new())
+            } else {
+                Err(e)
+            };
+        }
+        let mut offset = 0;
+        let mut events = Vec::new();
+        while offset + std::mem::size_of::<libc::inotify_event>() <= n as usize {
+            let event = unsafe {
+                std::ptr::read_unaligned(bytes.as_ptr().add(offset).cast::<libc::inotify_event>())
+            };
+            if event.mask
+                & (libc::IN_Q_OVERFLOW
+                    | libc::IN_IGNORED
+                    | libc::IN_DELETE_SELF
+                    | libc::IN_MOVE_SELF)
+                != 0
+            {
+                return Err(io::Error::other("waiting observation lost"));
+            }
+            if event.mask & libc::IN_OPEN != 0 {
+                events.push(TouchEvent::Waiting);
+            }
+            if event.mask & (libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE) != 0 {
+                events.push(TouchEvent::Ended);
+            }
+            offset += std::mem::size_of::<libc::inotify_event>() + event.len as usize;
+        }
+        Ok(events)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn request(id: &str, kind: Kind) -> Command {
+        Command::Request {
+            id: id.into(),
+            kind,
+            deadline_ms: 100,
+        }
+    }
+    #[test]
+    fn cancelling_another_id_preserves_queued_request() {
+        let mut m = Manager::default();
+        m.command(1, request("active", Kind::Interaction), 0);
+        m.command(2, request("queued", Kind::Interaction), 0);
+        m.command(
+            2,
+            Command::Cancel {
+                id: "different".into(),
+            },
+            0,
+        );
+        assert_eq!(m.command(2, Command::Poll, 0), Event::Queued);
+    }
+    #[test]
+    fn lease_requires_release_before_promotion() {
+        let mut m = Manager::default();
+        assert_eq!(
+            m.command(1, request("a", Kind::Interaction), 0),
+            Event::Granted { id: "a".into() }
+        );
+        assert_eq!(
+            m.command(2, request("b", Kind::Interaction), 0),
+            Event::Queued
+        );
+        m.expire(100);
+        assert_eq!(m.command(2, Command::Poll, 100), Event::Idle);
+        assert_eq!(
+            m.command(1, Command::Poll, 100),
+            Event::Revoked { id: "a".into() }
+        );
+    }
+    #[test]
+    fn ownership_and_agent_exclusion() {
+        let mut m = Manager::default();
+        m.command(1, request("a", Kind::AgentSudo), 0);
+        assert_eq!(
+            m.command(2, request("b", Kind::AgentSudo), 0),
+            Event::Rejected
+        );
+        assert_eq!(
+            m.command(2, Command::Release { id: "a".into() }, 0),
+            Event::Rejected
+        );
+        m.disconnect(1);
+        assert_eq!(
+            m.command(2, request("b", Kind::AgentSudo), 0),
+            Event::Granted { id: "b".into() }
+        );
+    }
+    #[test]
+    fn lock_never_reactivates_request() {
+        let mut m = Manager::default();
+        m.command(1, request("a", Kind::Interaction), 0);
+        m.set_locked(true);
+        assert_eq!(
+            m.command(2, request("b", Kind::Interaction), 0),
+            Event::Rejected
+        );
+        m.set_locked(false);
+        assert_eq!(
+            m.command(1, Command::Poll, 0),
+            Event::Revoked { id: "a".into() }
+        );
+    }
+    #[test]
+    fn waiting_end_is_not_touch() {
+        assert!(!confirms_touch(&TouchEvent::Ended, "a"));
+        assert!(!confirms_touch(
+            &TouchEvent::Confirmed {
+                request: "b".into()
+            },
+            "a"
+        ));
+    }
+    #[test]
+    fn one_connection_cannot_queue_unbounded_requests() {
+        let mut m = Manager::default();
+        m.command(1, request("a", Kind::Interaction), 0);
+        assert_eq!(
+            m.command(1, request("b", Kind::Interaction), 0),
+            Event::Rejected
+        );
+    }
+    #[test]
+    fn reject_oversized_frame() {
+        assert!(read_frame(&mut &vec![b'x'; MAX_FRAME + 1][..]).is_err());
+    }
+}

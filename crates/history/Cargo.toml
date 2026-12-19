@@ -1,0 +1,12 @@
+[package]
+name="keyveil-history"
+version="0.1.0"
+edition="2024"
+
+[dependencies]
+keyveil-core={path="../core"}
+keyveil-agent={path="../agent"}
+serde={version="1",features=["derive"]}
+serde_json="1"
+tempfile="3"
+rustix={version="1",features=["process","fs"]}

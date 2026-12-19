@@ -1,0 +1,168 @@
+//! UI state independent of authentication and native surfaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scene {
+    Touch,
+    Agent,
+    Secret,
+    Confirm,
+    Countdown,
+    Running,
+    Success,
+    Error,
+    Unknown,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touch {
+    Waiting,
+    Confirmed,
+    Unknown,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Event {
+    ToggleCollapse,
+    Escape,
+    Close,
+    TouchConfirmed,
+    WaitEnded,
+}
+#[derive(Debug)]
+pub struct OverlayState {
+    #[cfg(feature = "rune-ui")]
+    pub secret: rune::SecretInput,
+    pub scene: Scene,
+    pub touch: Touch,
+    pub touch_progress: f32,
+    pub collapsed: bool,
+    pub focused: bool,
+    pub closed: bool,
+    pub japanese: bool,
+    pub countdown: u8,
+    pub elapsed_seconds: f64,
+    last_tick: f64,
+    last_scene: Scene,
+    pub details: String,
+    pub heading: Option<String>,
+    pub details_open: bool,
+    pub theme: Theme,
+}
+impl OverlayState {
+    pub fn new(scene: Scene) -> Self {
+        Self {
+            scene,
+            #[cfg(feature = "rune-ui")]
+            secret: rune::SecretInput::empty(),
+            touch: Touch::Waiting,
+            touch_progress: 0.,
+            collapsed: false,
+            focused: false,
+            closed: false,
+            japanese: true,
+            countdown: 3,
+            elapsed_seconds: 0.,
+            last_tick: 0.,
+            last_scene: scene,
+            details: String::new(),
+            heading: None,
+            details_open: false,
+            theme: Theme::default(),
+        }
+    }
+    pub fn event(&mut self, event: Event) {
+        #[cfg(feature = "rune-ui")]
+        if matches!(event, Event::ToggleCollapse | Event::Close)
+            || (matches!(event, Event::Escape) && self.focused)
+        {
+            self.secret.clear_and_hide();
+        }
+        match event {
+            Event::ToggleCollapse => {
+                self.collapsed = !self.collapsed;
+                self.focused = false;
+            }
+            Event::Escape if self.focused => self.closed = true,
+            Event::Close => self.closed = true,
+            Event::TouchConfirmed => self.touch = Touch::Confirmed,
+            Event::WaitEnded => self.touch = Touch::Unknown,
+            _ => (),
+        }
+    }
+    pub fn tick(&mut self, now: f64) {
+        if self.scene != self.last_scene {
+            self.last_scene = self.scene;
+            self.elapsed_seconds = 0.;
+            self.last_tick = now;
+        }
+        let delta = (now - self.last_tick).max(0.);
+        self.last_tick = now;
+        self.elapsed_seconds += delta;
+        if self.touch == Touch::Confirmed {
+            self.touch_progress = if self.theme.animation {
+                (self.touch_progress + delta as f32 / 0.2).min(1.)
+            } else {
+                1.
+            };
+        }
+        if self.scene == Scene::Countdown {
+            self.countdown = (3. - self.elapsed_seconds).ceil().max(0.) as u8;
+        }
+        if self.scene == Scene::Success && self.elapsed_seconds >= 1.5 {
+            self.event(Event::Close);
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        match (self.scene, self.japanese) {
+            (Scene::Touch, true) => "キーにタッチ",
+            (Scene::Touch, false) => "Touch your security key",
+            (Scene::Agent, true) => "エージェント不明 · モデル不明",
+            (Scene::Agent, false) => "Unknown agent · Unknown model",
+            (Scene::Secret, true) => "秘密入力のプレビュー",
+            (Scene::Secret, false) => "Secret input preview",
+            (Scene::Confirm, true) => "確認のプレビュー",
+            (Scene::Confirm, false) => "Confirmation preview",
+            (Scene::Countdown, true) => "実行まで",
+            (Scene::Countdown, false) => "Starting in",
+            (Scene::Running, true) => "実行中",
+            (Scene::Running, false) => "Running",
+            (Scene::Success, true) => "完了",
+            (Scene::Success, false) => "Completed",
+            (Scene::Error, true) => "失敗",
+            (Scene::Error, false) => "Failed",
+            (Scene::Unknown, true) => "結果不明",
+            (Scene::Unknown, false) => "Result unknown",
+        }
+    }
+}
+#[cfg(feature = "rune-ui")]
+pub mod ui;
+/// A presentation acknowledgement is valid for one leased request generation only.
+pub struct PresentationGate {
+    request: u64,
+    generation: u64,
+    active: bool,
+}
+impl PresentationGate {
+    pub fn new(request: u64, generation: u64) -> Self {
+        Self {
+            request,
+            generation,
+            active: true,
+        }
+    }
+    pub fn revoke(&mut self) {
+        self.active = false;
+    }
+    pub fn confirm(&mut self, request: u64, generation: u64, timestamp: Option<u64>) -> bool {
+        if self.active
+            && self.request == request
+            && self.generation == generation
+            && timestamp.is_some()
+        {
+            self.active = false;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+pub use keyveil_core::Theme;

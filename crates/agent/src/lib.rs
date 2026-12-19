@@ -1,0 +1,642 @@
+//! Literal command contracts and launch sequencing. No privileged command is executed here.
+use serde::{Deserialize, Serialize};
+use std::{
+    path::PathBuf,
+    process::{Child, Command, ExitStatus, Stdio},
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Invocation {
+    pub impact: String,
+    pub executable: PathBuf,
+    pub arguments: Vec<String>,
+    pub cwd: PathBuf,
+    pub harness: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+}
+impl Invocation {
+    pub fn parse(args: &[String], cwd: PathBuf) -> Result<Self, String> {
+        let mut impact = None;
+        let (mut harness, mut provider, mut model) = (None, None, None);
+        let mut i = 0;
+        while i < args.len() && args[i] != "--" {
+            let target = match args[i].as_str() {
+                "--impact" => &mut impact,
+                "--harness" => &mut harness,
+                "--provider" => &mut provider,
+                "--model" => &mut model,
+                _ => return Err("unknown option".into()),
+            };
+            if target.is_some() {
+                return Err("duplicate option".into());
+            }
+            i += 1;
+            *target = Some(args.get(i).ok_or("missing option value")?.clone());
+            i += 1;
+        }
+        if args.get(i).map(String::as_str) != Some("--") {
+            return Err("missing --".into());
+        }
+        let executable = PathBuf::from(args.get(i + 1).ok_or("missing executable")?);
+        let impact = impact
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("missing impact")?;
+        if !executable.is_absolute() || !cwd.is_absolute() {
+            return Err("absolute paths required".into());
+        }
+        use std::os::unix::ffi::OsStrExt;
+        if executable.as_os_str().as_bytes().contains(&0) || cwd.as_os_str().as_bytes().contains(&0)
+        {
+            return Err("NUL is unsupported".into());
+        }
+        let invocation = Self {
+            impact,
+            executable,
+            arguments: args[i + 2..].to_vec(),
+            cwd,
+            harness,
+            provider,
+            model,
+        };
+        if invocation
+            .arguments
+            .iter()
+            .chain([&invocation.impact])
+            .any(|s| s.contains('\0'))
+        {
+            return Err("NUL is unsupported".into());
+        }
+        Ok(invocation)
+    }
+    pub fn sudo_arguments(&self, use_auth_cache: bool) -> Vec<String> {
+        let mut args = Vec::new();
+        if !use_auth_cache {
+            args.push("-k".into());
+        }
+        args.extend([
+            "-A".into(),
+            "--".into(),
+            self.executable.to_string_lossy().into_owned(),
+        ]);
+        args.extend(self.arguments.clone());
+        args
+    }
+    pub fn display_arguments(&self) -> String {
+        std::iter::once(self.executable.to_string_lossy().into_owned())
+            .chain(self.arguments.clone())
+            .map(|s| format!("{s:?}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Source {
+    Detected,
+    Inferred,
+    Declared,
+    Unknown,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IdentityField {
+    pub value: Option<String>,
+    pub source: Source,
+    pub claim: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Identity {
+    pub harness: IdentityField,
+    pub provider: IdentityField,
+    pub model: IdentityField,
+}
+fn field(detected: Option<&str>, claim: Option<&str>) -> IdentityField {
+    IdentityField {
+        value: detected.or(claim).map(str::to_owned),
+        source: if detected.is_some() {
+            Source::Detected
+        } else if claim.is_some() {
+            Source::Declared
+        } else {
+            Source::Unknown
+        },
+        claim: claim.map(str::to_owned),
+    }
+}
+pub fn identify(
+    ancestors: &[PathBuf],
+    harness: Option<&str>,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Identity {
+    let detected = ancestors
+        .iter()
+        .filter_map(|p| p.file_name()?.to_str())
+        .find(|s| matches!(*s, "codex" | "claude" | "opencode" | "gemini"));
+    Identity {
+        harness: field(detected, harness),
+        provider: field(None, provider),
+        model: field(None, model),
+    }
+}
+pub fn ancestor_executables() -> Vec<PathBuf> {
+    ancestor_processes()
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect()
+}
+fn ancestor_processes() -> Vec<(u32, PathBuf)> {
+    let mut pid = std::process::id();
+    let mut result = Vec::new();
+    for _ in 0..64 {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            break;
+        };
+        let Some(tail) = stat.rsplit_once(')').map(|(_, tail)| tail) else {
+            break;
+        };
+        let Some(parent) = tail
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            break;
+        };
+        if parent == 0 || parent == pid {
+            break;
+        }
+        pid = parent;
+        if let Ok(path) = std::fs::read_link(format!("/proc/{pid}/exe")) {
+            result.push((pid, path));
+        }
+    }
+    result
+}
+/// Only presence of known session markers is consumed. Values are never retained.
+pub fn identify_with_hints(
+    ancestors: &[PathBuf],
+    harness: Option<&str>,
+    provider: Option<&str>,
+    model: Option<&str>,
+    environment: &[(&str, &str)],
+) -> Identity {
+    let mut identity = identify(ancestors, harness, provider, model);
+    if identity.harness.source != Source::Detected {
+        let mut names = environment
+            .iter()
+            .filter_map(|(name, value)| {
+                if value.is_empty() {
+                    return None;
+                }
+                match *name {
+                    "CODEX_THREAD_ID" => Some("codex"),
+                    "CLAUDECODE" => Some("claude"),
+                    "GEMINI_CLI" => Some("gemini"),
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        names.dedup();
+        if names.len() == 1 {
+            identity.harness.value = Some(names[0].into());
+            identity.harness.source = Source::Inferred;
+        }
+    }
+    identity
+}
+impl Identity {
+    pub fn icon(&self) -> &str {
+        if self.harness.source == Source::Detected {
+            self.harness.value.as_deref().unwrap_or("?")
+        } else if self.provider.source == Source::Detected {
+            self.provider.value.as_deref().unwrap_or("?")
+        } else {
+            "?"
+        }
+    }
+    pub fn model_label(&self, max_chars: usize) -> String {
+        let model = self.model.value.as_deref().unwrap_or("モデル不明");
+        if model.chars().count() <= max_chars {
+            model.into()
+        } else {
+            model
+                .chars()
+                .take(max_chars.saturating_sub(1))
+                .chain(std::iter::once('…'))
+                .collect()
+        }
+    }
+}
+
+pub use keyveil_core::Outcome;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthenticationState {
+    Unknown,
+    Accepted,
+    Rejected,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionState {
+    NotStarted,
+    LaunchRequested,
+    Running,
+    CancellationRequested,
+    Finished(Outcome),
+}
+/// A launch gate has a single owner and cannot be duplicated.
+/// ```compile_fail
+/// let gate = keyveil_agent::LaunchGate::new(false);
+/// let duplicate = gate.clone();
+/// ```
+#[derive(Debug)]
+pub struct LaunchGate {
+    cache: bool,
+    deadline: Option<u64>,
+    cancelled: bool,
+    execution: ExecutionState,
+    authentication: AuthenticationState,
+    exit_code: Option<i32>,
+}
+impl LaunchGate {
+    pub fn new(cache: bool) -> Self {
+        Self {
+            cache,
+            deadline: None,
+            cancelled: false,
+            execution: ExecutionState::NotStarted,
+            authentication: AuthenticationState::Unknown,
+            exit_code: None,
+        }
+    }
+    pub fn presented(&mut self, timestamp: Option<u64>, now_ms: u64) -> Result<(), &'static str> {
+        if timestamp.is_none()
+            || self.cancelled
+            || self.execution != ExecutionState::NotStarted
+            || self.deadline.is_some()
+        {
+            return Err("presentation rejected");
+        }
+        self.deadline = Some(now_ms.saturating_add(if self.cache { 3000 } else { 0 }));
+        Ok(())
+    }
+    pub fn ready(&self, now_ms: u64) -> bool {
+        !self.cancelled
+            && self.execution == ExecutionState::NotStarted
+            && self.deadline.is_some_and(|d| now_ms >= d)
+    }
+    pub fn cancel(&mut self) {
+        if matches!(self.execution, ExecutionState::Finished(_)) {
+            return;
+        }
+        self.cancelled = true;
+        self.execution = if self.execution == ExecutionState::NotStarted {
+            ExecutionState::Finished(Outcome::Cancelled)
+        } else {
+            ExecutionState::CancellationRequested
+        };
+    }
+    /// Commits the launch attempt. Target execution still needs a separate observation.
+    pub fn mark_started(&mut self, now_ms: u64) -> Result<(), &'static str> {
+        if !self.ready(now_ms) {
+            return Err("launch prohibited");
+        }
+        self.execution = ExecutionState::LaunchRequested;
+        Ok(())
+    }
+    pub fn execution(&self) -> ExecutionState {
+        self.execution
+    }
+    pub fn authentication(&self) -> AuthenticationState {
+        self.authentication
+    }
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit_code
+    }
+    pub fn observe_execution_started(&mut self) -> Result<(), &'static str> {
+        if self.execution != ExecutionState::LaunchRequested
+            || self.authentication == AuthenticationState::Rejected
+        {
+            return Err("start observation out of order");
+        }
+        self.execution = ExecutionState::Running;
+        Ok(())
+    }
+    pub fn observe_authentication(&mut self, accepted: bool) -> Result<(), &'static str> {
+        if self.authentication != AuthenticationState::Unknown
+            || self.execution != ExecutionState::LaunchRequested
+        {
+            return Err("authentication observation out of order");
+        }
+        self.authentication = if accepted {
+            AuthenticationState::Accepted
+        } else {
+            AuthenticationState::Rejected
+        };
+        Ok(())
+    }
+    pub fn observe_exit(&mut self, status: ExitStatus) -> Result<(), &'static str> {
+        let outcome = match self.execution {
+            ExecutionState::Running if status.success() => Outcome::Success,
+            ExecutionState::Running => Outcome::Failed,
+            ExecutionState::LaunchRequested | ExecutionState::CancellationRequested => {
+                Outcome::Unknown
+            }
+            _ => return Err("exit observation out of order"),
+        };
+        self.exit_code = status.code();
+        self.execution = ExecutionState::Finished(outcome);
+        Ok(())
+    }
+    pub fn observe_stopped(&mut self, confirmed: bool) -> Result<(), &'static str> {
+        if self.execution != ExecutionState::CancellationRequested {
+            return Err("stop observation out of order");
+        }
+        self.execution = ExecutionState::Finished(if confirmed {
+            Outcome::Cancelled
+        } else {
+            Outcome::Unknown
+        });
+        Ok(())
+    }
+}
+
+/// Test boundary for nonprivileged child processes. Production sudo remains disabled.
+pub struct DirectChild {
+    child: Child,
+    cancellation_requested: bool,
+}
+#[derive(Debug)]
+pub struct Cancellation {
+    pub child_status: ExitStatus,
+    pub group_gone: bool,
+}
+impl DirectChild {
+    pub fn spawn(
+        invocation: &Invocation,
+        gate: &mut LaunchGate,
+        now_ms: u64,
+    ) -> std::io::Result<Self> {
+        gate.mark_started(now_ms).map_err(std::io::Error::other)?;
+        use std::os::unix::process::CommandExt;
+        let child = Command::new(&invocation.executable)
+            .args(&invocation.arguments)
+            .current_dir(&invocation.cwd)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let child = match child {
+            Ok(child) => child,
+            Err(error) => {
+                gate.execution = ExecutionState::Finished(Outcome::Unknown);
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            child,
+            cancellation_requested: false,
+        })
+    }
+    pub fn cancel(&mut self) -> std::io::Result<ExitStatus> {
+        let result = self.cancel_group()?;
+        if !result.group_gone {
+            return Err(std::io::Error::other("process group stop unconfirmed"));
+        }
+        Ok(result.child_status)
+    }
+    pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+        self.child.stdout.take()
+    }
+    pub fn cancel_group(&mut self) -> std::io::Result<Cancellation> {
+        if self.cancellation_requested {
+            return Err(std::io::Error::other("cancellation already requested"));
+        }
+        self.cancellation_requested = true;
+        let group = -(self.child.id() as i32);
+        // The group was created for this child before exec. No host group is targeted.
+        let result = unsafe { libc::kill(group, libc::SIGKILL) };
+        if result != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
+            return Err(std::io::Error::last_os_error());
+        }
+        let child_status = self.child.wait()?;
+        // Zombies or descendants that changed groups prevent a general stop guarantee.
+        let group_gone = unsafe { libc::kill(group, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        Ok(Cancellation {
+            child_status,
+            group_gone,
+        })
+    }
+    pub fn wait(self) -> std::io::Result<std::process::Output> {
+        self.child.wait_with_output()
+    }
+    pub fn wait_observed(self, gate: &mut LaunchGate) -> std::io::Result<std::process::Output> {
+        match self.wait() {
+            Ok(output) => {
+                gate.observe_exit(output.status)
+                    .map_err(std::io::Error::other)?;
+                Ok(output)
+            }
+            Err(error) => {
+                gate.execution = ExecutionState::Finished(Outcome::Unknown);
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Consumes caller-supplied public session options without retaining arbitrary arguments.
+/// Only documented Codex flags and allowlisted names are recognized.
+pub fn identify_sessions(
+    sessions: &[(PathBuf, Vec<String>)],
+    harness: Option<&str>,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Identity {
+    let mut identity = identify(
+        &sessions.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(),
+        harness,
+        provider,
+        model,
+    );
+    for (path, args) in sessions {
+        let name = path.file_name().and_then(|s| s.to_str());
+        if !matches!(name, Some("codex" | "claude" | "opencode" | "gemini")) {
+            continue;
+        }
+        if name != Some("codex") {
+            break;
+        }
+        let args = &args[..args.iter().position(|s| s == "--").unwrap_or(args.len())];
+        let mut models = Vec::new();
+        let mut providers = Vec::new();
+        let mut oss = false;
+        let mut i = 0;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--oss" => {
+                    oss = true;
+                    i += 1;
+                }
+                "exec" => {
+                    i += 1;
+                }
+                "--model" | "-m" | "--local-provider" => {
+                    let Some(value) = args.get(i + 1) else {
+                        break;
+                    };
+                    if args[i] == "--local-provider" {
+                        providers.push(value.as_str());
+                    } else {
+                        models.push(value.as_str());
+                    }
+                    i += 2;
+                }
+                _ => break,
+            }
+        }
+        // Conflicting repeated values are left unknown instead of choosing one.
+        if models.len() == 1
+            && matches!(
+                models[0],
+                "gpt-5" | "gpt-5.5" | "gpt-5.4" | "gpt-5.3-codex" | "gpt-6.2-sol"
+            )
+        {
+            identity.model = field(Some(models[0]), model);
+        }
+        if oss && providers.len() == 1 && matches!(providers[0], "ollama" | "lmstudio") {
+            identity.provider = field(Some(providers[0]), provider);
+        }
+        break;
+    }
+    identity
+}
+
+/// Detect the nearest known harness and consume only its supported public session flags.
+/// Failed reads leave the corresponding information unknown or explicitly declared.
+pub fn identify_current(inv: &Invocation) -> Identity {
+    let markers = ["CODEX_THREAD_ID", "CLAUDECODE", "GEMINI_CLI"];
+    let hints = markers
+        .iter()
+        .filter(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+        .map(|name| (*name, "present"))
+        .collect::<Vec<_>>();
+    identify_processes(inv, &ancestor_processes(), &hints, |pid, exe| {
+        use std::io::Read;
+        use zeroize::Zeroizing;
+        // Bounded, transient buffer. Neither raw arguments nor environment values
+        // are retained in the returned identity or sent to logs.
+        let mut bytes = Zeroizing::new(Vec::new());
+        std::fs::File::open(format!("/proc/{pid}/cmdline"))
+            .ok()?
+            .take(65537)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > 65536
+            || std::fs::read_link(format!("/proc/{pid}/exe"))
+                .ok()?
+                .as_path()
+                != exe
+        {
+            return None;
+        }
+        let args = bytes
+            .split(|b| *b == 0)
+            .skip(1)
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect::<Vec<_>>();
+        Some(Zeroizing::new(args))
+    })
+}
+fn identify_processes(
+    inv: &Invocation,
+    processes: &[(u32, PathBuf)],
+    hints: &[(&str, &str)],
+    mut read_args: impl FnMut(u32, &std::path::Path) -> Option<zeroize::Zeroizing<Vec<String>>>,
+) -> Identity {
+    let paths = processes
+        .iter()
+        .map(|(_, path)| path.clone())
+        .collect::<Vec<_>>();
+    let mut identity = identify_with_hints(
+        &paths,
+        inv.harness.as_deref(),
+        inv.provider.as_deref(),
+        inv.model.as_deref(),
+        hints,
+    );
+    if let Some((pid, exe)) = processes.iter().find(|(_, p)| {
+        matches!(
+            p.file_name().and_then(|s| s.to_str()),
+            Some("codex" | "claude" | "opencode" | "gemini")
+        )
+    }) && exe.file_name().and_then(|s| s.to_str()) == Some("codex")
+        && let Some(args) = read_args(*pid, exe)
+    {
+        let mut sessions = vec![(exe.clone(), args.to_vec())];
+        let session = identify_sessions(
+            &sessions,
+            inv.harness.as_deref(),
+            inv.provider.as_deref(),
+            inv.model.as_deref(),
+        );
+        use zeroize::Zeroize;
+        sessions[0].1.zeroize();
+        identity.provider = session.provider;
+        identity.model = session.model;
+    }
+    identity
+}
+
+#[cfg(test)]
+mod current_tests {
+    use super::*;
+    fn invocation() -> Invocation {
+        Invocation::parse(
+            &["--impact", "test", "--", "/bin/echo"].map(String::from),
+            "/tmp".into(),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn reads_only_nearest_codex_args_and_never_outer_harness() {
+        let inv = invocation();
+        let id = identify_processes(
+            &inv,
+            &[
+                (1, "/bin/bash".into()),
+                (2, "/bin/codex".into()),
+                (3, "/bin/codex".into()),
+            ],
+            &[],
+            |pid, _| {
+                assert_eq!(pid, 2);
+                Some(zeroize::Zeroizing::new(vec![
+                    "--model".into(),
+                    "gpt-5.5".into(),
+                ]))
+            },
+        );
+        assert_eq!(id.model.source, Source::Detected);
+        let id = identify_processes(
+            &inv,
+            &[(2, "/bin/claude".into()), (3, "/bin/codex".into())],
+            &[],
+            |_, _| panic!("nonselected argv read"),
+        );
+        assert_eq!(id.model.source, Source::Unknown);
+    }
+    #[test]
+    fn failed_reads_and_hints_preserve_claims_without_argv_retention() {
+        let mut inv = invocation();
+        inv.model = Some("claimed-model".into());
+        let id = identify_processes(&inv, &[(2, "/bin/codex".into())], &[], |_, _| None);
+        assert_eq!(id.model.source, Source::Declared);
+        let id = identify_processes(&inv, &[], &[("CODEX_THREAD_ID", "present")], |_, _| {
+            panic!("unexpected argv read")
+        });
+        assert_eq!(id.harness.source, Source::Inferred);
+    }
+}

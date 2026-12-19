@@ -1,0 +1,328 @@
+use keyveil_core::{Config, Diagnostic, Level, diagnose};
+use keyveil_daemon::{Command, Event, Manager, TouchEvent, WaitingFile, read_frame};
+use std::{
+    fs,
+    io::{self, BufReader, Write},
+    os::{
+        fd::AsRawFd,
+        unix::{
+            fs::{MetadataExt, PermissionsExt},
+            net::{UnixListener, UnixStream},
+        },
+    },
+    path::PathBuf,
+    process::{Child, Command as Process, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut cred as *mut _ as *mut _,
+            &mut len,
+        )
+    };
+    if result == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(cred.uid)
+    }
+}
+fn session_unlocked() -> bool {
+    let Ok(session) = std::env::var("XDG_SESSION_ID") else {
+        return false;
+    };
+    let Ok(mut child) = Process::new("loginctl")
+        .args([
+            "show-session",
+            &session,
+            "--property=LockedHint",
+            "--property=Active",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < Duration::from_millis(500) => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+    let Ok(output) = child.wait_with_output() else {
+        return false;
+    };
+    let value = String::from_utf8_lossy(&output.stdout);
+    output.status.success()
+        && value.lines().any(|s| s == "LockedHint=no")
+        && value.lines().any(|s| s == "Active=yes")
+}
+fn serve(
+    mut stream: UnixStream,
+    manager: Arc<Mutex<Manager>>,
+    owner: u64,
+    level: Level,
+) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let started = Instant::now();
+    let mut previous = Event::Idle;
+    loop {
+        let bytes = read_frame(&mut reader)?;
+        let command: Command = serde_json::from_slice(&bytes)?;
+        let release = matches!(command, Command::Release { .. });
+        let event = manager.lock().unwrap().command(owner, command, now());
+        if let Some(diagnostic) = transition_log(&previous, &event, release) {
+            diagnose(
+                level,
+                owner,
+                diagnostic,
+                started.elapsed().as_millis() as u64,
+            );
+        }
+        previous = event.clone();
+        serde_json::to_writer(&mut stream, &event)?;
+        stream.write_all(b"\n")?;
+    }
+}
+fn runtime_dir() -> io::Result<PathBuf> {
+    let root = PathBuf::from(
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR required"))?,
+    );
+    let meta = fs::symlink_metadata(&root)?;
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+        return Err(io::Error::other("unsafe runtime directory"));
+    }
+    let dir = root.join("keyveil");
+    match fs::create_dir(&dir) {
+        Ok(()) => fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e),
+    }
+    let meta = fs::symlink_metadata(&dir)?;
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+        return Err(io::Error::other("unsafe socket directory"));
+    }
+    Ok(dir)
+}
+struct SocketGuard(PathBuf);
+impl Drop for SocketGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+fn main() -> io::Result<()> {
+    let config = Config::load()?;
+    let level = config.logging.level;
+    let socket = runtime_dir()?.join("daemon.sock");
+    // An existing socket is never removed automatically. This prevents stealing a live endpoint.
+    let listener = UnixListener::bind(&socket)?;
+    let _guard = SocketGuard(socket.clone());
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+    let manager = Arc::new(Mutex::new(Manager::default()));
+    manager.lock().unwrap().set_locked(!session_unlocked());
+    let session_manager = manager.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let locked = !session_unlocked();
+            let mut m = session_manager.lock().unwrap();
+            m.set_locked(locked);
+            m.expire(now());
+        }
+    });
+    if let Some(path) = config.touch.waiting_file {
+        let watch = WaitingFile::watch(&path)?;
+        let manager = manager.clone();
+        let executable = std::env::current_exe()?.with_file_name("keyveil");
+        std::thread::spawn(move || {
+            let _ = touch_notifications(watch, manager, executable);
+        });
+    }
+    let sequence = AtomicU64::new(1);
+    for incoming in listener.incoming() {
+        let stream = incoming?;
+        if peer_uid(&stream)? != unsafe { libc::geteuid() } {
+            continue;
+        }
+        let owner = sequence.fetch_add(1, Ordering::Relaxed);
+        let manager = manager.clone();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let _ = serve(stream, manager.clone(), owner, level);
+            manager.lock().unwrap().disconnect(owner);
+            diagnose(
+                level,
+                owner,
+                Diagnostic::Disconnected,
+                started.elapsed().as_millis() as u64,
+            );
+        });
+    }
+    Ok(())
+}
+
+fn transition_log(previous: &Event, event: &Event, release: bool) -> Option<Diagnostic> {
+    if previous == event {
+        return None;
+    }
+    match event {
+        Event::Granted { .. } => Some(Diagnostic::Granted),
+        Event::Rejected => Some(Diagnostic::Rejected),
+        Event::Revoked { .. } => Some(Diagnostic::Cancelled),
+        Event::Idle if release => Some(Diagnostic::Released),
+        _ => None,
+    }
+}
+struct Notification(Option<Child>);
+impl Notification {
+    fn stop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            drop(child.stdin.take());
+            for _ in 0..20 {
+                if child.try_wait().ok().flatten().is_some() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    fn update(&mut self, waiting: bool, executable: &std::path::Path) -> io::Result<()> {
+        if !waiting {
+            self.stop();
+        } else if self.0.is_none() {
+            self.0 = Some(
+                Process::new(executable)
+                    .arg("notify")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()?,
+            );
+        }
+        Ok(())
+    }
+}
+impl Drop for Notification {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+fn touch_notifications(
+    watch: WaitingFile,
+    manager: Arc<Mutex<Manager>>,
+    executable: PathBuf,
+) -> io::Result<()> {
+    let mut notification = Notification(None);
+    let mut waiting = false;
+    loop {
+        for event in watch.drain()? {
+            match event {
+                TouchEvent::Waiting => waiting = true,
+                TouchEvent::Ended => waiting = false,
+                _ => (),
+            }
+        }
+        let locked = manager.lock().unwrap().is_locked();
+        if locked {
+            waiting = false;
+        }
+        notification.update(waiting, &executable)?;
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keyveil_daemon::{Client, Event, Kind};
+    #[test]
+    fn polling_does_not_duplicate_diagnostics_or_release_queued_requests() {
+        assert!(
+            transition_log(
+                &Event::Granted { id: "a".into() },
+                &Event::Granted { id: "a".into() },
+                false
+            )
+            .is_none()
+        );
+        assert!(transition_log(&Event::Idle, &Event::Queued, false).is_none());
+        assert!(matches!(
+            transition_log(&Event::Granted { id: "a".into() }, &Event::Idle, true),
+            Some(Diagnostic::Released)
+        ));
+    }
+    #[test]
+    fn notification_stops_its_nonprivileged_child_on_eof() {
+        let child = Process::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut notification = Notification(Some(child));
+        notification
+            .update(false, std::path::Path::new("unused"))
+            .unwrap();
+        assert!(notification.0.is_none());
+    }
+    #[test]
+    fn socket_roundtrip_and_disconnect_releases_lease() {
+        let path =
+            std::env::temp_dir().join(format!("keyveil-daemon-test-{}.sock", std::process::id()));
+        let listener = UnixListener::bind(&path).unwrap();
+        let _guard = SocketGuard(path.clone());
+        let manager = Arc::new(Mutex::new(Manager::default()));
+        let server_manager = manager.clone();
+        let thread = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            assert_eq!(peer_uid(&stream).unwrap(), unsafe { libc::geteuid() });
+            let _ = serve(stream, server_manager.clone(), 1, Level::Off);
+            server_manager.lock().unwrap().disconnect(1);
+        });
+        let mut client = Client::connect(&path).unwrap();
+        assert_eq!(
+            client
+                .send(&Command::Request {
+                    id: "test".into(),
+                    kind: Kind::AgentSudo,
+                    deadline_ms: now() + 10000
+                })
+                .unwrap(),
+            Event::Granted { id: "test".into() }
+        );
+        drop(client);
+        thread.join().unwrap();
+        assert_eq!(
+            manager.lock().unwrap().command(1, Command::Poll, now()),
+            Event::Idle
+        );
+    }
+}

@@ -1,0 +1,105 @@
+use std::{fs, process::Command};
+#[test]
+fn unavailable_daemon_fails_closed_and_records_without_argv() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_keyveil"))
+            .env_clear()
+            .env("HOME", tmp.path())
+            .env("XDG_RUNTIME_DIR", tmp.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let result = run(&[
+        "sudo",
+        "--impact",
+        "private-impact",
+        "--harness",
+        "codex",
+        "--",
+        "/bin/echo",
+        "private-arg",
+    ]);
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    let audit = fs::read_to_string(tmp.path().join(".local/state/keyveil/audit.jsonl")).unwrap();
+    assert_eq!(audit.lines().count(), 2);
+    assert!(!audit.contains("private-"));
+    let records = run(&[
+        "history",
+        "--type",
+        "agent-sudo",
+        "--harness",
+        "codex",
+        "--since",
+        "24h",
+        "--result",
+        "failed",
+        "--json",
+    ]);
+    assert!(records.status.success());
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&records.stdout).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["event"]["reason"], "unavailable");
+    assert!(!run(&["history", "--since", "-1h"]).status.success());
+    assert!(
+        !run(&["sudo", "--impact", "no", "--", "relative"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn denied_lease_sends_no_execution_context_and_does_not_draw() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixListener,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("keyveil");
+    fs::create_dir(&dir).unwrap();
+    let listener = UnixListener::bind(dir.join("daemon.sock")).unwrap();
+    let worker = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut packet = String::new();
+        BufReader::new(&stream).read_line(&mut packet).unwrap();
+        assert!(!packet.contains("marker"));
+        let value: serde_json::Value = serde_json::from_str(&packet).unwrap();
+        assert_eq!(value["Request"]["kind"], "AgentSudo");
+        stream.write_all(b"\"Rejected\"\n").unwrap();
+    });
+    let out = Command::new(env!("CARGO_BIN_EXE_keyveil"))
+        .env_clear()
+        .env("HOME", tmp.path())
+        .env("XDG_RUNTIME_DIR", tmp.path())
+        .args(["sudo", "--impact", "marker", "--", "/marker", "marker"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    worker.join().unwrap();
+    let audit = fs::read_to_string(tmp.path().join(".local/state/keyveil/audit.jsonl")).unwrap();
+    assert!(audit.contains("\"reason\":\"rejected\""));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn invalid_theme_rejected_before_ipc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(".config/keyveil");
+    fs::create_dir_all(&dir).unwrap();
+    for config in [
+        "[theme]\nradius=nan",
+        "[theme]\nbackground=[1.0,1.0,1.0,2.0]",
+        "[touch]\nwaiting_file='relative'",
+    ] {
+        fs::write(dir.join("config.toml"), config).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_keyveil"))
+            .env_clear()
+            .env("HOME", tmp.path())
+            .arg("history")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+    }
+}

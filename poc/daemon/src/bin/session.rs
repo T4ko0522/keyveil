@@ -75,6 +75,22 @@ fn fixture(name: &str) -> io::Result<()> {
             root.join("journal-args"),
             env::args().skip(1).collect::<Vec<_>>().join("\n"),
         )?,
+        "keyveil" => {
+            use std::io::{Read, Write};
+            if env::args().skip(1).collect::<Vec<_>>() != ["notify"] {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let append = |name| -> io::Result<()> {
+                let mut f = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(root.join(name))?;
+                f.write_all(format!("{}\n", std::process::id()).as_bytes())
+            };
+            append("notification-starts")?;
+            io::stdin().read_to_end(&mut Vec::new())?;
+            append("notification-ends")?;
+        }
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     }
     Ok(())
@@ -105,12 +121,23 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
     let _scratch = Scratch(root.clone());
     fs::create_dir(root.join("keyveil"))?;
     fs::set_permissions(root.join("keyveil"), fs::Permissions::from_mode(0o700))?;
-    fs::write(root.join("keyveil/config.toml"), "[logging]\nlevel='off'\n")?;
     let executable = env::current_exe()?;
+    fs::create_dir(root.join("bin"))?;
+    fs::copy(daemon, root.join("bin/keyveild"))?;
+    fs::copy(&executable, root.join("bin/keyveil"))?;
+    let waiting = root.join("waiting");
+    fs::write(&waiting, "")?;
+    fs::write(
+        root.join("keyveil/config.toml"),
+        format!(
+            "[logging]\nlevel='off'\n[touch]\nwaiting_file='{}'\n",
+            waiting.display()
+        ),
+    )?;
     fs::copy(&executable, root.join("loginctl"))?;
     fs::copy(&executable, root.join("journalctl"))?;
     state(&root, "unlocked")?;
-    let mut child = Process(isolated(daemon, &root).spawn()?);
+    let mut child = Process(isolated(&root.join("bin/keyveild"), &root).spawn()?);
     let socket = root.join("keyveil/daemon.sock");
     let start = Instant::now();
     while !socket.exists() {
@@ -142,6 +169,8 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
         }
         thread::sleep(Duration::from_millis(50));
     }
+    let held = fs::File::open(&waiting)?;
+    wait_notification(&root, 1, 0, &mut client)?;
     state(&root, "locked")?;
     wait_for(
         &mut client,
@@ -150,6 +179,8 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
         },
     )?;
     println!("lock_revokes=true");
+    wait_notification(&root, 1, 1, &mut client)?;
+    println!("lock_stops_notification=true");
     state(&root, "unlocked")?;
     for _ in 0..30 {
         assert_eq!(
@@ -172,6 +203,16 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
         Event::Granted { id: "new".into() }
     );
     println!("unlock_no_replay=true fresh_request_after_unlock=true");
+    assert_eq!(notification_counts(&root)?, (1, 1));
+    drop(held);
+    thread::sleep(Duration::from_millis(100));
+    let held = fs::File::open(&waiting)?;
+    wait_notification(&root, 2, 1, &mut client)?;
+    drop(held);
+    wait_notification(&root, 2, 2, &mut client)?;
+    println!(
+        "notification_unlock_no_replay=true fresh_wait_after_unlock=true close_stops_notification=true"
+    );
     state(&root, "inactive")?;
     wait_for(&mut client, Event::Revoked { id: "new".into() })?;
     println!("inactive_revokes=true");
@@ -201,6 +242,40 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
     println!("daemon_reaped=true");
     Ok(())
 }
+fn notification_counts(root: &Path) -> io::Result<(usize, usize)> {
+    let count = |name| match fs::read_to_string(root.join(name)) {
+        Ok(s) => Ok(s.lines().count()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    };
+    Ok((count("notification-starts")?, count("notification-ends")?))
+}
+fn wait_notification(
+    root: &Path,
+    starts: usize,
+    ends: usize,
+    client: &mut Client,
+) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        client.send(&Request::Poll)?;
+        if notification_counts(root)? == (starts, ends)
+            && (ends == 0
+                || fs::read_to_string(root.join("notification-ends"))?
+                    .lines()
+                    .all(|pid| !Path::new(&format!("/proc/{pid}")).exists()))
+        {
+            return Ok(());
+        }
+        if start.elapsed() > Duration::from_secs(4) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "notification lifecycle",
+            ));
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
 fn main() -> io::Result<()> {
     let name = env::args_os()
         .next()
@@ -210,7 +285,7 @@ fn main() -> io::Result<()> {
                 .map(|n| n.to_string_lossy().into_owned())
         })
         .unwrap_or_default();
-    if name == "loginctl" || name == "journalctl" {
+    if name == "loginctl" || name == "journalctl" || name == "keyveil" {
         return fixture(&name);
     }
     let args = env::args_os().skip(1).collect::<Vec<_>>();

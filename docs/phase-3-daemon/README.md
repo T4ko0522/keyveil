@@ -6,4 +6,4 @@ Unix ソケット、表示権管理、クライアント、systemd user service 
 
 実機の logind と Niri で試験ファイルによる通知の表示・終了を確認した。次は実認証の待機元とロック時の失効を確認する。
 
-ロック中の通知終了と解除後の再送防止を実プロセスで検証し、実機で利用できる待機元を調べる。
+実デーモンと模擬ロックで [通知子の終了と再送防止](../poc/p12-session-lock/implementation.md) を確認した。実機での待機元は [P07](../poc/p07-touch/implementation.md) を参照。

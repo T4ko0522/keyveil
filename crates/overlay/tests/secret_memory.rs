@@ -90,4 +90,23 @@ fn secret_allocations_are_wiped_before_return_to_the_allocator() {
     let mut input = rune::SecretInput::new(fixture());
     input.replace("replacement-only");
     observed(true);
+    observe_render_copy();
+}
+
+fn observe_render_copy() {
+    let input = rune::SecretInput::new("render-only-dummy".repeat(8));
+    let element = rune::secret_input(&input, rune::TextStyle::new(14., 400.));
+    let edit = &element.cold.get().unwrap().input.as_ref().unwrap().edit;
+    input.expose_secret(|original| {
+        assert_eq!(edit.text, original);
+        assert_ne!(edit.text.as_ptr(), original.as_ptr());
+    });
+    assert!(edit.is_secure());
+    LENGTH.store(edit.text.len(), SeqCst);
+    OBSERVED.store(false, SeqCst);
+    ZEROED.store(false, SeqCst);
+    TARGET.store(edit.text.as_ptr().cast_mut(), SeqCst);
+    drop(element);
+    observed(true);
+    assert!(!input.is_empty());
 }

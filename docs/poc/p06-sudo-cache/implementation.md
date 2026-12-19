@@ -30,3 +30,9 @@ Rust fixture が受け取った `-k -A --` または `-A --` を検査し、模�
 Niri の一時設定で `agent_sudo.use_auth_cache = true` とし、`keyveil sudo --impact 説明 -- /run/current-system/sw/bin/id -u` を実行。タッチ要求があり、標準出力は 0、終了コードも 0。短時間で開始を観測できず、履歴は unknown になった。
 
 同じ設定で表示権取得の 1.6 秒後に検証用 daemon を終了。CLI は disconnected を記録し、3 秒経過後にも対象 unit の起動記録はなかった。初回は空の許可ファイルが残ったが、修正後の再検証で削除を確認した。
+
+### 連続する要求の再認証
+
+同じ一時設定で [P05 の timeout](../p05-sudo-lifecycle/implementation.md) の終了直後に Rust から別の `keyveil sudo` で `/run/current-system/sw/bin/sleep 2` を起動した。両方の履歴でキャッシュ利用が有効。両方で FIDO のタッチ案内が標準出力に出た。2 件目は成功し、CLI と履歴の終了コードは 0。
+
+非特権の一時サービスを同じ起動条件で 2 回作ると、制御端末はなく、親 PID は同じでセッション ID が異なった。[sudo 1.9.17p2 の判定](https://github.com/sudo-project/sudo/blob/v1.9.17p2/plugins/sudoers/timestamp.c#L887-L892)は global 以外でセッションが異なる記録を無効とする。実際の認証記録は読み取っておらず、再認証の原因は未確定。

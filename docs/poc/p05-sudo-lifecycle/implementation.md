@@ -20,6 +20,6 @@ Niri と YubiKey を使い、一時ディレクトリで同じビルドの `keyv
 
 - 初回は Rune がプロセスを終了し、受付だけが残った。`orderly_exit` 適用後、実行開始を観測し、終了コード 0 と履歴の success を確認。
 - `sleep 20` は sudo のセッション開始後に × で取り消した。CLI は 130、履歴は cancelled。対象 unit は inactive になり、要求の許可ファイルも消えた。
-- `timeout 2 /run/current-system/sw/bin/sleep 5` は認証が成立せず、開始を観測しなかった。CLI は 1、履歴は unknown。対象コマンドの終了コード 124 は実機未確認。
+- `timeout 2 /run/current-system/sw/bin/sleep 5` は認証が成立せず、開始を観測しなかった。CLI は 1、履歴は unknown。再検証では一時設定でキャッシュ利用を有効にし、YubiKey 認証後に sudo セッションの開始と約 2 秒後の終了を確認。CLI は 124、履歴は failed、終了コード 124。
 
 次は認証拒否とコマンド失敗を区別できる観測方法、別の cgroup に移る子孫の扱いを検証する。

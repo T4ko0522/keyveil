@@ -15,4 +15,6 @@ app-server の `-c` とユーザー設定を併用する回帰テストを追加
 
 実機で [Rune 終了時の履歴欠落](https://github.com/T4ko0522/keyveil/issues/11)を修正し、成功・取消・結果不明を確認。[切断後の許可ファイル](https://github.com/T4ko0522/keyveil/issues/12)を CLI 側でも削除するよう修正。実測は [P05](../poc/p05-sudo-lifecycle/implementation.md)・[P06](../poc/p06-sudo-cache/implementation.md) に記録。
 
-[長い接続先名の表示崩れ](https://github.com/T4ko0522/keyveil/issues/13)も修正。CLI ・ daemon ・ overlay の対象テスト 84 件と Clippy が通過。次はキャッシュ再利用と認証後に失敗するコマンドの実機検証を行う。
+[長い接続先名の表示崩れ](https://github.com/T4ko0522/keyveil/issues/13)も修正。CLI ・ daemon ・ overlay の対象テスト 84 件と Clippy が通過。
+
+認証後のコマンド失敗と終了コードの返却を確認。連続実行での[再認証](https://github.com/T4ko0522/keyveil/issues/15)と[タッチ案内の標準出力への混入](https://github.com/T4ko0522/keyveil/issues/14)を記録した。

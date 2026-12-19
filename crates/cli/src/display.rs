@@ -80,6 +80,21 @@ pub enum Request {
     Notification(mpsc::Receiver<()>),
     Sudo(Box<Execution>),
 }
+fn dismiss(
+    request: &mut Request,
+    completed: &mut Option<Report>,
+    closed: bool,
+    finished: bool,
+) -> bool {
+    if closed && completed.is_none() {
+        *completed = Some(match request {
+            Request::Notification(_) => Report::interrupted(Reason::User, true),
+            Request::Sudo(exec) => exec.stop(Reason::User),
+        });
+    }
+    finished
+}
+
 pub fn show(
     id: String,
     mut state: OverlayState,
@@ -180,7 +195,7 @@ pub fn show(
                     }
                     Err(_) => break Reason::Unavailable,
                 };
-                if finished || (closed && kind == Kind::AgentSudo && completed.is_none()) {
+                if dismiss(&mut request, &mut completed, closed, finished) {
                     break Reason::User;
                 }
                 if let Request::Sudo(exec) = &mut request
@@ -211,6 +226,10 @@ pub fn show(
                             expanded,
                             &permit,
                         ) {
+                            Err(Reason::User) => {
+                                completed = Some(exec.stop(Reason::User));
+                                handle.update(|s, _| s.event(keyveil_overlay::Event::Close));
+                            }
                             Err(reason) => break reason,
                             Ok(Some(report)) => {
                                 completed = Some(report);
@@ -339,5 +358,56 @@ mod identity_tests {
         assert_eq!(provider.prefix, prefix);
         assert!(!state.details.contains("/bin/echo"));
         assert!(state.command.contains("\"/bin/echo\" \"\""));
+    }
+}
+
+#[cfg(test)]
+mod dismissal_tests {
+    use super::*;
+
+    #[test]
+    fn cancelling_stops_the_request_before_waiting_for_the_exit_animation() {
+        let invocation = Invocation::parse(
+            &["--impact", "test", "--", "/bin/true"].map(String::from),
+            "/tmp".into(),
+        )
+        .unwrap();
+        let mut request = Request::Sudo(Box::new(Execution::new(invocation, false)));
+        let mut completed = None;
+        let mut state = OverlayState::new(Scene::Agent);
+        let permit = state.launch_permit();
+        state.tick(1.);
+        assert!(!dismiss(&mut request, &mut completed, false, false));
+        assert!(completed.is_none());
+        state.event(keyveil_overlay::Event::Close);
+        assert!(!permit.commit());
+        assert!(!dismiss(
+            &mut request,
+            &mut completed,
+            state.closed,
+            ui::finished(&state)
+        ));
+        let report = completed.unwrap();
+        assert_eq!(report.result, keyveil_core::Outcome::Cancelled);
+        assert!(report.stopped);
+        assert_eq!(state.scene, Scene::Agent);
+        assert!(dismiss(&mut request, &mut completed, true, true));
+        assert_eq!(completed.unwrap().result, report.result);
+    }
+
+    #[test]
+    fn closing_a_completed_request_keeps_its_result_while_animating() {
+        let (_, rx) = mpsc::channel();
+        let mut request = Request::Notification(rx);
+        let mut completed = Some(Report {
+            result: keyveil_core::Outcome::Success,
+            code: Some(0),
+            reason: None,
+            stopped: true,
+        });
+        assert!(!dismiss(&mut request, &mut completed, true, false));
+        assert_eq!(completed.unwrap().code, Some(0));
+        assert!(dismiss(&mut request, &mut completed, true, true));
+        assert_eq!(completed.unwrap().result, keyveil_core::Outcome::Success);
     }
 }

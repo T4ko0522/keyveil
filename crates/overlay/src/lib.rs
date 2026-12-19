@@ -1,4 +1,6 @@
 //! UI state independent of authentication and native surfaces.
+const SUCCESS_DURATION: f64 = 1.5;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
     Touch,
@@ -161,7 +163,7 @@ impl OverlayState {
         if self.scene == Scene::Countdown && self.sources.is_none() {
             self.countdown = (3. - self.elapsed_seconds).ceil().max(0.) as u8;
         }
-        if self.scene == Scene::Success && self.elapsed_seconds >= 1.5 {
+        if self.scene == Scene::Success && self.elapsed_seconds >= SUCCESS_DURATION {
             self.event(Event::Close);
         }
     }

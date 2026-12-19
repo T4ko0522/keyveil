@@ -34,6 +34,7 @@ pub(super) fn control(button: El, animate: bool) -> El {
 
 pub(super) const ENTER: f64 = 0.34;
 pub(super) const EXIT: f64 = 0.22;
+pub(super) const SUCCESS_EXIT: f64 = SUCCESS_DURATION - EXIT;
 
 fn entry(time: f64) -> f32 {
     1. - (1. - (time / ENTER).clamp(0., 1.) as f32).powi(3)
@@ -46,7 +47,7 @@ pub(super) fn reveal(s: &OverlayState) -> f32 {
     let start = s.exit_started.unwrap_or(s.last_tick);
     let mut elapsed = s.last_tick - start;
     if s.scene == Scene::Success {
-        elapsed = elapsed.max(s.elapsed_seconds - (1.5 - EXIT));
+        elapsed = elapsed.max(s.elapsed_seconds - SUCCESS_EXIT);
     }
     let t = (elapsed / EXIT).clamp(0., 1.) as f32;
     entry(start) * (1. - t.powi(3))

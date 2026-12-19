@@ -831,3 +831,52 @@ fn agent_exit_clears_the_surface_on_the_first_finished_frame() {
     cpu_boot::paint(&scene, &mut cpu_boot::Target::new(&mut buf, w, h), 1).unwrap();
     assert!(buf.chunks_exact(4).all(|pixel| pixel[3] == 0));
 }
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn success_auto_exit_wakes_before_removal_and_moves_up() {
+    let mut state = OverlayState::new(Scene::Success);
+    state.collapsed = true;
+    state.sources = Some(("Codex".into(), "OpenAI".into()));
+    let mut rt = rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+    rt.poll = Some(ui::poll);
+    for _ in 0..100 {
+        rt.frame(0.01);
+    }
+    let resting = rt.find("capsule").unwrap().1;
+    // An idle native window only polls again at the requested wake.
+    assert!(rt.next_wake().unwrap().as_secs_f64() <= 0.281);
+    for _ in 0..40 {
+        rt.frame(0.01);
+    }
+    assert!(rt.find("capsule").unwrap().1 < resting);
+    assert!(rt.next_wake().unwrap().is_zero());
+    for _ in 0..11 {
+        rt.frame(0.01);
+    }
+    assert!(ui::finished(&rt.state));
+    assert!(rt.find("capsule").is_none());
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn closing_during_success_exit_keeps_the_original_deadline() {
+    let mut rt = rune::Runtime::new(
+        OverlayState::new(Scene::Success),
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env::new(true, 1.),
+    );
+    rt.poll = Some(ui::poll);
+    for _ in 0..140 {
+        rt.frame(0.01);
+    }
+    let y = rt.find("capsule").unwrap().1;
+    rt.state.event(Event::Close);
+    rt.frame(0.01);
+    assert!(rt.find("capsule").unwrap().1 < y);
+    for _ in 0..10 {
+        rt.frame(0.01);
+    }
+    assert!(ui::finished(&rt.state));
+}

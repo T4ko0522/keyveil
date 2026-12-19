@@ -513,7 +513,7 @@ pub fn command_visible(s: &OverlayState) -> bool {
 pub fn finished(s: &OverlayState) -> bool {
     s.closed
         && (!s.theme.animation
-            || (s.scene == Scene::Success && s.elapsed_seconds >= 1.5)
+            || (s.scene == Scene::Success && s.elapsed_seconds >= SUCCESS_DURATION)
             || s.exit_started
                 .is_some_and(|start| s.last_tick - start >= EXIT))
 }
@@ -523,7 +523,13 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
         return false;
     }
     if s.closed {
-        s.exit_started.get_or_insert(now);
+        // Closing during automatic dismissal must not restart the exit.
+        let start = if s.scene == Scene::Success && s.elapsed_seconds >= SUCCESS_EXIT {
+            s.last_tick - (s.elapsed_seconds - SUCCESS_EXIT)
+        } else {
+            now
+        };
+        s.exit_started.get_or_insert(start);
         s.last_tick = now;
         if !finished(s) {
             tx.wake_after(std::time::Duration::ZERO);
@@ -541,19 +547,24 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
         s.last_tick = now;
     }
     s.tick(now);
+    let exiting =
+        s.theme.animation && s.scene == Scene::Success && s.elapsed_seconds >= SUCCESS_EXIT;
     let clock = s.scene == Scene::Running || (s.scene == Scene::Countdown && s.sources.is_none());
     if !s.closed {
-        if entering || touching {
+        if entering || touching || exiting {
             tx.wake_after(std::time::Duration::ZERO);
         } else if clock {
             tx.wake_after(std::time::Duration::from_millis(100));
         } else if s.scene == Scene::Success {
-            tx.wake_after(std::time::Duration::from_secs_f64(
-                (1.5 - s.elapsed_seconds).max(0.),
-            ));
+            let wake = if s.theme.animation {
+                SUCCESS_EXIT
+            } else {
+                SUCCESS_DURATION
+            };
+            tx.wake_after(std::time::Duration::from_secs_f64(wake - s.elapsed_seconds));
         }
     }
-    changed || entering || touching || clock || s.closed
+    changed || entering || touching || exiting || clock || s.closed
 }
 
 #[cfg(test)]

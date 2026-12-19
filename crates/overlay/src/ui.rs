@@ -388,6 +388,8 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     };
     col().w_full().h_full().child(
         row()
+            // The panel already animates its exit. Remove the entire row without a second fade.
+            .transition(rune::Transition::none())
             .w_full()
             .child(rune::spacer())
             .child(card)

@@ -801,3 +801,33 @@ fn panel_motion_slows_on_entry_and_accelerates_on_close() {
     assert!(rt.find("capsule").is_none());
     assert!(ui::finished(&rt.state));
 }
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn agent_exit_clears_the_surface_on_the_first_finished_frame() {
+    use rune::render::cpu_boot;
+    let mut state = OverlayState::new(Scene::Agent);
+    state.sources = Some(("Codex".into(), "OpenAI".into()));
+    state.heading = Some("GPT-5.5".into());
+    state.details = "Preview only".into();
+    state.command = "printf hello".into();
+    let size = ui::overlay_size(&state.theme);
+    let (w, h) = (size.0 as u32, size.1 as u32);
+    let mut rt = rune::Runtime::new(state, ui::view, size, rune::Env::new(true, 1.));
+    rt.poll = Some(ui::poll);
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
+    rt.state.event(Event::Close);
+    for _ in 0..20 {
+        rt.frame(1. / 60.);
+        if ui::finished(&rt.state) {
+            break;
+        }
+    }
+    assert!(ui::finished(&rt.state));
+    let scene = cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (w, h), [0.; 4]);
+    let mut buf = vec![0; (w * h * 4) as usize];
+    cpu_boot::paint(&scene, &mut cpu_boot::Target::new(&mut buf, w, h), 1).unwrap();
+    assert!(buf.chunks_exact(4).all(|pixel| pixel[3] == 0));
+}

@@ -26,6 +26,17 @@
           KEYVEIL_CODE_FONT = "${bundle}/PlemolJP-Regular.ttf";
           licenses = "${bundle}/licenses";
         };
+      runtimeLibraryPath =
+        pkgs:
+        pkgs.lib.makeLibraryPath (
+          with pkgs;
+          [
+            wayland
+            libxkbcommon
+            vulkan-loader
+            fontconfig
+          ]
+        );
       forLinux = nixpkgs.lib.genAttrs [
         "x86_64-linux"
         "aarch64-linux"
@@ -52,9 +63,13 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
-          default = pkgs.callPackage ./nix/package.nix { fontPaths = fonts pkgs; };
+          default = pkgs.callPackage ./nix/package.nix {
+            fontPaths = fonts pkgs;
+            runtimeLibraryPath = runtimeLibraryPath pkgs;
+          };
           preview = pkgs.callPackage ./nix/package.nix {
             preview = true;
+            runtimeLibraryPath = runtimeLibraryPath pkgs;
             fontPaths = fonts pkgs;
           };
         }
@@ -68,6 +83,7 @@
         {
           default = pkgs.mkShell {
             inherit (fonts pkgs) KEYVEIL_FONT KEYVEIL_CODE_FONT;
+            LD_LIBRARY_PATH = runtimeLibraryPath pkgs;
             packages = with pkgs; [
               cargo
               rustc

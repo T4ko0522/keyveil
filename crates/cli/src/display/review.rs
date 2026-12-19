@@ -83,6 +83,36 @@ fn difference(key: &str, change: Change) -> String {
         _ => String::new(),
     }
 }
+fn describe(change: &preview::PlannedChange, ja: bool) -> String {
+    let observed = change.observed;
+    match &change.operation {
+        Operation::Permissions { mode } => observed.map_or_else(
+            || format!("chmod {mode}"),
+            |before| format!("{:04o} → {mode}", before.mode),
+        ),
+        Operation::Ownership { uid, gid } => {
+            let field = |name: &str, value: u32, before: Option<u32>| match before {
+                Some(old) => format!("{name} {old} → {value}"),
+                None => format!("{name} {value}"),
+            };
+            [
+                uid.map(|v| field("UID", v, observed.map(|s| s.uid))),
+                gid.map(|v| field("GID", v, observed.map(|s| s.gid))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+        }
+        Operation::Remove => match observed {
+            Some(file) if ja => format!("パスを削除 · {} B · リンク数 {}", file.size, file.links),
+            Some(file) => format!("Unlink · {} B · links {}", file.size, file.links),
+            None => if ja { "削除" } else { "Remove" }.to_owned(),
+        },
+        Operation::Service { action } => format!("{action:?}"),
+    }
+}
+
 pub(super) fn attach(
     state: &mut OverlayState,
     inv: &Invocation,
@@ -138,26 +168,21 @@ pub(super) fn attach(
             };
             lines.push(format!("{source} · {note}"));
         }
-        for (index, change) in plan.changes.iter().enumerate() {
-            let observed = plan.observed_modes.get(index).copied().flatten();
-            let action = match &change.operation {
-                Operation::Permissions { mode } => observed.map_or_else(
-                    || format!("chmod {mode}"),
-                    |before| format!("{before:04o} → {mode}"),
-                ),
-                Operation::Ownership { uid, gid } => [
-                    uid.map(|v| format!("uid {v}")),
-                    gid.map(|v| format!("gid {v}")),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" "),
-                Operation::Remove => if ja { "削除" } else { "Remove" }.to_owned(),
-                Operation::Service { action } => format!("{action:?}"),
-            };
+        for change in &plan.changes {
+            let action = describe(change, ja);
             if plan.source == Origin::Native {
-                summary = Some(format!("⚠ {action}"));
+                let count = plan.changes.len();
+                summary = Some(match change.operation {
+                    Operation::Ownership { .. } => if ja {
+                        "⚠ 所有者・グループ"
+                    } else {
+                        "⚠ Ownership"
+                    }
+                    .into(),
+                    Operation::Remove if ja => format!("⚠ 削除 {count} 件"),
+                    Operation::Remove => format!("⚠ Remove ({count})"),
+                    _ => format!("⚠ {action}"),
+                });
             }
             lines.push(format!("  {:?}  {action}", change.target));
         }
@@ -239,5 +264,50 @@ mod tests {
         assert!(plan.contains("AI による申告") && plan.contains("0777"));
         assert!(!plan.contains("private-file-content"));
         assert!(!state.command.contains("0777"));
+    }
+
+    #[test]
+    fn removal_counts_names_without_claiming_freed_space() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a"), "secret").unwrap();
+        std::fs::hard_link(tmp.path().join("a"), tmp.path().join("b")).unwrap();
+        let rm = ["/bin/rm", "/usr/bin/rm", "/run/current-system/sw/bin/rm"]
+            .into_iter()
+            .find(|p| Path::new(p).is_file())
+            .unwrap();
+        let inv = Invocation::parse(
+            &["--impact", "test", "--", rm, "a", "b"].map(str::to_owned),
+            tmp.path().into(),
+        )
+        .unwrap();
+        let mut state = OverlayState::new(Scene::Agent);
+        state.command = command(&inv, false, &mut state.warnings);
+        attach(&mut state, &inv, "id", None);
+        let (summary, details) = state.plan.unwrap();
+        assert!(summary.contains("削除 2 件"));
+        assert_eq!(details.matches("6 B").count(), 2);
+        assert!(details.contains("リンク数 2"));
+        assert!(!details.contains("secret") && !details.contains("解放"));
+    }
+
+    #[test]
+    fn ownership_distinguishes_observations_from_claims() {
+        let mut change = preview::PlannedChange {
+            target: "a".into(),
+            operation: Operation::Ownership {
+                uid: Some(23),
+                gid: None,
+            },
+            observed: Some(preview::FileState {
+                uid: 71,
+                gid: 3,
+                mode: 0o640,
+                size: 0,
+                links: 1,
+            }),
+        };
+        assert_eq!(describe(&change, true), "UID 71 → 23");
+        change.observed = None;
+        assert_eq!(describe(&change, true), "UID 23");
     }
 }

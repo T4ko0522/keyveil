@@ -1,4 +1,9 @@
 use super::*;
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::Path,
+};
 fn invocation(target: &Path) -> Invocation {
     Invocation::parse(
         &[
@@ -28,7 +33,7 @@ fn observes_permissions_without_reading_or_changing_contents() {
     fs::write(&target, "DUMMY_SECRET_MUST_NOT_APPEAR").unwrap();
     fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
     let result = collect(&invocation(&target), "request");
-    assert_eq!(result[0].observed_modes, vec![Some(0o640)]);
+    assert_eq!(result[0].changes[0].observed.unwrap().mode, 0o640);
     assert!(!format!("{result:?}").contains("DUMMY_SECRET"));
     assert_eq!(
         fs::metadata(target).unwrap().permissions().mode() & 0o7777,
@@ -128,7 +133,7 @@ fn conflicting_agent_claim_keeps_native_observation_and_real_command() {
     let previews = collect(&inv, "r");
     assert_eq!(previews.len(), 2);
     assert_eq!(previews[0].source, Source::Native);
-    assert_eq!(previews[0].observed_modes[0], Some(0o640));
+    assert_eq!(previews[0].changes[0].observed.unwrap().mode, 0o640);
     assert_eq!(
         previews[0].changes[0].operation,
         Operation::Permissions {
@@ -136,6 +141,7 @@ fn conflicting_agent_claim_keeps_native_observation_and_real_command() {
         }
     );
     assert_eq!(previews[1].source, Source::Agent);
+    assert!(previews[1].changes[0].observed.is_none());
     assert_eq!(previews[1].changes[0].target, "claimed-target");
     assert_eq!(inv.arguments[0], "0600");
 }
@@ -152,4 +158,90 @@ fn directories_have_no_native_mode_prediction_even_with_setgid() {
             mode
         );
     }
+}
+
+fn tool(name: &str, args: &[&str], dir: &Path) -> Invocation {
+    let mut inv = invocation(dir);
+    inv.executable = ["/usr/bin", "/bin", "/run/current-system/sw/bin"]
+        .into_iter()
+        .map(|base| Path::new(base).join(name))
+        .find(|path| path.is_file())
+        .unwrap();
+    inv.cwd = dir.into();
+    inv.arguments = args.iter().map(|s| s.to_string()).collect();
+    inv
+}
+
+#[test]
+fn native_ownership_only_accepts_explicit_ids() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("file"), "dummy").unwrap();
+    for (cmd, value, uid, gid) in [
+        ("chown", "+42", Some(42), None),
+        ("chown", "+42:+43", Some(42), Some(43)),
+        ("chown", ":+43", None, Some(43)),
+        ("chgrp", "+43", None, Some(43)),
+    ] {
+        let inv = tool(cmd, &[value, "--", "file"], tmp.path());
+        let plans = collect(&inv, "test");
+        assert_eq!(plans.len(), 1);
+        let observed = plans[0].changes[0].observed.unwrap();
+        let meta = fs::metadata(tmp.path().join("file")).unwrap();
+        assert_eq!((observed.uid, observed.gid), (meta.uid(), meta.gid()));
+        assert_eq!(
+            plans[0].changes[0].operation,
+            Operation::Ownership { uid, gid }
+        );
+    }
+    for value in [
+        "123",
+        ":+",
+        "root",
+        "+1:",
+        "+2:123",
+        "+4294967295",
+        "+3:+4:+5",
+        "++1",
+    ] {
+        assert!(collect(&tool("chown", &[value, "file"], tmp.path()), "t").is_empty());
+    }
+}
+
+#[test]
+fn native_removal_never_follows_links_or_reports_partial_sets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    fs::write(p.join("file"), "PRIVATE_DATA").unwrap();
+    fs::hard_link(p.join("file"), p.join("-file")).unwrap();
+    std::os::unix::fs::symlink(p.join("file"), p.join("alias")).unwrap();
+    let plans = collect(&tool("rm", &["--", "file", "-file"], p), "id");
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].changes.len(), 2);
+    for change in &plans[0].changes {
+        assert_eq!(change.operation, Operation::Remove);
+        let state = change.observed.unwrap();
+        assert_eq!((state.links, state.size), (2, 12));
+    }
+    assert!(!format!("{plans:?}").contains("PRIVATE_DATA"));
+    for args in [
+        &["file", "missing"][..],
+        &["alias"],
+        &["-file"],
+        &["-r", "."],
+        &["-i", "file"],
+        &["file/"],
+        &["file", "file"],
+        &["file", "--force"],
+    ] {
+        assert!(collect(&tool("rm", args, p), "id").is_empty());
+    }
+    assert!(p.join("file").is_file() && p.join("-file").is_file());
+}
+
+#[test]
+fn multicall_binary_must_not_confuse_rm_with_chmod() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("file"), "dummy").unwrap();
+    let inv = tool("rm", &["600", "file"], tmp.path());
+    assert!(collect(&inv, "id").is_empty());
 }

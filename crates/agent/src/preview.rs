@@ -1,11 +1,8 @@
 //! Request-local plans. File contents and command execution are never used.
 use crate::Invocation;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
+mod native;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -52,9 +49,33 @@ pub struct Preview {
     pub request_id: String,
     pub source: Source,
     pub warnings: Vec<Warning>,
-    pub changes: Vec<Change>,
-    /// Only Native observations populate this field, aligned with changes.
-    pub observed_modes: Vec<Option<u32>>,
+    pub changes: Vec<PlannedChange>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedChange {
+    pub target: String,
+    pub operation: Operation,
+    pub observed: Option<FileState>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileState {
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub size: u64,
+    pub links: u64,
+}
+impl AgentPlan {
+    fn unobserved(&self) -> Vec<PlannedChange> {
+        self.changes
+            .iter()
+            .map(|change| PlannedChange {
+                target: change.target.clone(),
+                operation: change.operation.clone(),
+                observed: None,
+            })
+            .collect()
+    }
 }
 fn mode(value: &str) -> Option<u32> {
     if !(3..=4).contains(&value.len()) || !value.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
@@ -96,55 +117,9 @@ impl AgentPlan {
         Ok(())
     }
 }
-fn chmod(executable: &Path) -> bool {
-    let Ok(path) = fs::canonicalize(executable) else {
-        return false;
-    };
-    if !fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
-        return false;
-    }
-    [
-        "/bin/chmod",
-        "/usr/bin/chmod",
-        "/run/current-system/sw/bin/chmod",
-    ]
-    .iter()
-    .filter_map(|trusted| fs::canonicalize(trusted).ok())
-    .any(|trusted| trusted == path)
-}
-
-fn native(inv: &Invocation, request_id: &str) -> Option<Preview> {
-    if !chmod(&inv.executable) {
-        return None;
-    }
-    let args: Vec<&str> = inv.arguments.iter().map(String::as_str).collect();
-    let (value, target) = match args.as_slice() {
-        [value, target] if !target.starts_with('-') => (*value, *target),
-        ["--", value, target] | [value, "--", target] => (*value, *target),
-        _ => return None,
-    };
-    let after = mode(value)?;
-    let path = inv.cwd.join(target);
-    let metadata = fs::symlink_metadata(&path).ok()?;
-    if !metadata.is_file() {
-        return None;
-    }
-    Some(Preview {
-        request_id: request_id.into(),
-        source: Source::Native,
-        warnings: vec![Warning::StateMayChange],
-        changes: vec![Change {
-            target: path.to_string_lossy().into_owned(),
-            operation: Operation::Permissions {
-                mode: format!("{after:04o}"),
-            },
-        }],
-        observed_modes: vec![Some(metadata.permissions().mode() & 0o7777)],
-    })
-}
 pub fn collect(inv: &Invocation, request_id: &str) -> Vec<Preview> {
     let mut previews = Vec::new();
-    if let Some(preview) = native(inv, request_id) {
+    if let Some(preview) = native::collect(inv, request_id) {
         previews.push(preview);
     }
     if let Some(plan) = &inv.plan
@@ -154,8 +129,7 @@ pub fn collect(inv: &Invocation, request_id: &str) -> Vec<Preview> {
             request_id: request_id.into(),
             source: Source::Agent,
             warnings: vec![Warning::UnverifiedClaim],
-            changes: plan.changes.clone(),
-            observed_modes: vec![None; plan.changes.len()],
+            changes: plan.unobserved(),
         });
     }
     previews
@@ -203,8 +177,7 @@ impl ProviderPlan {
             request_id: expected.request_id.clone(),
             source: Source::Provider { tool: tool.into() },
             warnings: vec![Warning::StateMayChange],
-            observed_modes: vec![None; plan.changes.len()],
-            changes: plan.changes.clone(),
+            changes: plan.unobserved(),
         }))
     }
     pub fn into_preview(self) -> Preview {

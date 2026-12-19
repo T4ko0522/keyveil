@@ -1,4 +1,6 @@
 //! Dedicated headless compositors only. Never inherit display or IPC sockets.
+#[path = "wayland/click.rs"]
+mod click;
 #[path = "wayland/keyboard.rs"]
 mod keyboard;
 #[path = "wayland/niri.rs"]
@@ -128,17 +130,22 @@ fn main() {
         assert!(out.success(), "IPC failed: {arg}");
     };
     let mut windows = Vec::new();
+    let trace = click::Trace::default();
     for n in [1, 2] {
         msg(&format!("focus output HEADLESS-{n}"));
         let id = format!("probe{n}");
-        windows.push(Process(
+        let mut window = Process(
             client(Path::new("foot"))
+                .env("WAYLAND_DEBUG", "client")
+                .stderr(Stdio::piped())
                 .args(["-a", &id])
                 .arg(env::current_exe().unwrap())
                 .arg("--idle")
                 .spawn()
                 .unwrap(),
-        ));
+        );
+        trace.background(window.0.stderr.take().unwrap());
+        windows.push(window);
         await_value(|| {
             let out = client(Path::new("swaymsg"))
                 .args(["-rt", "get_tree"])
@@ -186,23 +193,7 @@ fn main() {
             .unwrap(),
     );
     let stderr = panel.0.stderr.take().unwrap();
-    let reader = thread::spawn(move || {
-        let mut rects = Vec::new();
-        let mut commits = 0;
-        let mut enters = 0;
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if let Some(rect) = region(&line) {
-                rects.push(rect)
-            }
-            if line.contains("set_input_region(") {
-                commits += 1;
-            }
-            if line.contains("wl_keyboard") && line.contains(".enter(") {
-                enters += 1;
-            }
-        }
-        (rects, commits, enters)
-    });
+    let reader = trace.panel(stderr);
     let frame = || {
         capture(&client, |pixels| {
             pixels
@@ -247,8 +238,10 @@ fn main() {
     await_value(|| (frame() > 50000).then_some(()));
     cursor(50, 500);
     await_value(|| (frame() < 30000).then_some(()));
+    click::exercise(&trace, output_x(&client), &msg);
     drop(panel);
-    let (rects, commits, enters) = reader.join().unwrap();
+    reader.join().unwrap();
+    let (rects, commits, enters) = trace.summary();
     println!(
         "panel_pixels={shown} input_updates={commits} rectangles={} keyboard_enters={enters}",
         rects.len()

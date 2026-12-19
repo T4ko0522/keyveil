@@ -25,6 +25,17 @@
         };
     in
     {
+      homeManagerModules.default = import ./nix/home-manager.nix;
+      packages = forLinux (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = pkgs.callPackage ./nix/package.nix { };
+          preview = pkgs.callPackage ./nix/package.nix { preview = true; };
+        }
+      );
       formatter = forLinux (system: formatter nixpkgs.legacyPackages.${system});
       devShells = forLinux (
         system:

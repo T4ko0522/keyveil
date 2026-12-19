@@ -1,0 +1,19 @@
+[Unit]
+Description=Keyveil display request manager
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=keyveild
+Restart=on-failure
+UMask=0077
+RuntimeDirectory=keyveil
+RuntimeDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=graphical-session.target

@@ -35,3 +35,11 @@ Sway 1.12 では実 CLI の `keyveil focus` でも上記と同じ結果になっ
 どちらも AskPass の終了コードは 1、標準出力は空。表示要求のない開始前・終了後とスリープ中は `keyveil focus` が終了コード 1 で拒否された。ホストのセッションは変更していない。
 
 上記の成功時は作業ツリーに [描画応答待ちの変更 #23](https://github.com/T4ko0522/keyveil/issues/23) がある。空の HOME とデバッグ情報なしの dev ビルドで比較すると、f92e19f 単体では入力前に AskPass が終了した。`crates/credentials/src/display.rs` だけを作業ツリーの内容に替えると、模擬ロックとスリープの両方で入力と失効を確認できた。
+
+## 専用クリップボードと要求間の分離
+
+前節と同じ作業ツリーで、開発シェル内から `nix shell nixpkgs#sway nixpkgs#foot nixpkgs#grim nixpkgs#libxkbcommon nixpkgs#wl-clipboard -c poc/target/debug/wayland target/debug/keyveil-ssh-askpass --askpass --clipboard` を実行した。専用の Sway と模擬 logind を使い、同じ daemon に AskPass を 5 回接続した。
+
+- Ctrl+A で選択した後の Ctrl+C と Ctrl+X で通常・プライマリの両方のクリップボードは元の値を維持し、送信時に入力した 5 文字が残った。別の要求で Ctrl+A 後に 1 文字入力し、全体が置き換わることも確認した。
+- 折りたたみ後のホバーで配列名が再表示され、再展開して送信した値は新しい 1 文字だけだった。
+- 模擬ロックで失効した要求は標準出力が空で、次の要求は新しい 1 文字だけを返した。

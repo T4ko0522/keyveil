@@ -15,7 +15,7 @@ P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は�
 | P07 | [YubiKey タッチ検出](p07-touch/summary.md) | P0 | なし | 部分検証 | [手順](p07-touch/implementation.md) |
 | P08 | [エージェント識別](p08-agent-identity/summary.md) | P1 | なし | 実 CLI で部分検証 | [手順](p08-agent-identity/implementation.md) |
 | P09 | [Rune アニメーション](p09-animation/summary.md) | P1 | P02 | 伸縮中のクリック配送を確認 | [手順](p09-animation/implementation.md) |
-| P10 | [Rune 秘密入力](p10-secret-input/summary.md) | P1 | P01 | 隔離 Sway で模擬ロック・スリープ時の失効を確認 | [手順](p10-secret-input/implementation.md) |
+| P10 | [Rune 秘密入力](p10-secret-input/summary.md) | P1 | P01 | 隔離 Sway で失効とクリップボード・要求間の分離を確認 | [手順](p10-secret-input/implementation.md) |
 | P11 | [Pinentry と残り試行回数](p11-pinentry/summary.md) | P1 | P10 | 模擬検証済み | [手順](p11-pinentry/implementation.md) |
 | P12 | [画面ロックとセッション](p12-session-lock/summary.md) | P0 | なし | 部分検証 | [手順](p12-session-lock/implementation.md) |
 | P13 | [起動速度と常駐負荷](p13-performance/summary.md) | P1 | P09 | 部分計測 | [手順](p13-performance/implementation.md) |

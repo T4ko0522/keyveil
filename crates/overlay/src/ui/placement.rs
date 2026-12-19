@@ -74,7 +74,7 @@ impl Placement {
                     }
                     let changed = secret
                         && !state.hidden
-                        && !state.collapsed
+                        && state.expanded()
                         && state.keyboard.layout != layout;
                     if changed {
                         state.keyboard.layout = layout;

@@ -38,6 +38,8 @@ pub(super) fn keyboard(socket: &Path, root: &Path) -> (Connection, Keyboard) {
     (conn, device)
 }
 
+#[path = "clipboard.rs"]
+mod clipboard;
 #[path = "focus.rs"]
 mod focus;
 enum Lease {
@@ -93,6 +95,9 @@ pub(super) fn exercise(
     client: impl Fn(&Path) -> Command,
     msg: impl Fn(&str),
 ) {
+    if env::args().nth(3).as_deref() == Some("--clipboard") {
+        return clipboard::exercise(root, socket, askpass, client, msg);
+    }
     let (conn, kb) = keyboard(socket, root);
     let owner = match env::args().nth(3).as_deref() {
         None => {

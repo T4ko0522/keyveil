@@ -69,3 +69,5 @@ Niri の 3 出力で作業出力と全画面状態を取得した。Niri の非�
 [実 CLI ・ daemon ・ AskPass の連携](../poc/p10-secret-input/implementation.md#実-cli-からのフォーカス要求と失効)でも #27 を再現。模擬ロックとスリープでは入力値を返さず終了した。
 
 [検証用 Sway が終了後も残る問題 #28](https://github.com/T4ko0522/keyveil/issues/28)を修正。専用ソケットで終了を指示し、正常終了時と検証失敗時のプロセス回収を確認した。
+
+[一時展開中に配列名が戻らない問題 #29](https://github.com/T4ko0522/keyveil/issues/29)を修正。[秘密入力のコピー・切り取りと再展開](../poc/p10-secret-input/implementation.md#専用クリップボードと要求間の分離)を隔離 Sway で確認した。

@@ -117,6 +117,8 @@ impl Config {
                 let theme = &config.theme;
                 if !theme.radius.is_finite()
                     || theme.radius < 0.
+                    || !(8.0..=20.0).contains(&theme.font_size)
+                    || !(380.0..=1200.0).contains(&theme.width)
                     || theme
                         .foreground
                         .iter()
@@ -180,14 +182,21 @@ pub enum Outcome {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Theme {
+    pub font_size: f32,
+    pub width: f32,
     pub background: [f32; 4],
     pub foreground: [f32; 4],
     pub radius: f32,
     pub animation: bool,
 }
+impl Theme {
+    pub const DEFAULT_WIDTH: f32 = 604.;
+}
 impl Default for Theme {
     fn default() -> Self {
         Self {
+            font_size: 11.,
+            width: Self::DEFAULT_WIDTH,
             background: [0., 0., 0., 1.],
             foreground: [0.93, 0.95, 0.98, 1.],
             radius: 32.,
@@ -238,5 +247,20 @@ mod journal_tests {
                 assert_eq!(&buf[..len],b"PRIORITY=6\nSYSLOG_IDENTIFIER=keyveild\nMESSAGE=request=42 event=Granted elapsed_ms=17\n");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn theme_dimensions_load_defaults_and_configured_values() {
+        let defaults = Theme::default();
+        assert_eq!(defaults.font_size, 11.);
+        assert_eq!(defaults.width, Theme::DEFAULT_WIDTH);
+        let config: Config = toml::from_str("[theme]\nfont_size=14.0\nwidth=800.0").unwrap();
+        assert_eq!(config.theme.font_size, 14.);
+        assert_eq!(config.theme.width, 800.);
     }
 }

@@ -9,21 +9,31 @@
       fonts =
         pkgs:
         let
-          archive = pkgs.fetchurl {
-            url = "https://seed.line.me/src/images/fonts/LINE_Seed_JP.zip";
-            hash = "sha256-dcAUTLEHbqH+XJvwgTljM9QLbUtmxfgSYE6sLAh/T0g=";
+          plexSource = "https://raw.githubusercontent.com/google/fonts/0b58fb370093f9a9f4ff785d94405710b79de67c/ofl/ibmplexsansjp";
+          plex = pkgs.fetchurl {
+            url = "${plexSource}/IBMPlexSansJP-Regular.ttf";
+            hash = "sha256-Ny+LupXzhoVq5DXcDmnwjbHKwpvtUT2ZFxoK4tMHuio=";
+          };
+          plexLicense = pkgs.fetchurl {
+            url = "${plexSource}/OFL.txt";
+            hash = "sha256-fmsoGO29j2oBroBkHMjxalEIDQj7TlMr46C290rbB9o=";
+          };
+          openMono = pkgs.fetchurl {
+            url = "https://github.com/anomalyco/openmono/releases/download/v1.002/OpenMono-1.002.zip";
+            hash = "sha256-KwfTgROJPYysY5irBdJ/Ngq1BdCkE+sYNN8No97RYTs=";
           };
           bundle = pkgs.runCommand "keyveil-fonts" { } ''
             mkdir -p "$out/licenses"
             cp ${./nix/font-licenses}/* "$out/licenses/"
-            ${pkgs.unzip}/bin/unzip -p ${archive} '*/Desktop/OTF/LINESeedJP_OTF_Rg.otf' > "$out/LINESeedJP_OTF_Rg.otf"
-            ${pkgs.unzip}/bin/unzip -p ${archive} '*/OFL.txt' > "$out/licenses/LINE-Seed-JP"
-            cp ${pkgs.plemoljp}/share/fonts/truetype/PlemolJP-Regular.ttf "$out/"
+            cp ${plex} "$out/IBMPlexSansJP-Regular.ttf"
+            cp ${plexLicense} "$out/licenses/IBM-Plex-Sans-JP"
+            ${pkgs.unzip}/bin/unzip -p ${openMono} '*/ttf/OpenMono-Regular.ttf' > "$out/OpenMono-Regular.ttf"
+            ${pkgs.unzip}/bin/unzip -p ${openMono} '*/OFL.txt' > "$out/licenses/OpenMono"
           '';
         in
         {
-          KEYVEIL_FONT = "${bundle}/LINESeedJP_OTF_Rg.otf";
-          KEYVEIL_CODE_FONT = "${bundle}/PlemolJP-Regular.ttf";
+          KEYVEIL_FONT = "${bundle}/IBMPlexSansJP-Regular.ttf";
+          KEYVEIL_CODE_FONT = "${bundle}/OpenMono-Regular.ttf";
           licenses = "${bundle}/licenses";
         };
       runtimeLibraryPath =

@@ -32,19 +32,24 @@ pub(super) fn control(button: El, animate: bool) -> El {
         )
 }
 
-pub(super) const ENTER: f64 = 0.38;
+pub(super) const ENTER: f64 = 0.34;
+pub(super) const EXIT: f64 = 0.22;
+
+fn entry(time: f64) -> f32 {
+    1. - (1. - (time / ENTER).clamp(0., 1.) as f32).powi(3)
+}
 
 pub(super) fn reveal(s: &OverlayState) -> f32 {
     if !s.theme.animation {
         return 1.;
     }
-    if s.scene == Scene::Success && s.elapsed_seconds > 1.28 {
-        let t = ((s.elapsed_seconds - 1.28) / 0.22).min(1.) as f32;
-        return 1. - t.powi(3);
+    let start = s.exit_started.unwrap_or(s.last_tick);
+    let mut elapsed = s.last_tick - start;
+    if s.scene == Scene::Success {
+        elapsed = elapsed.max(s.elapsed_seconds - (1.5 - EXIT));
     }
-    // A small overshoot, with zero velocity at the final position.
-    let remaining = (1. - s.last_tick / ENTER).max(0.) as f32;
-    1. + remaining.powi(2) * (0.65 - 1.65 * remaining)
+    let t = (elapsed / EXIT).clamp(0., 1.) as f32;
+    entry(start) * (1. - t.powi(3))
 }
 
 pub(super) fn panel(card: El, s: &OverlayState, height: f32) -> El {
@@ -54,16 +59,13 @@ pub(super) fn panel(card: El, s: &OverlayState, height: f32) -> El {
         Spring::new(0.42, 0.12)
     };
     let p = reveal(s);
-    let bounce = (p - 1.).max(0.);
     card.key("capsule")
         .animated_changes()
         .motion(spring)
         .origin(0.5, 0.)
-        .scale_xy(1., 1. + bounce)
-        .scale_motion(rune::Anim::INSTANT)
-        .offset(0., (p.min(1.) - 1.) * height)
+        .offset(0., (p - 1.) * height)
         .offset_motion(rune::Anim::INSTANT)
-        .opacity((p * 2.).min(1.))
+        .opacity(p)
         .opacity_motion(rune::Anim::INSTANT)
 }
 

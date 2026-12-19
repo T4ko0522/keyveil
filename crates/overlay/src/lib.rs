@@ -53,6 +53,8 @@ pub struct OverlayState {
     pub countdown: u8,
     pub elapsed_seconds: f64,
     last_tick: f64,
+    #[cfg(feature = "rune-ui")]
+    exit_started: Option<f64>,
     last_scene: Scene,
     had_padlock: bool,
     pub details: String,
@@ -61,7 +63,6 @@ pub struct OverlayState {
     pub command: String,
     pub command_open: bool,
     pub heading: Option<String>,
-    pub details_open: bool,
     pub theme: Theme,
 }
 impl OverlayState {
@@ -79,6 +80,8 @@ impl OverlayState {
             countdown: 3,
             elapsed_seconds: 0.,
             last_tick: 0.,
+            #[cfg(feature = "rune-ui")]
+            exit_started: None,
             last_scene: scene,
             had_padlock: false,
             details: String::new(),
@@ -86,7 +89,6 @@ impl OverlayState {
             command: String::new(),
             command_open: false,
             heading: None,
-            details_open: false,
             theme: Theme::default(),
         }
     }

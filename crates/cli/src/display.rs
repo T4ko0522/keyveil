@@ -48,11 +48,7 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
             "Unknown model"
         },
     );
-    let mut model = format!("{}{}", model.prefix, model.name);
-    if model.chars().count() > 24 {
-        model = model.chars().take(23).chain(['…']).collect()
-    }
-    state.heading = Some(model);
+    state.heading = Some(format!("{}{}", model.prefix, model.name));
     let command = inv
         .sudo_arguments(cache)
         .iter()
@@ -138,7 +134,7 @@ pub fn show(
                     break Reason::Deadline;
                 }
                 if end.as_ref().is_some_and(|r| r.try_recv().is_ok()) {
-                    break Reason::User;
+                    handle.update(|s, _| s.event(keyveil_overlay::Event::Close));
                 }
                 if !matches!(client.send(&Command::Poll),Ok(Event::Granted{id:ref owner}) if owner==&id)
                 {
@@ -146,7 +142,7 @@ pub fn show(
                 }
                 let close = tx.clone();
                 handle.update_if(move |s, _| {
-                    if s.closed {
+                    if ui::finished(s) {
                         let _ = close.send(Reason::User);
                     }
                     false
@@ -158,9 +154,10 @@ pub fn show(
                     feedback = true;
                     let reply = tx.clone();
                     handle.after_presented(move |s, outcome, _| {
-                        let reason = if s.closed {
-                            Reason::User
-                        } else if !s.collapsed
+                        if s.closed {
+                            return;
+                        }
+                        let reason = if !s.collapsed
                             && matches!(outcome, ui::PresentedOutcome::Presented(Some(_)))
                         {
                             Reason::Unverified
@@ -176,7 +173,6 @@ pub fn show(
                     }
                     handle.update(move |s, _| {
                         s.scene = Scene::Error;
-                        s.heading = None;
                     });
                 }
                 if kind == Kind::AgentSudo
@@ -244,12 +240,11 @@ mod identity_tests {
             &[],
             Some("a-very-long-harness-name-that-cannot-fit"),
             Some("provider"),
-            Some("model-123"),
+            Some("model-123-with-a-long-version-name"),
         );
         let state = agent(&inv, &identity, false, Theme::default());
         let heading = state.heading.unwrap();
-        assert!(heading.chars().count() <= 20);
-        assert!(heading.contains("model-123"));
+        assert!(heading.ends_with("model-123-with-a-long-version-name"));
         assert!(heading.contains(if state.japanese { "申告" } else { "claimed" }));
         let (harness, provider) = state.sources.unwrap();
         let prefix = if state.japanese {

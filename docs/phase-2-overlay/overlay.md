@@ -4,25 +4,29 @@
 
 ## 検証とプレビュー
 
+`nix run .#preview -- --overlay agent` で Wayland の画面上端に模擬の AI Sudo 要求を表示する。`agent` を `touch` に替えるとタッチ通知になる。どちらも「×」で閉じるまで待機し、認証やコマンド実行は行わない。
+
 `nix develop -c cargo run -p keyveil-overlay --features rune-ui --bin keyveil-preview -- --bar --demo` で、タッチ待ちから成功表示の収納までを模擬再生する。認証やコマンド実行は行わない。
 
 Nix パッケージでは `nix run .#preview -- --scene agent --snap /tmp/keyveil-agent.png` でフォントを含む画像を出力する。
 
 `nix develop -c cargo test -p keyveil-overlay --features rune-ui --test state` で要求世代、取消、手動折りたたみ、Esc、SecretInput の消去、Rune Runtime のボタン操作と詳細スクロールを検証する。
 
-`nix develop -c cargo test -p keyveil-overlay --features rune-ui --lib shell_colors` で日本語を含むコマンドの全文と省略時の色範囲を確認する。
+`nix develop -c cargo test -p keyveil-overlay --features rune-ui --lib shell_colors` で日本語を含むコマンドの全文と省略時に Bash の構文色が残ることを確認する。
+
+Wayland ではボタン、入力欄、選択できる本文とコード、スクロール可能な詳細欄と展開したコマンド欄、折りたたみ用のヘッダーを入力対象にする。Niri でボタンの入力領域を確認した。
 
 ```sh
 nix develop -c cargo run -p keyveil-overlay --features rune-ui --bin keyveil-preview -- --scene long --snap /tmp/keyveil-long.png
 ```
 
-scene は touch、check、agent、secret、confirm、collapsed、countdown、running、success、error、unknown、english、long、expanded。認証やコマンドは起動しない。[AI Sudo](assets/agent-cpu.png) と [30 引数の日英混在文](assets/long-cpu.png) を CPU 描画し、視覚確認した。開発シェル外の Nix パッケージの結果は [P13](../poc/p13-performance/implementation.md) を参照。通常の UI は LINE Seed JP Regular、コマンドは PlemolJP Regular を使う。開発シェルと Nix パッケージがそれぞれ `KEYVEIL_FONT` と `KEYVEIL_CODE_FONT` にフォントファイルを設定し、プレビューとネイティブで共有する。
+scene は touch、check、agent、secret、confirm、collapsed、countdown、running、success、error、unknown、english、long、expanded。認証やコマンドは起動しない。[AI Sudo](assets/agent-cpu.png) と [30 引数の日英混在文](assets/long-cpu.png) を CPU 描画し、視覚確認した。開発シェル外の Nix パッケージの結果は [P13](../poc/p13-performance/implementation.md) を参照。通常の UI は IBM Plex Sans JP Regular、コマンドは OpenMono Regular を使う。開発シェルと Nix パッケージがそれぞれ `KEYVEIL_FONT` と `KEYVEIL_CODE_FONT` にフォントファイルを設定し、プレビューとネイティブで共有する。
 
 ## 実装と制約
 
 カプセルは状態に応じて高さが変わり、Rune の spring motion を適用する。指紋とチェックは SVG。タッチ確認だけでチェックと確認済みの案内へ切り替え、待機消失では切り替えない。カウントダウン、実行中の経過秒、確認済み成功の 1.5 秒後の終了を時計で更新する。結果不明と失敗は残す。
 
-詳細の `+` を選択した場合だけ本文でスクロールを受け付ける。本文は折り返す。秘密入力は Rune SecretInput を使用し、折りたたみと閉じる操作で消去する。送信アダプターは実装しない。
+本文とコードはドラッグで範囲選択、ダブルクリックで単語選択し、Ctrl+C でコピーできる。コピーボタンは省略中でも全文をコピーする。展開・縮小ボタンはその右に置き、両方のサイズをパネル幅と文字サイズに合わせる。ヘッダーを上に 16 px 以上ドラッグして離すと折りたたむ。詳細欄は折り返した本文が収まらない場合だけ、直接スクロールできる。秘密入力は Rune SecretInput を使用し、折りたたみと閉じる操作で消去する。送信アダプターは実装しない。
 
 ネイティブ設定は上辺中央、余白 0、幅 644、部分入力、on-demand キーボード。設定の `[overlay]` で `output` に出力名を指定できる。未設定・未接続時はコンポジターに配置を委ね、指定先の再接続で [表示を戻す](../poc/p02-layer-shell/implementation.md)。指紋からチェックへはクロスフェードを適用する。プレビューの成功表示は模擬状態のみ。
 
@@ -30,7 +34,7 @@ scene は touch、check、agent、secret、confirm、collapsed、countdown、run
 
 ## 入力欄と可変幅の仕上げ
 
-秘密入力は高さ 116 のカプセル内に背景付きの入力欄を設け、`secret` scene ではダミー文字列をマスクして描画する。詳細が空なら `+` を表示しない。短い通知と折りたたみは幅 380 に縮小し、中央位置を保つ。長い見出しは省略し、操作ボタンを画面内に残す。`confirm` scene の OK はプレビューを閉じるだけで認証や実行を許可しない。`collapsed` scene で折りたたみ表示を再現できる。
+秘密入力は高さ 116 のカプセル内に背景付きの入力欄を設け、`secret` scene ではダミー文字列をマスクして描画する。短い通知と折りたたみは幅 380 に縮小し、中央位置を保つ。見出しはアイコンと操作ボタンを除いた幅に収まらない場合だけ末尾を省略する。`confirm` scene の OK はプレビューを閉じるだけで認証や実行を許可しない。`collapsed` scene で折りたたみ表示を再現できる。
 
 追加後、対象限定の Rune Runtime テスト 13 件が成功。`cargo fmt -p keyveil-overlay` を実行した。
 
@@ -46,7 +50,7 @@ Wayland layer-shell の Overlay 層で `ExclusiveZone::Ignore` を指定し、�
 
 コードブロックは Rune Kit の組み込み Bash ハイライターと暗色テーマを使う。省略時も展開時も構文をグレーの濃淡で示す。シェルによる解釈や実行は行わない。
 
-展開時と折りたたみ時はモデル名の左にハーネス、プロバイダーの順でロゴを並べ、詳細を開いても名称は表示しない。申告・推定の表示は残す。未対応・不明は `?` を使う。ロゴには状態色を重ねず、単色の `currentColor` だけを黒背景用の白で描く。
+展開時と折りたたみ時はモデル名の左にハーネス、プロバイダーの順でロゴを並べ、名称は表示しない。申告だけを明示する。失敗時はモデル名を残し、その右に失敗ステータスを表示する。未対応・不明は `?` を使う。ロゴには状態色を重ねず、単色の `currentColor` だけを黒背景用の白で描く。
 
 [Gemini CLI](https://geminicli.com/brand-kit/)、[OpenCode](https://opencode.ai/brand)、[OpenRouter](https://openrouter.ai/brand/)、[LM Studio](https://lmstudio.ai/brand) は各社の配布 SVG、[Google](https://commons.wikimedia.org/wiki/File:Google_Favicon_2025.svg) はグラデーション版を使用する。その他は [Lobe Icons](https://github.com/lobehub/lobe-icons) 1.107.0 の SVG と [MIT ライセンス](../../crates/overlay/assets/lobe/LICENSE) を同梱する。
 
@@ -56,6 +60,6 @@ Wayland layer-shell の Overlay 層で `ExclusiveZone::Ignore` を指定し、�
 
 ## フォントの配布
 
-[LINE Seed JP](https://seed.line.me/index_jp.html) と [PlemolJP 3.1.0](https://github.com/yuru7/PlemolJP/blob/v3.1.0/LICENSE) は SIL OFL 1.1。Regular を改変せずに使用し、[OFL 第 2 項](https://openfontlicense.org/open-font-license-official-text/) に従って著作権表示とライセンスを同梱する。書体の変更は不要。
+[IBM Plex Sans JP](https://fonts.google.com/specimen/IBM+Plex+Sans+JP) と [OpenMono](https://openmono.com/) は SIL OFL 1.1。Regular を改変せずに使用し、配布元の OFL.txt を同梱する。
 
-本体とプレビューの `share/licenses/keyveil/fonts/` から各文書を参照できる。LINE Seed JP は公式 ZIP の OFL.txt を使用する。[その他の通知](../../nix/font-licenses/) は PlemolJP とその素材の Hack、Nerd Fonts、Rune の Inter、IBM Plex Mono に対応する。フォントや Rune の更新時は配布元の文書と照合する。
+本体とプレビューの `share/licenses/keyveil/fonts/` から両書体と [Rune の Inter、IBM Plex Mono](../../nix/font-licenses/) のライセンスを参照できる。

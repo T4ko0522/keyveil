@@ -4,14 +4,14 @@ use keyveil_overlay::*;
 #[test]
 fn interactive_overlays_prepare_the_layer_before_enabling_keyboard_input() {
     for scene in [Scene::Running, Scene::Success] {
-        let options = ui::overlay_spec(scene).options;
+        let options = ui::overlay_spec(scene, &Theme::default()).options;
         assert_eq!(options.keys, rune::KeyPolicy::None);
         assert_eq!(options.input, rune::OverlayInput::Regions);
     }
     for scene in [Scene::Touch, Scene::Agent, Scene::Secret, Scene::Confirm] {
-        assert!(ui::overlay_spec(scene).options.prewarm);
+        assert!(ui::overlay_spec(scene, &Theme::default()).options.prewarm);
         assert_eq!(
-            ui::overlay_spec(scene).options.keys,
+            ui::overlay_spec(scene, &Theme::default()).options.keys,
             rune::KeyPolicy::OnDemand
         );
     }
@@ -113,31 +113,36 @@ fn close_button_is_interactive_and_background_does_not_close() {
 }
 #[cfg(feature = "rune-ui")]
 #[test]
-fn long_details_only_capture_scroll_after_explicit_selection() {
-    let mut state = OverlayState::new(Scene::Agent);
-    state.details = "argument with spaces and 日本語\n".repeat(30);
-    state.theme.animation = false;
-    let mut runtime = rune::Runtime::new(
-        state,
-        ui::view,
-        ui::OVERLAY_SIZE,
-        rune::Env {
-            system_dark: true,
-            scale: 1.,
-        },
-    );
-    runtime.frame(0.);
-    assert!(runtime.scroll_offset_f64("details").is_none());
-    let (x, y) = runtime.find("+").unwrap();
-    runtime.pointer_down(x, y);
-    runtime.pointer_up(x, y);
-    runtime.frame(1. / 60.);
-    assert!(runtime.state.details_open);
-    assert!(
-        runtime
-            .scroll_max_f64("details")
-            .is_some_and(|(_, y)| y > 0.)
-    );
+fn details_scroll_without_a_button_only_when_the_text_overflows() {
+    for (details, overflow) in [
+        ("one\ntwo\nthree".to_owned(), false),
+        ("one\ntwo\nthree\nfour".to_owned(), true),
+        ("長い詳細文 ".repeat(150), true),
+    ] {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.details = details;
+        state.command = "sudo /bin/true".into();
+        state.theme.animation = false;
+        let mut rt =
+            rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(rt.find("+").is_none());
+        assert_eq!(
+            rt.scroll_max_f64("details").is_some_and(|(_, y)| y > 0.),
+            overflow
+        );
+        let (x, y) = rt.find("details").unwrap();
+        let command = rt.find("command-block");
+        rt.wheel(x, y, -40.);
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(
+            rt.scroll_offset_f64("details").is_some_and(|(_, y)| y > 0.),
+            overflow
+        );
+        assert_eq!(rt.find("command-block"), command);
+    }
 }
 #[test]
 fn clock_counts_down_tracks_runtime_and_closes_confirmed_success() {
@@ -198,7 +203,7 @@ fn closed_success_has_no_controls() {
 }
 #[cfg(feature = "rune-ui")]
 #[test]
-fn secret_preview_has_room_and_empty_details_hide_the_button() {
+fn secret_preview_has_room_without_details() {
     let mut state = OverlayState::new(Scene::Secret);
     state.theme.animation = false;
     let mut runtime = rune::Runtime::new(
@@ -211,7 +216,7 @@ fn secret_preview_has_room_and_empty_details_hide_the_button() {
         },
     );
     runtime.frame(0.);
-    assert!(runtime.find("+").is_none());
+    assert!(runtime.find("details").is_none());
     let (_, y) = runtime.find("secret").unwrap();
     assert!(y > 65. && y < 160.);
 }
@@ -250,7 +255,7 @@ fn confirmed_touch_no_longer_prompts_for_another_touch() {
 #[cfg(feature = "rune-ui")]
 #[test]
 fn overlay_anchors_to_output_above_reserved_bar() {
-    let spec = ui::overlay_spec(Scene::Agent);
+    let spec = ui::overlay_spec(Scene::Agent, &Theme::default());
     assert_eq!(spec.edge, rune::ScreenEdge::Top);
     assert_eq!(spec.margin, 0.);
     assert!(spec.size.0 >= 604. + 2. * 20., "expanded curves must fit");
@@ -278,8 +283,11 @@ fn header_stays_centered_in_top_bar_when_collapsed() {
             },
         );
         runtime.frame(0.);
-        let (_, y) = runtime.find("×").unwrap();
+        let (close_x, y) = runtime.find("×").unwrap();
         assert!((y - 20.).abs() < 1., "button center at {y}");
+        let (x, cy) = runtime.find("collapse-toggle").unwrap();
+        assert_eq!((close_x - x, cy), (44., y));
+        assert_eq!(runtime.find("collapse-line"), Some((x, cy)));
     }
 }
 
@@ -308,14 +316,15 @@ fn command_expands_independently_and_scrolls_only_on_demand() {
     );
     rt.frame(0.);
     assert!(rt.scroll_offset_f64("command").is_none());
-    for icon in ["command-down", "command-up"] {
-        let (x, y) = rt.find(icon).unwrap();
+    for expanded in [true, false] {
+        let (x, y) = rt.find("command-toggle").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1. / 60.);
-        if icon == "command-down" {
+        assert_eq!(rt.state.command_open, expanded);
+        if expanded {
             assert!(rt.scroll_max_f64("command").is_some_and(|(_, y)| y > 0.));
-            assert!(!rt.state.details_open);
+            assert!(rt.scroll_offset_f64("details").is_none());
         }
     }
     assert!(rt.scroll_offset_f64("command").is_none());
@@ -326,6 +335,8 @@ fn command_expands_independently_and_scrolls_only_on_demand() {
 #[test]
 fn short_command_needs_no_expansion() {
     let mut state = OverlayState::new(Scene::Agent);
+    state.details = "模擬要求\nメッセージを表示\n/tmp".into();
+    state.theme.animation = false;
     state.command = "sudo -k -- /bin/true".into();
     let mut rt = rune::Runtime::new(
         state,
@@ -337,8 +348,10 @@ fn short_command_needs_no_expansion() {
         },
     );
     rt.frame(1. / 60.);
-    assert!(rt.find("command-down").is_none());
+    assert!(rt.find("command-toggle").is_none());
     assert!(rt.find("command").is_some());
+    let top = rt.find("command-block").unwrap().1 - 24.;
+    assert_eq!(top, 105.);
 }
 
 #[cfg(feature = "rune-ui")]
@@ -346,7 +359,6 @@ fn short_command_needs_no_expansion() {
 fn expanded_agent_shows_two_source_icons_on_one_line() {
     let mut state = OverlayState::new(Scene::Agent);
     state.details = "Preview".into();
-    state.details_open = true;
     state.sources = Some((
         "Codex".repeat(30).as_str().into(),
         "OpenAI".repeat(30).as_str().into(),
@@ -371,6 +383,7 @@ fn expanded_agent_shows_two_source_icons_on_one_line() {
 #[cfg(feature = "rune-ui")]
 #[test]
 fn loads_ui_and_code_fonts_in_order() {
+    assert_eq!(ui::FONT_FAMILIES, ("IBM Plex Sans JP", "OpenMono"));
     let fonts = ui::fonts().unwrap();
     let expected: Vec<_> = ["KEYVEIL_FONT", "KEYVEIL_CODE_FONT"]
         .into_iter()
@@ -385,7 +398,7 @@ fn loads_ui_and_code_fonts_in_order() {
 
 #[cfg(feature = "rune-ui")]
 #[test]
-fn source_names_stay_hidden_when_details_open() {
+fn source_names_stay_hidden_when_collapsed_and_expanded() {
     let mut state = OverlayState::new(Scene::Agent);
     state.details = "Preview".into();
     state.sources = Some(("Codex".into(), "OpenAI".into()));
@@ -403,22 +416,15 @@ fn source_names_stay_hidden_when_details_open() {
     for key in ["codex", "openai"] {
         assert!(rt.find(key).is_some(), "{key}");
     }
-    assert!(rt.find("harness-name").is_none());
-    assert!(rt.find("provider-name").is_none());
-    let (x, y) = rt.find("+").unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(1. / 60.);
-    assert!(rt.state.details_open);
-    assert!(rt.find("harness-name").is_none());
-    assert!(rt.find("provider-name").is_none());
     for _ in 0..2 {
+        assert!(rt.find("harness-name").is_none());
+        assert!(rt.find("provider-name").is_none());
         let (h, hy) = rt.find("harness-icon").unwrap();
         let (p, py) = rt.find("provider-icon").unwrap();
         assert!((hy - 20.).abs() < 1. && (py - 20.).abs() < 1.);
         let (m, my) = rt.find("heading").unwrap();
         assert!(h < p && p < m && (my - py).abs() < 1.);
-        let (x, y) = rt.find("^").unwrap();
+        let (x, y) = rt.find("collapse-toggle").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1. / 60.);
@@ -523,4 +529,275 @@ fn unlock_requires_a_padlock_and_confirmed_success_in_the_same_request() {
         rt.frame(0.);
         assert!(rt.find("unlock").is_none());
     }
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn native_regions_follow_visible_controls() {
+    let mut state = OverlayState::new(Scene::Agent);
+    state.details = "test".repeat(100);
+    state.command = "sudo printf ".repeat(50);
+    let mut rt = rune::Runtime::new(
+        state,
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.poll = Some(ui::poll);
+    let inside = |regions: &[[f32; 4]], (x, y)| {
+        regions
+            .iter()
+            .any(|&[l, t, r, b]| l <= x && x < r && t <= y && y < b)
+    };
+    for key in [
+        "command-toggle",
+        "command-toggle",
+        "collapse-toggle",
+        "collapse-toggle",
+        "×",
+    ] {
+        for _ in 0..90 {
+            rt.frame(1. / 60.);
+        }
+        let pos = rt.find(key).unwrap();
+        assert!(
+            inside(rt.hit_regions(), pos),
+            "{key} at {pos:?} outside {:?}",
+            rt.hit_regions()
+        );
+        assert_eq!(inside(rt.hit_regions(), (322., 20.)), !rt.state.collapsed);
+        assert!(!inside(rt.hit_regions(), (1., 300.)));
+        for area in ["details-text", "command-text", "command-copy"] {
+            if let Some(center) = rt.find(area) {
+                assert!(inside(rt.hit_regions(), center), "{area}");
+            }
+        }
+        let collapsed = rt.state.collapsed;
+        rt.pointer_down(pos.0, pos.1);
+        rt.pointer_up(pos.0, pos.1);
+        rt.frame(1. / 60.);
+        if key == "collapse-toggle" {
+            assert_ne!(collapsed, rt.state.collapsed);
+        }
+    }
+    assert!(rt.state.closed);
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn configured_width_and_font_size_reach_the_overlay() {
+    for (width, font_size) in [(380., 20.), (800., 12.)] {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.theme.animation = false;
+        state.theme.width = width;
+        state.theme.font_size = font_size;
+        state.details = "one\ntwo\nthree".into();
+        state.command = "W".repeat(48);
+        let size = ui::overlay_spec(state.scene, &state.theme).size;
+        assert_eq!(size.0, width + 40.);
+        let mut rt = rune::Runtime::new(
+            state,
+            ui::view,
+            size,
+            rune::Env {
+                system_dark: true,
+                scale: 1.,
+            },
+        );
+        rt.frame(0.);
+        assert_eq!(rt.find("×").unwrap().0, width - 16.);
+        assert_eq!(
+            rt.find("command-block").unwrap().1 - 24.,
+            60. + 3. * (font_size + 4.)
+        );
+        assert_eq!(rt.find("command-toggle").is_some(), width == 380.);
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn command_buttons_scale_together_and_keep_the_toggle_on_the_right() {
+    let mut previous = 0.;
+    for (width, font) in [(380., 8.), (604., 11.), (800., 16.), (1200., 20.)] {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.theme.width = width;
+        state.theme.font_size = font;
+        state.theme.animation = false;
+        state.sources = Some(("codex".into(), "openai".into()));
+        state.command = "sudo printf ".repeat(60);
+        let size = ui::overlay_size(&state.theme);
+        let mut rt = rune::Runtime::new(state, ui::view, size, rune::Env::new(true, 1.));
+        rt.frame(0.);
+        let harness = rt.find("harness-icon").unwrap();
+        let mut side = 0.;
+        for expanded in [false, true, false] {
+            assert_eq!(rt.state.command_open, expanded);
+            let rect = |key| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .rect
+            };
+            let copy = rect("command-copy");
+            let (x, y) = rt.find("command-chevron").unwrap();
+            assert!(copy[0] + copy[2] < x);
+            let toggle = rect("command-toggle");
+            assert_eq!(&copy[1..], &toggle[1..]);
+            assert!(copy[2] > previous && copy[2] <= 40.);
+            assert_eq!(rt.find("harness-icon").unwrap(), harness);
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .filter(|e| e.key.as_deref() == Some("codex"))
+                    .count(),
+                1
+            );
+            side = copy[2];
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+        }
+        previous = side;
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn command_arrow_pixels_reverse_after_click_with_harness_present() {
+    use rune::render::cpu_boot;
+    let mut state = OverlayState::new(Scene::Error);
+    state.sources = Some(("codex".into(), "?".into()));
+    state.command = "sudo printf ".repeat(30);
+    state.details = "one\ntwo\nthree".into();
+    let mut rt = rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+    rt.poll = Some(ui::poll);
+    let (w, h) = (ui::OVERLAY_SIZE.0 as u32, ui::OVERLAY_SIZE.1 as u32);
+    for expanded in [false, true, false] {
+        for _ in 0..75 {
+            rt.frame(1. / 60.);
+        }
+        let (x, y) = rt.find("command-toggle").unwrap();
+        let scene =
+            cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (w, h), [0.; 4]);
+        let mut buf = vec![0; (w * h * 4) as usize];
+        cpu_boot::paint(&scene, &mut cpu_boot::Target::new(&mut buf, w, h), 1).unwrap();
+        let mut sums = [0usize; 2];
+        let mut counts = [0usize; 2];
+        // Compare the average y of the tip with the two outer arms.
+        for row in 0..16 {
+            for col in 0..16 {
+                let i = ((y as usize + row - 8) * w as usize + x as usize + col - 8) * 4;
+                if buf[i..i + 3].iter().any(|&v| v > 120) {
+                    let zone = usize::from(!(6..10).contains(&col));
+                    sums[zone] += row;
+                    counts[zone] += 1;
+                }
+            }
+        }
+        assert!(counts.iter().all(|&n| n > 0));
+        assert!((8..60).contains(&counts.iter().sum::<usize>()));
+        assert_eq!(sums[0] * counts[1] < sums[1] * counts[0], expanded);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn heading_keeps_the_full_english_touch_prompt_when_it_fits() {
+    let mut state = OverlayState::new(Scene::Touch);
+    state.japanese = false;
+    state.theme.animation = false;
+    let mut rt = rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+    rt.frame(0.);
+    let heading = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("heading-Touch-Waiting"))
+        .unwrap();
+    assert_eq!(heading.text.as_deref(), Some("Touch your security key"));
+    assert!(
+        rune::text::measure(
+            rt.state.label(),
+            &[],
+            rune::TextStyle::new(rt.state.theme.font_size, 500.),
+            None
+        )
+        .0 <= heading.rect[2]
+    );
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn agent_failure_keeps_model_and_shows_status_in_both_layouts() {
+    for (japanese, label) in [(false, "Failed"), (true, "失敗")] {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.japanese = japanese;
+        state.theme.animation = false;
+        state.sources = Some(("codex".into(), "openai".into()));
+        state.heading = Some("gpt-6.3-astra".into());
+        let mut rt =
+            rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(rt.find("agent-failure").is_none());
+        rt.state.scene = Scene::Error;
+        for collapsed in [false, true] {
+            rt.state.collapsed = collapsed;
+            rt.invalidate();
+            rt.frame(1. / 60.);
+            let elements = rt.elements();
+            let model = elements
+                .iter()
+                .find(|e| e.text.as_deref() == Some("gpt-6.3-astra"))
+                .unwrap();
+            let status = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("agent-failure"))
+                .unwrap();
+            assert_eq!(status.text.as_deref(), Some(label));
+            assert!(model.rect[0] + model.rect[2] <= status.rect[0]);
+            assert!(status.rect[0] + status.rect[2] < rt.find("×").unwrap().0);
+        }
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn panel_motion_slows_on_entry_and_accelerates_on_close() {
+    let mut rt = rune::Runtime::new(
+        OverlayState::new(Scene::Touch),
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env::new(true, 1.),
+    );
+    rt.poll = Some(ui::poll);
+    let advance = |rt: &mut rune::Runtime<OverlayState>, frames| {
+        for _ in 0..frames {
+            rt.frame(0.01);
+        }
+        rt.find("capsule").unwrap().1
+    };
+    rt.frame(0.);
+    let early = advance(&mut rt, 8);
+    let middle = advance(&mut rt, 8);
+    let rest = advance(&mut rt, 30);
+    assert!(early < middle && middle <= rest && middle - early > rest - middle);
+    let (x, y) = rt.find("×").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    let start = advance(&mut rt, 2);
+    assert!(!ui::finished(&rt.state));
+    assert!(rt.hit_regions().is_empty());
+    let midway = advance(&mut rt, 8);
+    let late = advance(&mut rt, 8);
+    assert!(start > midway && midway > late && midway - late > start - midway);
+    for _ in 0..15 {
+        rt.frame(0.01);
+    }
+    assert!(rt.find("capsule").is_none());
+    assert!(ui::finished(&rt.state));
 }

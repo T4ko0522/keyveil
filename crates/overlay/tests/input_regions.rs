@@ -5,9 +5,9 @@ use keyveil_overlay::{OverlayState, Scene, ui};
 #[test]
 fn wayland_can_target_controls_and_secret_input() {
     for (scene, key) in [
-        (Scene::Touch, "^"),
+        (Scene::Touch, "collapse-toggle"),
         (Scene::Touch, "×"),
-        (Scene::Agent, "+"),
+        (Scene::Agent, "details-text"),
         (Scene::Secret, "secret"),
         (Scene::Confirm, "OK"),
     ] {

@@ -54,7 +54,7 @@ fn agent_preview(s: &mut OverlayState) {
 fn demo(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
     use keyveil_overlay::Event;
     if s.closed {
-        return false;
+        return keyveil_overlay::ui::poll(s, now, tx);
     }
     let collapsed = s.collapsed;
     match s.scene {
@@ -86,8 +86,45 @@ fn preview_sources(s: &mut OverlayState, harness: &str, provider: &str) {
     s.heading = Some(provider.into());
 }
 
-fn main() {
+fn waiting_overlay(name: &str) -> Result<OverlayState, String> {
+    let mut state = OverlayState::new(Scene::Touch);
+    match name {
+        "agent" => agent_preview(&mut state),
+        "touch" => (),
+        _ => return Err("Usage: keyveil-preview --overlay agent|touch".into()),
+    }
+    Ok(state)
+}
+
+fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1).peekable();
+    let config = keyveil_core::Config::load().map_err(|e| e.to_string())?;
+    if args.next_if(|arg| arg == "--overlay").is_some() {
+        let name = args
+            .next()
+            .filter(|_| args.next().is_none())
+            .unwrap_or_default();
+        let mut state = waiting_overlay(&name)?;
+        state.theme = config.theme;
+        return keyveil_overlay::ui::launch(state, config.overlay.output, |overlay, app| {
+            // The preview has no daemon lease loop to end the windowless app.
+            std::thread::spawn(move || {
+                loop {
+                    let quit = app.clone();
+                    overlay.update_if(move |state, _| {
+                        if keyveil_overlay::ui::finished(state) {
+                            quit.quit();
+                        }
+                        false
+                    });
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            });
+        });
+    }
+    let mut state = OverlayState::new(Scene::Touch);
+    state.theme = config.theme;
+    let size = keyveil_overlay::ui::overlay_size(&state.theme);
     let bar = args.next_if(|arg| arg == "--bar").is_some();
     let demo_mode = args.next_if(|arg| arg == "--demo").is_some();
     let fonts = keyveil_overlay::ui::fonts().expect("configured font must be readable");
@@ -140,14 +177,41 @@ fn main() {
         ..AppSpec::new(
             "Keyveil preview",
             if bar {
-                (1024., keyveil_overlay::ui::OVERLAY_SIZE.1)
+                (size.0.max(1024.), size.1)
             } else {
-                keyveil_overlay::ui::OVERLAY_SIZE
+                size
             },
             || OverlayState::new(Scene::Touch),
             if bar { bar_preview } else { view },
         )
     })
+    .with_state(state)
     .args(args)
     .run();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keyveil_overlay::{Event, Touch};
+
+    #[test]
+    fn overlay_waits_until_dismissed() {
+        for (name, scene) in [("agent", Scene::Agent), ("touch", Scene::Touch)] {
+            let mut state = waiting_overlay(name).unwrap();
+            state.tick(0.);
+            state.tick(600.);
+            assert_eq!(state.scene, scene);
+            assert_eq!(state.touch, Touch::Waiting);
+            assert!(!state.closed);
+            if scene == Scene::Agent {
+                assert!(state.sources.is_some());
+                assert!(!state.command.is_empty());
+            }
+            state.event(Event::Close);
+            assert!(state.closed);
+        }
+        assert!(waiting_overlay("demo").is_err());
+    }
 }

@@ -10,7 +10,7 @@ rune-ui = ["dep:rune", "dep:rune-kit-core"]
 [dependencies]
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "7e4a5140dc494a94978c0487e974cfc56ecbfffb", optional = true, default-features = false, features = ["syntax"] }
 keyveil-core = { path = "../core" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "7e4a5140dc494a94978c0487e974cfc56ecbfffb", optional = true, default-features = false, features = ["full-runtime", "text-full", "embedded-fonts", "cpu-boot", "headless", "devtools", "keys-overlay", "text-edit", "svg"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "7e4a5140dc494a94978c0487e974cfc56ecbfffb", optional = true, default-features = false, features = ["full-runtime", "text-full", "embedded-fonts", "cpu-boot", "headless", "devtools", "keys-overlay", "text-edit", "svg", "uber-shaders"] }
 
 [[bin]]
 name = "keyveil-preview"

@@ -1,23 +1,33 @@
 use crate::*;
 mod brands;
+mod drag;
 mod style;
 pub use rune::PresentedOutcome;
 use rune::{Color, Cx, El, col, el, row, text};
 use style::*;
-const EXPANDED_WIDTH: f32 = 604.;
 const EXPANDED_LIP: f32 = 20.;
-pub const OVERLAY_SIZE: (f32, f32) = (EXPANDED_WIDTH + 2. * EXPANDED_LIP, 328.);
+pub const OVERLAY_SIZE: (f32, f32) = (Theme::DEFAULT_WIDTH + 2. * EXPANDED_LIP, 328.);
+pub fn overlay_size(theme: &Theme) -> (f32, f32) {
+    (theme.width + 2. * EXPANDED_LIP, OVERLAY_SIZE.1)
+}
 
-static COMMAND_DOWN: rune::Icon = rune::Icon {
-    name: "command-down",
+static COPY: rune::Icon = rune::Icon {
+    name: "command-copy",
     view: 20.,
-    body: r#"<path d="M4 7L10 13L16 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    body: r#"<path d="M7 6V4Q7 2 9 2H16Q18 2 18 4V11Q18 13 16 13H14M4 7H11Q13 7 13 9V16Q13 18 11 18H4Q2 18 2 16V9Q2 7 4 7Z" fill="none" stroke="currentColor" stroke-width="1.5"/>"#,
 };
-static COMMAND_UP: rune::Icon = rune::Icon {
-    name: "command-up",
-    view: 20.,
-    body: r#"<path d="M4 13L10 7L16 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
+
+fn command_chevron(size: f32, expanded: bool, color: Color) -> El {
+    let (edge, tip) = if expanded { (0.65, 0.35) } else { (0.35, 0.65) };
+    let points = vec![
+        [size * 0.2, size * edge],
+        [size * 0.5, size * tip],
+        [size * 0.8, size * edge],
+    ];
+    rune::canvas(rune::Shape::new().stroke(points, size * 0.1, color))
+        .size(size, size)
+        .key("command-chevron")
+}
 
 fn monochrome(color: Color) -> Color {
     let gray = color.luminance();
@@ -31,63 +41,87 @@ fn monochrome(color: Color) -> Color {
 
 fn command_spans(command: &str) -> std::rc::Rc<[rune::Span]> {
     use rune_kit_core::syntax::{Highlighter, SyntaxTheme};
-    let mut spans =
-        Highlighter::builtin().shared_spans(Some("bash"), command, &SyntaxTheme::neutral(true), 0);
-    for span in std::rc::Rc::make_mut(&mut spans) {
-        span.color = span.color.map(monochrome);
-    }
-    spans
+    Highlighter::builtin().shared_spans(Some("bash"), command, &SyntaxTheme::neutral(true), 0)
 }
 
-fn command_block(s: &OverlayState, animate: bool) -> (El, f32) {
-    // Leave space for the inline control and count non-ASCII as two columns.
-    let mut columns = 0;
-    let cut = s.command.char_indices().find(|(_, c)| {
-        columns += if c.is_ascii() { 1 } else { 2 };
-        columns > 48 || *c == '\n'
-    });
-    let expanded = cut.is_some() && s.command_open;
-    let shown = match cut {
-        Some((end, _)) if !expanded => format!("{}…", &s.command[..end]),
+fn command_block(
+    s: &OverlayState,
+    animate: bool,
+    body_font: rune::TextStyle,
+    width: f32,
+) -> (El, f32) {
+    let side = (s.theme.font_size + 15. * (width / Theme::DEFAULT_WIDTH).sqrt())
+        .round()
+        .clamp(22., 38.);
+    let gap = (side * 0.3).round();
+    let icon_size = (side * 0.58).round();
+    let available = width - 40. - 28. - (side + gap);
+    let with_toggle = available - (side + gap);
+    let font = body_font.mono();
+    let line_break = s.command.find(['\n', '\r']);
+    let shown = match line_break {
+        Some(end) if !s.command_open => format!("{}…", &s.command[..end]),
         _ => s.command.clone(),
     };
-    let height = if expanded { 144. } else { 48. };
     let spans = command_spans(&shown);
+    let expandable =
+        line_break.is_some() || rune::text::measure(&shown, &spans, font, None).0 > available;
+    let expanded = expandable && s.command_open;
+    let height = if expanded { 144. } else { 48. };
     let content = rune::rich_shared(shown, spans)
-        .font(rune::TextStyle::new(13., 400.).lh(20.).mono())
-        .w_full()
-        .wrap_anywhere();
+        .key("command-text")
+        .hit()
+        .selectable(true)
+        .font(font)
+        .self_start()
+        .max_w(if expandable { with_toggle } else { available });
+    let content = if expanded {
+        content.wrap_anywhere()
+    } else {
+        content.truncate()
+    };
     let region = col().key("command").grow(1.).h(height - 24.).child(content);
-    let mut block = row()
-        .w_full()
-        .h(height)
-        .px(14.)
-        .py(10.)
-        .gap(12.)
-        .radius(12.)
-        .fill(Color::srgb(0x202020))
-        .color(Color::WHITE)
-        .child(if expanded {
-            region.hit().scroll(rune::ScrollSpec::default())
-        } else {
-            region.center()
-        });
-    if cut.is_some() {
+    let mut block = if expanded {
+        row().py(10.)
+    } else {
+        row().items_center()
+    }
+    .w_full()
+    .h(height)
+    .px(14.)
+    .gap(gap)
+    .radius(12.)
+    .fill(Color::srgb(0x202020))
+    .color(Color::WHITE)
+    .child(if expanded {
+        region.hit().scroll(rune::ScrollSpec::default())
+    } else {
+        region.justify_center()
+    });
+    let button = |key, label| el().key(key).label(label).size(side, side).center();
+    let copy_label = if s.japanese {
+        "コマンド全文をコピー"
+    } else {
+        "Copy full command"
+    };
+    block = block.child(control(
+        button(COPY.name, copy_label)
+            .child(rune::icon(&COPY, icon_size).color(Color::WHITE))
+            .on_press(|s: &mut OverlayState, tx: &mut rune::Tx| tx.copy(s.command.clone())),
+        animate,
+    ));
+    if expandable {
         let label = match (s.japanese, expanded) {
             (true, false) => "展開",
             (true, true) => "縮小",
             (false, false) => "Expand",
             (false, true) => "Collapse",
         };
-        let icon = if expanded { &COMMAND_UP } else { &COMMAND_DOWN };
+        let arrow = command_chevron(icon_size, expanded, accent(s).mix(Color::WHITE, 0.3));
         block = block.child(control(
-            el().key(icon.name)
-                .label(label)
-                .size(32., 28.)
-                .radius(10.)
-                .center()
+            button("command-toggle", label)
                 .fill(Color::srgb(0x363636))
-                .child(rune::icon(icon, 18.).color(accent(s).mix(Color::WHITE, 0.3)))
+                .child(arrow)
                 .on_press(|s: &mut OverlayState| s.command_open = !s.command_open),
             animate,
         ));
@@ -96,19 +130,19 @@ fn command_block(s: &OverlayState, animate: bool) -> (El, f32) {
 }
 
 pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
-    if s.closed {
+    if finished(s) || (s.closed && cx.system_reduced_motion()) {
         return el();
     }
     let [r, g, b, a] = s.theme.background;
     let bg = Color { r, g, b, a };
     let animate = s.theme.animation && !cx.system_reduced_motion();
-    let tint = accent(s).mix(Color::WHITE, 0.30);
     let [r, g, b, a] = s.theme.foreground;
     let fg = monochrome(Color { r, g, b, a });
+    let line_height = s.theme.font_size + 4.;
+    let body_font = rune::TextStyle::new(s.theme.font_size, 400.).lh(line_height);
     let button = |label, action: fn(&mut OverlayState)| {
         let color = match label {
             "×" => Color::srgb(0xff5263),
-            "+" | "^" => tint,
             _ => fg,
         };
         let button = el()
@@ -116,30 +150,32 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             .size(32., 32.)
             .center()
             .color(color)
-            .child(
-                text(label)
-                    .color(color)
-                    .font(rune::TextStyle::new(17., 500.)),
-            )
+            .child(text(label).color(color).font(rune::TextStyle::new(
+                if label == "OK" {
+                    s.theme.font_size
+                } else {
+                    17.
+                },
+                500.,
+            )))
             .on_press(action);
         control(button, animate)
     };
     let compact = s.collapsed || matches!(s.scene, Scene::Touch | Scene::Success | Scene::Running);
-    let width = if compact { 380. } else { EXPANDED_WIDTH };
-    let raw_heading = s.heading.as_deref().unwrap_or(s.label());
-    let limit = if compact { 12 } else { 20 };
-    let heading = if raw_heading.chars().count() > limit {
-        format!("{}…", raw_heading.chars().take(limit).collect::<String>())
+    let width = if compact {
+        (s.theme.width * 380. / Theme::DEFAULT_WIDTH).max(320.)
     } else {
-        raw_heading.to_string()
+        s.theme.width
     };
+    let heading = s.heading.as_deref().unwrap_or(s.label());
+    let model_heading = s.sources.is_some() && s.heading.is_some();
     let leading = if let Some((harness, provider)) = &s.sources {
-        brands::logos(harness, provider)
+        brands::logos(harness, provider, body_font)
     } else {
         status_icon(s, accent(s), animate)
     };
     let delay = if animate { 0.06 } else { 0. };
-    // Keep the right-side controls hidden until the panel has room for them.
+    // Wait for the panel to expand before showing the command block.
     let edge_delay = if animate { 0.18 } else { 0. };
     let enter = rune::Curve::tween(0.16, rune::Easing::EASE_OUT);
     let mut header = row()
@@ -150,31 +186,65 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .child(leading)
         .child(
             row().key("heading").grow(1.).min_w(0.).child(
-                text(heading)
+                text(heading.to_owned())
                     .color(fg)
-                    .font(rune::TextStyle::new(16., 500.))
-                    .key(format!("heading-{:?}-{:?}", s.scene, s.touch))
+                    .font(rune::TextStyle::new(s.theme.font_size, 500.))
+                    .key(if model_heading {
+                        "agent-model".to_owned()
+                    } else {
+                        format!("heading-{:?}-{:?}", s.scene, s.touch)
+                    })
                     .transition_motion(enter, rune::Curve::tween(0.09, rune::Easing::EASE_OUT))
                     .grow(1.)
                     .min_w(0.)
                     .truncate(),
             ),
         );
-    if !s.details.is_empty() && !s.collapsed {
+    if model_heading && s.scene == Scene::Error {
         header = header.child(
-            button("+", |s| s.details_open = !s.details_open)
-                .enter_delay(edge_delay)
-                .transition_motion(enter, rune::Anim::INSTANT),
+            text(s.label())
+                .key("agent-failure")
+                .color(accent(s))
+                .font(body_font),
         );
     }
+    let toggle = el()
+        .key("collapse-toggle")
+        .label(match (s.collapsed, s.japanese) {
+            (false, true) => "折りたたむ",
+            (true, true) => "展開する",
+            (false, false) => "Collapse",
+            (true, false) => "Expand",
+        })
+        .size(32., 32.)
+        .center()
+        .child(
+            el().key("collapse-line")
+                .size(12., 2.)
+                .radius(1.)
+                .fill(Color::WHITE),
+        )
+        .on_press(|s: &mut OverlayState| s.event(Event::ToggleCollapse));
     header = header
-        .child(button("^", |s| s.event(Event::ToggleCollapse)))
+        .child(control(toggle, animate))
         .child(button("×", |s| s.event(Event::Close)));
-    let code = (!s.collapsed && !s.command.is_empty()).then(|| command_block(s, animate));
+    header = drag::collapsible(header, s);
+    let code = (!s.collapsed && !s.command.is_empty())
+        .then(|| command_block(s, animate, body_font, width));
+    let details_height = if code.is_some() {
+        3. * line_height
+    } else {
+        104.
+    };
     let height = if s.collapsed {
         44.
     } else if let Some((_, height)) = &code {
-        68. + height + if s.details.is_empty() { 0. } else { 92. }
+        68. + height
+            + if s.details.is_empty() {
+                0.
+            } else {
+                details_height + 12.
+            }
     } else if s.scene == Scene::Secret || s.scene == Scene::Confirm {
         116.
     } else if s.details.is_empty() {
@@ -213,19 +283,26 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .on_escape(|s: &mut OverlayState, _| s.event(Event::Close));
     if !s.collapsed {
         if !s.details.is_empty() {
+            let details_width = width - 40.;
+            let overflow = rune::text::measure(&s.details, &[], body_font, Some(details_width)).1
+                > details_height;
             let content = text(s.details.clone())
+                .hit()
+                .selectable(true)
+                .font(body_font)
                 .color(fg.alpha(fg.a * 0.8))
                 .key("details-text")
-                .w_full()
+                .self_start()
+                .max_w(details_width)
                 .wrap();
             let region = col()
                 .key("details")
                 .enter_delay(delay)
                 .transition_motion(enter, rune::Anim::INSTANT)
                 .w_full()
-                .h(if code.is_some() { 80. } else { 104. })
+                .h(details_height)
                 .child(content);
-            body = body.child(if s.details_open {
+            body = body.child(if overflow {
                 region.hit().scroll(rune::ScrollSpec::default())
             } else {
                 region.clip_soft(0.)
@@ -240,10 +317,14 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             );
         }
         if s.scene == Scene::Running {
-            body = body.child(text(format!("{:.1}s", s.elapsed_seconds)).color(fg));
+            body = body.child(
+                text(format!("{:.1}s", s.elapsed_seconds))
+                    .font(body_font)
+                    .color(fg),
+            );
         }
         if s.scene == Scene::Countdown {
-            body = body.child(text(format!("{}", s.countdown)).color(fg));
+            body = body.child(text(format!("{}", s.countdown)).font(body_font).color(fg));
         }
         if s.scene == Scene::Secret {
             body = body.child(
@@ -254,7 +335,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     .radius(10.)
                     .fill(Color::srgb(if s.focused { 0x363636 } else { 0x202020 }))
                     .child(
-                        rune::secret_input(&s.secret, rune::TextStyle::new(16., 400.))
+                        rune::secret_input(&s.secret, body_font)
                             .key("secret")
                             .hit()
                             .w_full()
@@ -271,6 +352,9 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     .child(button("×", |s| s.event(Event::Close))),
             );
         }
+    }
+    if s.closed {
+        body = body.inert();
     }
     let mut card = col().w(width).h(height).child(body);
     // The two inward curves join the panel to the display edge.
@@ -303,8 +387,8 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
 }
 /// Configure keyboard input for the initial scene without reserving screen space.
 /// Showing requires a display lease from the caller.
-pub fn overlay_spec(scene: Scene) -> rune::OverlaySpec<OverlayState> {
-    rune::OverlaySpec::new("Keyveil", OVERLAY_SIZE, view)
+pub fn overlay_spec(scene: Scene, theme: &Theme) -> rune::OverlaySpec<OverlayState> {
+    rune::OverlaySpec::new("Keyveil", overlay_size(theme), view)
         .edge(rune::ScreenEdge::Top)
         .margin(0.)
         .wayland_layer(rune::WaylandLayer::Overlay)
@@ -353,7 +437,7 @@ pub fn launch(
 ) -> Result<(), String> {
     let mut spec = rune::AppSpec::new(
         "Keyveil",
-        OVERLAY_SIZE,
+        overlay_size(&state.theme),
         || OverlayState::new(Scene::Touch),
         view,
     );
@@ -362,7 +446,7 @@ pub fn launch(
     spec.families = FONT_FAMILIES;
     rune::try_run_windows_with_args(Default::default(), [], move |displays| {
         let mut app = rune::App::new(spec).windowless();
-        let mut panel = overlay_spec(state.scene);
+        let mut panel = overlay_spec(state.scene, &state.theme);
         panel.options.display = output_target(output.as_deref(), displays);
         let target = panel.options.display.clone();
         let overlay = app.overlay(panel, state);
@@ -394,7 +478,7 @@ static CHECK: rune::Icon = rune::Icon {
     view: 24.,
     body: r#"<path d="M4 12L9 17L20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
-pub const FONT_FAMILIES: (&str, &str) = ("LINE Seed JP_OTF", "PlemolJP");
+pub const FONT_FAMILIES: (&str, &str) = ("IBM Plex Sans JP", "OpenMono");
 
 pub fn fonts() -> Result<&'static [&'static [u8]], String> {
     let mut fonts = Vec::new();
@@ -406,9 +490,25 @@ pub fn fonts() -> Result<&'static [&'static [u8]], String> {
     }
     Ok(fonts.leak())
 }
+pub fn finished(s: &OverlayState) -> bool {
+    s.closed
+        && (!s.theme.animation
+            || (s.scene == Scene::Success && s.elapsed_seconds >= 1.5)
+            || s.exit_started
+                .is_some_and(|start| s.last_tick - start >= EXIT))
+}
+
 pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
-    if s.closed {
+    if finished(s) {
         return false;
+    }
+    if s.closed {
+        s.exit_started.get_or_insert(now);
+        s.last_tick = now;
+        if !finished(s) {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+        return true;
     }
     let changed = s.scene != s.last_scene;
     let entering = s.theme.animation && s.last_tick < ENTER;
@@ -463,13 +563,13 @@ mod tests {
             "sudo -k -- printf \"日本…",
         ] {
             let spans = command_spans(command);
-            assert!(spans.iter().any(|span| span.color.is_some()
-                && command[span.start as usize..span.end as usize].contains('日')));
+            assert!(
+                spans
+                    .iter()
+                    .any(|span| span.color.is_some_and(|c| c.r != c.g || c.g != c.b)
+                        && command[span.start as usize..span.end as usize].contains('日'))
+            );
             for span in spans.iter() {
-                if let Some(color) = span.color {
-                    assert_eq!(color.r, color.g);
-                    assert_eq!(color.g, color.b);
-                }
                 assert!(
                     command
                         .get(span.start as usize..span.end as usize)

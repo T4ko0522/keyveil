@@ -205,7 +205,8 @@ impl Notification {
     fn stop(&mut self) {
         if let Some(mut child) = self.0.take() {
             drop(child.stdin.take());
-            for _ in 0..20 {
+            // Allow the notification to animate out and release its display lease.
+            for _ in 0..50 {
                 if child.try_wait().ok().flatten().is_some() {
                     return;
                 }

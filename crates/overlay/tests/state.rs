@@ -51,7 +51,7 @@ fn close_button_is_interactive_and_background_does_not_close() {
     let mut runtime = rune::Runtime::new(
         OverlayState::new(Scene::Touch),
         ui::view,
-        (620., 240.),
+        ui::OVERLAY_SIZE,
         rune::Env {
             system_dark: true,
             scale: 1.,
@@ -79,7 +79,7 @@ fn long_details_only_capture_scroll_after_explicit_selection() {
     let mut runtime = rune::Runtime::new(
         state,
         ui::view,
-        (620., 240.),
+        ui::OVERLAY_SIZE,
         rune::Env {
             system_dark: true,
             scale: 1.,
@@ -144,7 +144,7 @@ fn closed_success_has_no_controls() {
     let mut runtime = rune::Runtime::new(
         state,
         ui::view,
-        (620., 240.),
+        ui::OVERLAY_SIZE,
         rune::Env {
             system_dark: true,
             scale: 1.,
@@ -161,7 +161,7 @@ fn secret_preview_has_room_and_empty_details_hide_the_button() {
     let mut runtime = rune::Runtime::new(
         state,
         ui::view,
-        (620., 240.),
+        ui::OVERLAY_SIZE,
         rune::Env {
             system_dark: true,
             scale: 1.,
@@ -181,7 +181,7 @@ fn long_heading_preserves_close_button_in_viewport() {
     let mut runtime = rune::Runtime::new(
         state,
         ui::view,
-        (620., 240.),
+        ui::OVERLAY_SIZE,
         rune::Env {
             system_dark: true,
             scale: 1.,
@@ -189,7 +189,7 @@ fn long_heading_preserves_close_button_in_viewport() {
     );
     runtime.frame(0.);
     let (x, y) = runtime.find("×").unwrap();
-    assert!(x > 500. && x < 620.);
+    assert!(x > 500. && x < ui::OVERLAY_SIZE.0);
     assert!(y < 80.);
 }
 
@@ -202,4 +202,48 @@ fn confirmed_touch_no_longer_prompts_for_another_touch() {
     assert_eq!(state.label(), "Touch detected");
     state.event(Event::WaitEnded);
     assert_eq!(state.label(), "Touch detected");
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn overlay_anchors_to_output_above_reserved_bar() {
+    let spec = ui::overlay_spec();
+    assert_eq!(spec.edge, rune::ScreenEdge::Top);
+    assert_eq!(spec.margin, 0.);
+    assert!(spec.size.0 >= 604. + 2. * 20., "expanded curves must fit");
+    assert_eq!(spec.wayland_layer.layer, rune::WaylandLayer::Overlay);
+    assert_eq!(
+        spec.wayland_layer.exclusive_zone,
+        rune::ExclusiveZone::Ignore
+    );
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn header_stays_centered_in_top_bar_when_collapsed() {
+    for collapsed in [false, true] {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.collapsed = collapsed;
+        state.theme.animation = false;
+        let mut runtime = rune::Runtime::new(
+            state,
+            ui::view,
+            ui::OVERLAY_SIZE,
+            rune::Env {
+                system_dark: true,
+                scale: 1.,
+            },
+        );
+        runtime.frame(0.);
+        let (_, y) = runtime.find("×").unwrap();
+        assert!((y - 20.).abs() < 1., "button center at {y}");
+    }
+}
+
+#[test]
+fn default_notch_blocks_underlying_bar_content() {
+    assert_eq!(
+        OverlayState::new(Scene::Touch).theme.background,
+        [0., 0., 0., 1.]
+    );
 }

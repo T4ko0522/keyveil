@@ -1,6 +1,10 @@
 use crate::*;
 pub use rune::PresentedOutcome;
 use rune::{Color, Cx, El, col, el, row, text};
+const EXPANDED_WIDTH: f32 = 604.;
+const EXPANDED_LIP: f32 = 20.;
+pub const OVERLAY_SIZE: (f32, f32) = (EXPANDED_WIDTH + 2. * EXPANDED_LIP, 328.);
+
 pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
     if s.closed {
         return el();
@@ -12,11 +16,12 @@ pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
     let button = |label, action: fn(&mut OverlayState)| {
         el().key(label)
             .size(32., 32.)
+            .center()
             .child(text(label))
             .on_press(action)
     };
     let compact = s.collapsed || matches!(s.scene, Scene::Touch | Scene::Success | Scene::Running);
-    let width = if compact { 380. } else { 604. };
+    let width = if compact { 380. } else { EXPANDED_WIDTH };
     let raw_heading = s.heading.as_deref().unwrap_or(s.label());
     let limit = if compact { 12 } else { 20 };
     let heading = if raw_heading.chars().count() > limit {
@@ -25,6 +30,7 @@ pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
         raw_heading.to_string()
     };
     let mut header = row()
+        .items_center()
         .w_full()
         .gap(12.)
         .child(
@@ -58,17 +64,32 @@ pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
     let mut card = col()
         .w(width)
         .h(if s.collapsed {
-            72.
+            44.
         } else if s.scene == Scene::Secret || s.scene == Scene::Confirm {
-            160.
+            116.
         } else if s.details.is_empty() {
-            90.
+            if matches!(s.scene, Scene::Running | Scene::Countdown) {
+                84.
+            } else {
+                44.
+            }
         } else {
-            180.
+            172.
         })
-        .padding(20.)
+        .px(20.)
+        .pt(4.)
         .gap(12.)
-        .radius(s.theme.radius)
+        .corners([0., 0., s.theme.radius, s.theme.radius])
+        .shadow(
+            5.,
+            8.,
+            Color {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: 0.32,
+            },
+        )
         .fill(bg)
         .color(fg)
         .child(header)
@@ -120,10 +141,25 @@ pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
             );
         }
     }
+    // The two inward curves join the panel to the display edge.
+    let lip = s.theme.radius.min(if compact { 8. } else { EXPANDED_LIP });
+    if lip > 0. {
+        card = card
+            .child(
+                rune::icon(&LEFT_LIP, lip)
+                    .color(bg)
+                    .pin(Some(-lip), Some(0.), None, None),
+            )
+            .child(
+                rune::icon(&RIGHT_LIP, lip)
+                    .color(bg)
+                    .pin(None, Some(0.), Some(-lip), None),
+            );
+    }
     if s.theme.animation {
         card = card.motion(rune::tok::motion::SNAPPY);
     }
-    col().w_full().h_full().padding(8.).child(
+    col().w_full().h_full().child(
         row()
             .w_full()
             .child(rune::spacer())
@@ -134,9 +170,11 @@ pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
 /// Configure an overlay without acquiring focus or reserving screen space.
 /// Showing requires a display lease from the caller.
 pub fn overlay_spec() -> rune::OverlaySpec<OverlayState> {
-    rune::OverlaySpec::new("Keyveil", (620., 240.), view)
+    rune::OverlaySpec::new("Keyveil", OVERLAY_SIZE, view)
         .edge(rune::ScreenEdge::Top)
-        .margin(12.)
+        .margin(0.)
+        .wayland_layer(rune::WaylandLayer::Overlay)
+        .exclusive_zone(rune::ExclusiveZone::Ignore)
         .options(rune::OverlayOptions {
             input: rune::OverlayInput::Regions,
             keys: rune::KeyPolicy::OnDemand,
@@ -151,7 +189,7 @@ pub fn launch(
 ) -> Result<(), String> {
     let mut spec = rune::AppSpec::new(
         "Keyveil",
-        (620., 240.),
+        OVERLAY_SIZE,
         || OverlayState::new(Scene::Touch),
         view,
     );
@@ -164,6 +202,16 @@ pub fn launch(
     overlay.show();
     app.try_run()
 }
+static LEFT_LIP: rune::Icon = rune::Icon {
+    name: "keyveil-left-lip",
+    view: 8.,
+    body: r#"<path d="M0 0H8V8Q8 0 0 0" fill="currentColor"/>"#,
+};
+static RIGHT_LIP: rune::Icon = rune::Icon {
+    name: "keyveil-right-lip",
+    view: 8.,
+    body: r#"<path d="M8 0H0V8Q0 0 8 0" fill="currentColor"/>"#,
+};
 static FINGERPRINT: rune::Icon = rune::Icon {
     name: "keyveil-fingerprint",
     view: 24.,

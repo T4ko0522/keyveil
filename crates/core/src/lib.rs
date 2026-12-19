@@ -169,7 +169,7 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            background: [0.035, 0.042, 0.055, 0.98],
+            background: [0., 0., 0., 1.],
             foreground: [0.93, 0.95, 0.98, 1.],
             radius: 32.,
             animation: true,

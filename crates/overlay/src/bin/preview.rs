@@ -1,8 +1,40 @@
 use keyveil_overlay::{OverlayState, Scene, ui::view};
-use rune::AppSpec;
+use rune::{AppSpec, Color, Cx, El, col, row, spacer, text};
+
+fn bar_preview(state: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
+    let bar = row()
+        .w_full()
+        .h(40.)
+        .items_center()
+        .px(18.)
+        .fill(Color {
+            r: 0.01,
+            g: 0.21,
+            b: 0.24,
+            a: 1.,
+        })
+        .color(Color::WHITE)
+        .child(text("01    02    03"))
+        .child(spacer())
+        .child(text("100%     13:36"));
+    col()
+        .w_full()
+        .h_full()
+        .fill(Color {
+            r: 0.09,
+            g: 0.57,
+            b: 0.55,
+            a: 1.,
+        })
+        .child(bar)
+        .child(view(state, cx).pin(Some(0.), Some(0.), None, None))
+}
+
 fn main() {
+    let mut args = std::env::args().skip(1).peekable();
+    let bar = args.next_if(|arg| arg == "--bar").is_some();
     let fonts = keyveil_overlay::ui::fonts().expect("configured font must be readable");
-    rune::run(AppSpec::<OverlayState> {
+    rune::App::new(AppSpec::<OverlayState> {
         families: ("Noto Sans CJK JP", "monospace"),
         fonts,
         poll: Some(keyveil_overlay::ui::poll),
@@ -49,9 +81,15 @@ fn main() {
         ],
         ..AppSpec::new(
             "Keyveil preview",
-            (620., 240.),
+            if bar {
+                (1024., keyveil_overlay::ui::OVERLAY_SIZE.1)
+            } else {
+                keyveil_overlay::ui::OVERLAY_SIZE
+            },
             || OverlayState::new(Scene::Touch),
-            view,
+            if bar { bar_preview } else { view },
         )
-    });
+    })
+    .args(args)
+    .run();
 }

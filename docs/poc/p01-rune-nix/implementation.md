@@ -1,8 +1,5 @@
 # P01　Rune と Nix の検証
 
-1. 最小の Rune 画面を用意し、Git revision とロックファイルを固定する。
-2. 対象パッケージを nix build と nix run で試し、開発シェル外の依存と比較する。
+2026-12-19、Nix 開発環境の rustc 1.99.1 で `cargo check -p keyveil-overlay --features rune-ui --bin keyveil-preview` 成功。Git revision は Cargo manifest と lockfile に固定した。
 
-## 環境と実測
-
-未計測。 [合格条件](summary.md)
+`nix build --no-link .#preview` に成功し、開発シェル外で `nix run .#preview -- --scene agent --snap /tmp/keyveil-agent.png` により PNG を確認した。Noto Sans CJK JP を Nix ラッパーで供給する。計測値は [P13](../p13-performance/implementation.md) に記録した。

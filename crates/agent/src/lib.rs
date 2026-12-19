@@ -1,7 +1,16 @@
 //! Literal command contracts and launch sequencing. No privileged command is executed here.
+mod claude;
+pub mod claude_hook;
+mod codex;
+mod context;
+mod opencode;
+mod options;
+mod pi;
+mod provider;
+
 use serde::{Deserialize, Serialize};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
 };
 
@@ -123,16 +132,109 @@ fn field(detected: Option<&str>, claim: Option<&str>) -> IdentityField {
         claim: claim.map(str::to_owned),
     }
 }
+fn harness_name(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let name = if path.starts_with("/nix/store") {
+        name.strip_prefix('.')
+            .and_then(|n| n.strip_suffix("-wrapped"))
+            .unwrap_or(name)
+    } else {
+        name
+    };
+    match name {
+        "codex" | "claude" | "opencode" | "gemini" | "pi" => Some(name),
+        "t3" | "t3code" | "t3code-desktop" => Some("t3code"),
+        "agy" => Some("antigravity"),
+        "cursor-agent" => Some("cursor"),
+        _ => None,
+    }
+}
+
+fn is_node(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|n| n.to_str()),
+        Some("node" | "nodejs")
+    )
+}
+
+fn session<'a>(path: &'a Path, args: &'a [String]) -> Option<(&'a str, &'a [String])> {
+    if let Some(name) = harness_name(path) {
+        return Some((name, args));
+    }
+    if !is_node(path) {
+        return None;
+    }
+    // Cursor's launcher may prepend these Node flags before its script.
+    let mut scripts = args;
+    while let Some((flag, rest)) = scripts.split_first()
+        && matches!(flag.as_str(), "--disable-sigusr1" | "--use-system-ca")
+    {
+        scripts = rest;
+    }
+    let (entry, flags) = scripts.split_first()?;
+    let entry = Path::new(entry);
+    if !entry.is_absolute() {
+        return None;
+    }
+    if entry.file_name().is_some_and(|file| file == "index.js")
+        && let Some(version) = entry.parent()
+        && version.file_name().is_some()
+        && version
+            .parent()
+            .is_some_and(|p| p.ends_with("cursor-agent/versions"))
+    {
+        return Some(("cursor", flags));
+    }
+    for (suffix, name) in [
+        ("@google/gemini-cli/dist/index.js", "gemini"),
+        ("@anthropic-ai/claude-code/cli.js", "claude"),
+        ("@openai/codex/bin/codex.js", "codex"),
+        ("opencode-ai/bin/opencode", "opencode"),
+        ("@earendil-works/pi-coding-agent/dist/bundle/cli.js", "pi"),
+        (
+            "@earendil-works/pi-coding-agent/dist/bundle/rpc-entry.js",
+            "pi",
+        ),
+        ("node_modules/t3/dist/bin.mjs", "t3code"),
+    ] {
+        if entry.ends_with(suffix) {
+            return Some((name, flags));
+        }
+    }
+    None
+}
+
+pub fn identify_sessions(
+    sessions: &[(PathBuf, Vec<String>)],
+    harness: Option<&str>,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Identity {
+    let mut id = identify(&[], harness, provider, model);
+    for (path, args) in sessions {
+        if let Some((name, args)) = session(path, args) {
+            resolve(
+                &mut id,
+                name,
+                args,
+                &context::Context {
+                    pid: None,
+                    cwd: None,
+                    lookup: &|_| None,
+                },
+            );
+            break;
+        }
+    }
+    id
+}
 pub fn identify(
     ancestors: &[PathBuf],
     harness: Option<&str>,
     provider: Option<&str>,
     model: Option<&str>,
 ) -> Identity {
-    let detected = ancestors
-        .iter()
-        .filter_map(|p| p.file_name()?.to_str())
-        .find(|s| matches!(*s, "codex" | "claude" | "opencode" | "gemini"));
+    let detected = ancestors.iter().find_map(|p| harness_name(p));
     Identity {
         harness: field(detected, harness),
         provider: field(None, provider),
@@ -172,7 +274,19 @@ fn ancestor_processes() -> Vec<(u32, PathBuf)> {
     }
     result
 }
-/// Only presence of known session markers is consumed. Values are never retained.
+const MARKERS: &[(&str, &str)] = &[
+    ("CODEX_THREAD_ID", "codex"),
+    ("CODEX_SESSION_ID", "codex"),
+    ("CLAUDECODE", "claude"),
+    ("CLAUDE_CODE_SESSION_ID", "claude"),
+    ("GEMINI_CLI", "gemini"),
+    ("OPENCODE_SESSION_ID", "opencode"),
+    ("CURSOR_AGENT", "cursor"),
+    ("PI_CODING_AGENT", "pi"),
+    ("PI_SESSION_ID", "pi"),
+    ("T3CODE_THREAD_ID", "t3code"),
+];
+/// Only known session markers and routing options contribute to the identity.
 pub fn identify_with_hints(
     ancestors: &[PathBuf],
     harness: Option<&str>,
@@ -181,6 +295,24 @@ pub fn identify_with_hints(
     environment: &[(&str, &str)],
 ) -> Identity {
     let mut identity = identify(ancestors, harness, provider, model);
+    apply_markers(&mut identity, environment);
+    let lookup = |key: &str| {
+        environment
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.to_string())
+    };
+    resolve_hints(
+        &mut identity,
+        &context::Context {
+            pid: None,
+            cwd: None,
+            lookup: &lookup,
+        },
+    );
+    identity
+}
+fn apply_markers(identity: &mut Identity, environment: &[(&str, &str)]) {
     if identity.harness.source != Source::Detected {
         let mut names = environment
             .iter()
@@ -188,22 +320,22 @@ pub fn identify_with_hints(
                 if value.is_empty() {
                     return None;
                 }
-                match *name {
-                    "CODEX_THREAD_ID" => Some("codex"),
-                    "CLAUDECODE" => Some("claude"),
-                    "GEMINI_CLI" => Some("gemini"),
-                    _ => None,
-                }
+                MARKERS
+                    .iter()
+                    .find_map(|(key, harness)| (key == name).then_some(*harness))
             })
             .collect::<Vec<_>>();
         names.sort_unstable();
         names.dedup();
+        // T3 hosts other agents. Their own session markers are more specific.
+        if names.len() > 1 {
+            names.retain(|name| *name != "t3code");
+        }
         if names.len() == 1 {
             identity.harness.value = Some(names[0].into());
             identity.harness.source = Source::Inferred;
         }
     }
-    identity
 }
 impl Identity {
     pub fn icon(&self) -> &str {
@@ -447,79 +579,12 @@ impl DirectChild {
     }
 }
 
-/// Consumes caller-supplied public session options without retaining arbitrary arguments.
-/// Only documented Codex flags and allowlisted names are recognized.
-pub fn identify_sessions(
-    sessions: &[(PathBuf, Vec<String>)],
-    harness: Option<&str>,
-    provider: Option<&str>,
-    model: Option<&str>,
-) -> Identity {
-    let mut identity = identify(
-        &sessions.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(),
-        harness,
-        provider,
-        model,
-    );
-    for (path, args) in sessions {
-        let name = path.file_name().and_then(|s| s.to_str());
-        if !matches!(name, Some("codex" | "claude" | "opencode" | "gemini")) {
-            continue;
-        }
-        if name != Some("codex") {
-            break;
-        }
-        let args = &args[..args.iter().position(|s| s == "--").unwrap_or(args.len())];
-        let mut models = Vec::new();
-        let mut providers = Vec::new();
-        let mut oss = false;
-        let mut i = 0;
-        while i < args.len() {
-            match args[i].as_str() {
-                "--oss" => {
-                    oss = true;
-                    i += 1;
-                }
-                "exec" => {
-                    i += 1;
-                }
-                "--model" | "-m" | "--local-provider" => {
-                    let Some(value) = args.get(i + 1) else {
-                        break;
-                    };
-                    if args[i] == "--local-provider" {
-                        providers.push(value.as_str());
-                    } else {
-                        models.push(value.as_str());
-                    }
-                    i += 2;
-                }
-                _ => break,
-            }
-        }
-        // Conflicting repeated values are left unknown instead of choosing one.
-        if models.len() == 1
-            && matches!(
-                models[0],
-                "gpt-5" | "gpt-5.5" | "gpt-5.4" | "gpt-5.3-codex" | "gpt-6.2-sol"
-            )
-        {
-            identity.model = field(Some(models[0]), model);
-        }
-        if oss && providers.len() == 1 && matches!(providers[0], "ollama" | "lmstudio") {
-            identity.provider = field(Some(providers[0]), provider);
-        }
-        break;
-    }
-    identity
-}
-
 /// Detect the nearest known harness and consume only its supported public session flags.
 /// Failed reads leave the corresponding information unknown or explicitly declared.
 pub fn identify_current(inv: &Invocation) -> Identity {
-    let markers = ["CODEX_THREAD_ID", "CLAUDECODE", "GEMINI_CLI"];
-    let hints = markers
+    let hints = MARKERS
         .iter()
+        .map(|(key, _)| key)
         .filter(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
         .map(|name| (*name, "present"))
         .collect::<Vec<_>>();
@@ -556,38 +621,121 @@ fn identify_processes(
     hints: &[(&str, &str)],
     mut read_args: impl FnMut(u32, &std::path::Path) -> Option<zeroize::Zeroizing<Vec<String>>>,
 ) -> Identity {
-    let paths = processes
-        .iter()
-        .map(|(_, path)| path.clone())
-        .collect::<Vec<_>>();
-    let mut identity = identify_with_hints(
-        &paths,
+    let mut id = identify(
+        &[],
         inv.harness.as_deref(),
         inv.provider.as_deref(),
         inv.model.as_deref(),
-        hints,
     );
-    if let Some((pid, exe)) = processes.iter().find(|(_, p)| {
-        matches!(
-            p.file_name().and_then(|s| s.to_str()),
-            Some("codex" | "claude" | "opencode" | "gemini")
-        )
-    }) && exe.file_name().and_then(|s| s.to_str()) == Some("codex")
-        && let Some(args) = read_args(*pid, exe)
-    {
-        let mut sessions = vec![(exe.clone(), args.to_vec())];
-        let session = identify_sessions(
-            &sessions,
-            inv.harness.as_deref(),
-            inv.provider.as_deref(),
-            inv.model.as_deref(),
-        );
-        use zeroize::Zeroize;
-        sessions[0].1.zeroize();
-        identity.provider = session.provider;
-        identity.model = session.model;
+    apply_markers(&mut id, hints);
+    for (pid, path) in processes {
+        if harness_name(path).is_some() || is_node(path) {
+            let args = read_args(*pid, path);
+            let unreadable = args.is_none();
+            let args = args.unwrap_or_default();
+            // An unreadable Node entry point may hide a nested harness.
+            if is_node(path) && args.first().is_none_or(String::is_empty) {
+                break;
+            }
+            if let Some((name, args)) = session(path, &args) {
+                if unreadable {
+                    id.harness = field(Some(name), inv.harness.as_deref());
+                    return id;
+                }
+                let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+                resolve(
+                    &mut id,
+                    name,
+                    args,
+                    &context::Context {
+                        pid: Some(*pid),
+                        cwd: cwd.as_deref(),
+                        lookup: &environment,
+                    },
+                );
+                return id;
+            }
+        }
     }
-    identity
+    resolve_hints(
+        &mut id,
+        &context::Context {
+            pid: None,
+            cwd: None,
+            lookup: &environment,
+        },
+    );
+    id
+}
+
+fn environment(key: &str) -> Option<String> {
+    std::env::var_os(key).map(|v| v.into_string().unwrap_or_else(|_| "invalid".into()))
+}
+
+fn resolve_hints(id: &mut Identity, ctx: &context::Context<'_>) {
+    if id.harness.source == Source::Detected {
+        let name = id.harness.value.clone().unwrap();
+        resolve(id, &name, &[], ctx);
+    } else if id.harness.source == Source::Inferred
+        && id.harness.value.as_deref() == Some("opencode")
+    {
+        opencode::resolve(id, &[], ctx)
+    } else if id.harness.source == Source::Inferred && id.harness.value.as_deref() == Some("pi") {
+        pi::resolve(id, &[], ctx)
+    } else if id.harness.source == Source::Inferred && id.harness.value.as_deref() == Some("claude")
+    {
+        claude::resolve(id, &[], ctx)
+    } else {
+        provider::infer(id, provider::Route::Environment, ctx.lookup);
+    }
+}
+fn resolve(id: &mut Identity, name: &str, args: &[String], ctx: &context::Context<'_>) {
+    id.harness.value = Some(name.into());
+    id.harness.source = Source::Detected;
+    match name {
+        "claude" => {
+            claude::resolve(id, args, ctx);
+            claude_hook::apply(id, ctx);
+        }
+        "opencode" => opencode::resolve(id, args, ctx),
+        "pi" => pi::resolve(id, args, ctx),
+        _ => {
+            let route = options::apply(id, name, args);
+            provider::infer(id, route, ctx.lookup);
+        }
+    }
+}
+
+/// Resolve a supplied process snapshot with the selected harness's working directory.
+pub fn identify_context(
+    sessions: &[(PathBuf, Vec<String>)],
+    inv: &Invocation,
+    environment: &[(&str, &str)],
+) -> Identity {
+    let mut id = identify(
+        &[],
+        inv.harness.as_deref(),
+        inv.provider.as_deref(),
+        inv.model.as_deref(),
+    );
+    let lookup = |key: &str| {
+        environment
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.to_string())
+    };
+    let ctx = context::Context {
+        pid: None,
+        cwd: Some(&inv.cwd),
+        lookup: &lookup,
+    };
+    if let Some((name, args)) = sessions.iter().find_map(|(path, args)| session(path, args)) {
+        resolve(&mut id, name, args, &ctx);
+    } else {
+        apply_markers(&mut id, environment);
+        resolve_hints(&mut id, &ctx);
+    }
+    id
 }
 
 #[cfg(test)]
@@ -601,7 +749,17 @@ mod current_tests {
         .unwrap()
     }
     #[test]
-    fn reads_only_nearest_codex_args_and_never_outer_harness() {
+    fn unreadable_node_never_borrows_outer_model() {
+        let id = identify_processes(
+            &invocation(),
+            &[(1, "/bin/node".into()), (2, "/bin/codex".into())],
+            &[],
+            |pid, _| (pid == 2).then(|| zeroize::Zeroizing::new(vec!["-m".into(), "gpt-5".into()])),
+        );
+        assert_eq!(id.model.source, Source::Unknown);
+    }
+    #[test]
+    fn reads_only_nearest_harness_args() {
         let inv = invocation();
         let id = identify_processes(
             &inv,
@@ -619,12 +777,15 @@ mod current_tests {
                 ]))
             },
         );
-        assert_eq!(id.model.source, Source::Detected);
+        assert_eq!(id.model.source, Source::Inferred);
         let id = identify_processes(
             &inv,
             &[(2, "/bin/claude".into()), (3, "/bin/codex".into())],
             &[],
-            |_, _| panic!("nonselected argv read"),
+            |pid, _| {
+                assert_eq!(pid, 2);
+                None
+            },
         );
         assert_eq!(id.model.source, Source::Unknown);
     }

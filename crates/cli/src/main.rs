@@ -23,6 +23,10 @@ fn run() -> io::Result<u8> {
         .map(|s| s.into_string().map_err(|_| io::ErrorKind::InvalidInput))
         .collect::<Result<Vec<_>, _>>()?;
     let (cmd, rest) = args.split_first().ok_or(io::ErrorKind::InvalidInput)?;
+    if cmd == "claude-hook" && rest.is_empty() {
+        keyveil_agent::claude_hook::run();
+        return Ok(0);
+    }
     if cmd == "logs" && (rest.is_empty() || rest == ["--follow"]) {
         let status = Command::new("journalctl")
             .args(["--user", "--unit=keyveild.service", "--no-pager"])

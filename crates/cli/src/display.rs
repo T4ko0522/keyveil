@@ -22,8 +22,6 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
         let prefix = match (field.source, ja) {
             (Source::Declared, true) => "申告 ",
             (Source::Declared, false) => "claimed ",
-            (Source::Inferred, true) => "推定 ",
-            (Source::Inferred, false) => "inferred ",
             _ => "",
         };
         keyveil_overlay::SourceLabel {
@@ -229,6 +227,30 @@ mod tests {
 #[cfg(test)]
 mod identity_tests {
     use super::*;
+    #[test]
+    fn inferred_names_are_displayed_without_provenance_labels() {
+        let inv = Invocation::parse(
+            &["--impact", "test", "--", "/bin/echo"].map(String::from),
+            "/tmp".into(),
+        )
+        .unwrap();
+        let mut identity = keyveil_agent::identify_sessions(
+            &[(
+                "codex".into(),
+                vec!["--model".into(), "gpt-6.3-astra".into()],
+            )],
+            None,
+            None,
+            None,
+        );
+        identity.harness.source = Source::Inferred;
+        let state = agent(&inv, &identity, false, Theme::default());
+        let (harness, provider) = state.sources.unwrap();
+        assert_eq!(harness.prefix, "");
+        assert_eq!(provider.prefix, "");
+        assert_eq!(state.heading.as_deref(), Some("gpt-6.3-astra"));
+    }
+
     #[test]
     fn long_harness_does_not_hide_model_or_provenance() {
         let inv = Invocation::parse(

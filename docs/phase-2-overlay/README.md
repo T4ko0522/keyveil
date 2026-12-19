@@ -32,7 +32,7 @@ Niri で 3 出力への配置、時刻付き提示通知と背面フォーカス
 
 通常文を IBM Plex Sans JP、コードブロックを OpenMono に変更。配布原本との一致、関連テスト 2 件の成功、通常・展開時の日英混在表示を確認した。
 
-[Issue #3](https://github.com/T4ko0522/keyveil/issues/3) は SVG 回転でも再発。矢印を折れ線に変更し、展開前後の CPU 描画を含む 6 件が成功。実 CLI で再表示し、実機での再発確認待ち。
+[Issue #3](https://github.com/T4ko0522/keyveil/issues/3) の矢印を折れ線に変更。隔離した Sway 上で NVIDIA GPU を使い、Codex 表示中にコードを 2 回展開・縮小して矢印の向きが切り替わることを確認した。
 
 [見出しの省略](https://github.com/T4ko0522/keyveil/issues/6)は固定文字数制限を撤廃し、描画時の残り幅で判定。英語通知と長いモデル名を含む関連テスト 4 件が成功。
 

@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "keyveil claude-hook" }] }],
+    "PostModelSwitch": [{ "hooks": [{ "type": "command", "command": "keyveil claude-hook" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "keyveil claude-hook" }] }]
+  }
+}

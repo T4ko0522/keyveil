@@ -17,6 +17,7 @@ rustPlatform.buildRustPackage {
       ../Cargo.lock
       ../crates
       ../skills
+      ../integrations
       ../systemd
     ];
   };
@@ -54,6 +55,8 @@ rustPlatform.buildRustPackage {
     done
   ''
   + lib.optionalString (!preview) ''
+    install -Dm644 integrations/claude/settings.json "$out/share/keyveil/integrations/claude/settings.json"
+    install -Dm644 integrations/opencode/keyveil.js "$out/share/keyveil/integrations/opencode/keyveil.js"
     install -Dm644 skills/keyveil-sudo/SKILL.md "$out/share/keyveil/skills/keyveil-sudo/SKILL.md"
     install -Dm644 systemd/keyveild.service "$out/lib/systemd/user/keyveild.service"
   '';

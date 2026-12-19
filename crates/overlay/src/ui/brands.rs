@@ -34,6 +34,8 @@ fn harness_logo(name: &str) -> Option<&'static Icon> {
 fn provider_logo(name: &str) -> Option<&'static Icon> {
     Some(match name.to_ascii_lowercase().as_str() {
         "openai" => logo!(lobe, "openai"),
+        "opencode" => logo!(vendor, "opencode"),
+        "vertex" | "anthropic-google-cloud" => logo!(vendor, "google"),
         "cursor" => logo!(lobe, "cursor"),
         "anthropic" => logo!(lobe, "anthropic"),
         "google" => logo!(vendor, "google"),
@@ -54,6 +56,7 @@ fn source(
 ) -> El {
     let mark = match logo {
         Some(logo) => icon(logo, 21.).color(Color::WHITE).key(logo.name),
+        None if key == "provider" && label.prefix.is_empty() => text(label.name.clone()).font(font),
         None => el().size(21., 21.).center().child(text("?").font(font)),
     };
     let mut item = row().items_center().gap(4.).child(
@@ -102,6 +105,7 @@ mod tests {
 
     #[test]
     fn additional_cli_harnesses_have_distinct_marks() {
+        assert_eq!(provider_logo("OpenCode").unwrap().name, "opencode");
         assert_eq!(provider_logo("Cursor").unwrap().name, "cursor");
         for (name, expected) in [("Antigravity", "antigravity"), ("Cursor", "cursor")] {
             assert_eq!(harness_logo(name).unwrap().name, expected);

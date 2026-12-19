@@ -1,8 +1,10 @@
 //! One bounded JSONL file. A separate lock remains stable across atomic replacements.
+mod stats;
 use keyveil_agent::{Identity, Invocation};
 use keyveil_core::{Audit, Outcome};
 use rustix::{fs::OFlags, process::geteuid};
 use serde::{Deserialize, Serialize};
+pub use stats::*;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufRead, BufReader, Write},

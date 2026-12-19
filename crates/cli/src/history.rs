@@ -1,13 +1,18 @@
 use keyveil_core::Outcome;
-use keyveil_history::{History, Observation};
+use keyveil_history::{History, Observation, statistics};
 use std::io::{self, Write};
 pub fn show(history: History, args: &[String], now: u64) -> io::Result<()> {
     let mut iter = args.iter().map(String::as_str);
     let (mut kind, mut harness, mut since, mut result, mut json) = (None, None, None, None, false);
+    let mut stats = false;
     let bad = || io::Error::from(io::ErrorKind::InvalidInput);
     while let Some(key) = iter.next() {
         if key == "--json" && !json {
             json = true;
+            continue;
+        }
+        if key == "--stats" && !stats {
+            stats = true;
             continue;
         }
         let value = iter.next().ok_or_else(bad)?;
@@ -46,7 +51,25 @@ pub fn show(history: History, args: &[String], now: u64) -> io::Result<()> {
                 .is_none_or(|r| matches!(row.event,Observation::Finished{result,..} if r==result))
     });
     let mut out = io::stdout().lock();
-    if json {
+    if stats {
+        let groups = statistics(&rows);
+        if json {
+            serde_json::to_writer(&mut out, &groups)?;
+            writeln!(out)?;
+        } else {
+            for group in groups {
+                let mean = group
+                    .mean_elapsed_ms
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "?".into());
+                writeln!(
+                    out,
+                    "{} {} count={} total_ms={} mean_ms={}",
+                    group.kind, group.result, group.count, group.total_elapsed_ms, mean
+                )?;
+            }
+        }
+    } else if json {
         serde_json::to_writer(&mut out, &rows)?;
         writeln!(out)?
     } else {

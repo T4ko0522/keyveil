@@ -180,14 +180,17 @@ impl Snapshot {
             {
                 return;
             }
-            match node["fullscreen_mode"].as_u64() {
-                Some(2) => states.values_mut().for_each(|v| *v = Some(true)),
-                Some(1) => {
-                    if let Some(state) = output.and_then(|o| states.get_mut(o)) {
-                        *state = Some(true);
+            // Sway also sets fullscreen_mode=1 on ordinary workspaces.
+            if matches!(node["type"].as_str(), Some("con" | "floating_con")) {
+                match node["fullscreen_mode"].as_u64() {
+                    Some(2) => states.values_mut().for_each(|v| *v = Some(true)),
+                    Some(1) => {
+                        if let Some(state) = output.and_then(|o| states.get_mut(o)) {
+                            *state = Some(true);
+                        }
                     }
+                    _ => (),
                 }
-                _ => (),
             }
             for key in ["nodes", "floating_nodes"] {
                 if let Some(children) = node[key].as_array() {
@@ -271,19 +274,19 @@ mod tests {
         let outputs = serde_json::json!([{"name":"DP-1","active":true,"focused":true},{"name":"DP-2","active":true}]);
         let workspaces =
             serde_json::json!([{"name":"1","visible":true},{"name":"2","visible":false}]);
-        let tree = serde_json::json!({"nodes":[{"type":"output","name":"DP-1","nodes":[{"type":"workspace","name":"2","nodes":[{"fullscreen_mode":1}]},{"type":"workspace","name":"1","floating_nodes":[{"fullscreen_mode":1}]}]}]});
+        let tree = serde_json::json!({"nodes":[{"type":"output","name":"DP-1","nodes":[{"type":"workspace","name":"2","nodes":[{"type":"con","fullscreen_mode":1}]},{"type":"workspace","name":"1","floating_nodes":[{"type":"floating_con","fullscreen_mode":1}]}]}]});
         let snapshot = Snapshot::from_sway_values(&outputs, &workspaces, &tree).unwrap();
         assert_eq!(snapshot.focused_output.as_deref(), Some("DP-1"));
         assert_eq!(snapshot.outputs["DP-1"], Some(true));
         assert_eq!(snapshot.outputs["DP-2"], Some(false));
-        let hidden = serde_json::json!({"nodes":[{"type":"output","name":"DP-1","nodes":[{"type":"workspace","name":"2","nodes":[{"fullscreen_mode":1}]}]}]});
+        let hidden = serde_json::json!({"nodes":[{"type":"output","name":"DP-1","nodes":[{"type":"workspace","name":"1","fullscreen_mode":1,"nodes":[{"type":"con","fullscreen_mode":0}]},{"type":"workspace","name":"2","nodes":[{"type":"con","fullscreen_mode":1}]}]}]});
         assert_eq!(
             Snapshot::from_sway_values(&outputs, &workspaces, &hidden)
                 .unwrap()
                 .outputs["DP-1"],
             Some(false)
         );
-        let global = serde_json::json!({"nodes":[{"fullscreen_mode":2}]});
+        let global = serde_json::json!({"nodes":[{"type":"con","fullscreen_mode":2}]});
         assert!(
             Snapshot::from_sway_values(&outputs, &workspaces, &global)
                 .unwrap()

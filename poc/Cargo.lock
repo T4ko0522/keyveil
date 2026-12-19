@@ -474,6 +474,9 @@ name = "keyveil-poc-overlay"
 version = "0.1.0"
 dependencies = [
  "keyveil-overlay",
+ "serde_json",
+ "wayland-client",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]

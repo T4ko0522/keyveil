@@ -40,3 +40,5 @@ app-server の `-c` とユーザー設定を併用する回帰テストを追加
 systemctl の変更予定と取得した現在の状態を区別した。実 system bus でロード済みの dbus.service を読み取り、サービスや認証状態は変更していない。Provider の外部接続は連携元が決まるまで保留する。
 
 [別の仮想端末からの再利用拒否と 5 分の境界](../poc/p06-sudo-cache/implementation.md#呼び出し元の分離)を確認。session の 6 件と Clippy が通過した。
+
+[文字選択中の起動保留 #30](https://github.com/T4ko0522/keyveil/issues/30) を修正。Rune のヘッドレステストで、変更計画を閉じた後や折りたたみから戻った後も選択が残る間は起動できず、選択解除後は新しい許可だけが有効になることを確認した。

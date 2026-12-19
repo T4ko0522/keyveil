@@ -73,3 +73,50 @@ fn opening_a_plan_holds_launch_and_keeps_the_actual_command() {
     }
     assert!(!permit.commit());
 }
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn layout_changes_hold_launch_until_rune_clears_the_selection() {
+    use keyveil_overlay::ui;
+    for (key, toggle) in [
+        ("command-text", Event::TogglePlan),
+        ("plan-text", Event::TogglePlan),
+        ("command-text", Event::ToggleCollapse),
+    ] {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.theme.animation = false;
+        state.details = "change mode".into();
+        state.command = "sudo /bin/chmod 600 file".into();
+        state.plan = Some(("1 change".into(), "Native: 0644 → 0600".into()));
+        let original = state.launch_permit();
+        if matches!(toggle, Event::TogglePlan) {
+            state.event(toggle);
+        }
+        let mut rt =
+            rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+        rt.frame(0.);
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x - 16., y);
+        rt.pointer_move(x + 16., y);
+        rt.pointer_up(x + 16., y);
+        rt.frame(0.02);
+        assert!(rt.selected_text().is_some(), "{key} {toggle:?}");
+        rt.state.event(toggle);
+        rt.frame(0.04);
+        if rt.state.collapsed {
+            rt.state.event(toggle);
+            rt.frame(0.06);
+        }
+        assert!(rt.selected_text().is_some(), "{key} {toggle:?}");
+        assert!(rt.state.held(), "{key} {toggle:?}");
+        assert!(!rt.state.launch_permit().commit());
+        let (x, y) = rt.find("command-text").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.08);
+        assert!(rt.selected_text().is_none());
+        assert!(!rt.state.held());
+        assert!(!original.commit());
+        assert!(rt.state.launch_permit().commit());
+    }
+}

@@ -227,7 +227,6 @@ impl OverlayState {
             Event::ToggleCommand => self.command_open = !self.command_open,
             Event::TogglePlan if self.plan.is_some() => {
                 self.plan_open = !self.plan_open;
-                self.selecting = false;
             }
             Event::Selection(value) => self.selecting = value,
             Event::Hidden(value) => {
@@ -240,7 +239,6 @@ impl OverlayState {
             Event::ToggleCollapse => {
                 self.peeking = false;
                 self.collapsed = !self.collapsed;
-                self.selecting = false;
                 self.command_open = false;
                 self.plan_open = false;
                 self.focused = false;

@@ -20,6 +20,10 @@ pub enum Command {
         kind: Kind,
         deadline_ms: u64,
     },
+    /// Atomically return the display lease and check that submission is still valid.
+    FinishInteraction {
+        id: String,
+    },
     Release {
         id: String,
     },
@@ -84,6 +88,21 @@ impl Manager {
                 } else {
                     self.queue.push_back(lease);
                     Event::Queued
+                }
+            }
+            Command::FinishInteraction { id } => {
+                let Some(lease) = self.active.as_ref().filter(|lease| {
+                    lease.owner == owner && lease.id == id && lease.kind == Kind::Interaction
+                }) else {
+                    return Event::Rejected;
+                };
+                let revoked = lease.revoked;
+                self.active = None;
+                self.promote();
+                if revoked {
+                    Event::Rejected
+                } else {
+                    Event::Idle
                 }
             }
             Command::Release { id } => {

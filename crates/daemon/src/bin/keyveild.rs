@@ -98,7 +98,10 @@ fn serve(
     loop {
         let bytes = read_frame(&mut reader)?;
         let command: Command = serde_json::from_slice(&bytes)?;
-        let release = matches!(command, Command::Release { .. });
+        let release = matches!(
+            command,
+            Command::Release { .. } | Command::FinishInteraction { .. }
+        );
         let event = manager
             .lock()
             .unwrap()

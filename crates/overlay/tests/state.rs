@@ -1,4 +1,21 @@
 use keyveil_overlay::*;
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn passive_overlays_leave_the_keyboard_with_the_current_window() {
+    for scene in [Scene::Touch, Scene::Agent] {
+        let options = ui::overlay_spec(scene).options;
+        assert_eq!(options.keys, rune::KeyPolicy::None);
+        assert_eq!(options.input, rune::OverlayInput::Regions);
+    }
+    for scene in [Scene::Secret, Scene::Confirm] {
+        assert_eq!(
+            ui::overlay_spec(scene).options.keys,
+            rune::KeyPolicy::OnDemand
+        );
+    }
+}
+
 #[test]
 fn waiting_disappearance_never_confirms_touch() {
     let mut ui = OverlayState::new(Scene::Touch);
@@ -210,7 +227,7 @@ fn confirmed_touch_no_longer_prompts_for_another_touch() {
 #[cfg(feature = "rune-ui")]
 #[test]
 fn overlay_anchors_to_output_above_reserved_bar() {
-    let spec = ui::overlay_spec();
+    let spec = ui::overlay_spec(Scene::Agent);
     assert_eq!(spec.edge, rune::ScreenEdge::Top);
     assert_eq!(spec.margin, 0.);
     assert!(spec.size.0 >= 604. + 2. * 20., "expanded curves must fit");

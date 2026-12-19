@@ -1,5 +1,5 @@
 # P03　入力透過とフォーカスの検証
 
-`cargo test -p keyveil-overlay --test state` で手動折りたたみ、フォーカス前後の Esc を確認した。Rune ビューは入力対象を操作ボタンと秘密入力に限定し、focus-within と Esc を接続した。
+2026-12-19、Niri 26.04 で通常ウィンドウと同じ出力に Agent プレビューを 3 回、試験ファイルによるタッチ通知を 2 回表示した。表示前・表示中・終了後の focused-window と layers を比較。OnDemand では 5 回とも表示中に背面のフォーカスが外れ、プレビューでクリック前の keyboard enter を観測した。[Issue #2](https://github.com/T4ko0522/keyveil/issues/2)
 
-この検証は compositor から背面アプリへのイベント転送を観測していない。実機では別アプリで入力を続けながら確認する。
+表示専用のレイヤーを None に変更し、同じ 5 回でフォーカスを維持した。通常の Agent 表示では Wayland 入力領域がボタン 3 個に限定されていた。state テスト 26 件で入力領域、詳細表示、フォーカス状態別の Esc を含めて確認した。実際の背面アプリへのイベント転送は未確認。

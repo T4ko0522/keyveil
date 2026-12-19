@@ -299,9 +299,9 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             .child(rune::spacer()),
     )
 }
-/// Configure an overlay without acquiring focus or reserving screen space.
+/// Configure keyboard input for the initial scene without reserving screen space.
 /// Showing requires a display lease from the caller.
-pub fn overlay_spec() -> rune::OverlaySpec<OverlayState> {
+pub fn overlay_spec(scene: Scene) -> rune::OverlaySpec<OverlayState> {
     rune::OverlaySpec::new("Keyveil", OVERLAY_SIZE, view)
         .edge(rune::ScreenEdge::Top)
         .margin(0.)
@@ -309,7 +309,11 @@ pub fn overlay_spec() -> rune::OverlaySpec<OverlayState> {
         .exclusive_zone(rune::ExclusiveZone::Ignore)
         .options(rune::OverlayOptions {
             input: rune::OverlayInput::Regions,
-            keys: rune::KeyPolicy::OnDemand,
+            // Niri may focus an OnDemand layer as soon as it maps.
+            keys: match scene {
+                Scene::Secret | Scene::Confirm => rune::KeyPolicy::OnDemand,
+                _ => rune::KeyPolicy::None,
+            },
             follow_pointer: false,
             ..Default::default()
         })
@@ -329,7 +333,7 @@ pub fn launch(
     spec.fonts = fonts()?;
     spec.families = FONT_FAMILIES;
     let mut app = rune::App::new(spec).args(Vec::<String>::new()).windowless();
-    let overlay = app.overlay(overlay_spec(), state);
+    let overlay = app.overlay(overlay_spec(state.scene), state);
     on_ready(overlay.clone(), app.handle());
     overlay.show();
     app.try_run()

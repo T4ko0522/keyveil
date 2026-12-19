@@ -1,0 +1,6 @@
+[package]
+name = "keyveil-poc-overlay"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+keyveil-overlay = { path = "../../crates/overlay" }

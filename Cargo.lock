@@ -170,6 +170,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyveil-credentials"
+version = "0.1.0"
+dependencies = [
+ "keyveil-core",
+ "keyveil-daemon",
+ "keyveil-overlay",
+ "rune-edit",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "keyveil-daemon"
 version = "0.1.0"
 dependencies = [

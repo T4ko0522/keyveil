@@ -1,0 +1,174 @@
+use super::*;
+use keyveil_daemon::{Command, Event, Kind, read_frame};
+use std::{
+    io::{BufReader, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    thread,
+};
+
+type Peer = BufReader<UnixStream>;
+fn peer(events: impl FnOnce(Peer) + Send + 'static) -> (tempfile::TempDir, thread::JoinHandle<()>) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = UnixListener::bind(dir.path().join("daemon.sock")).unwrap();
+    let handle = thread::spawn(move || {
+        let (stream, _) = socket.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        events(BufReader::new(stream));
+    });
+    (dir, handle)
+}
+fn command(peer: &mut Peer) -> Command {
+    serde_json::from_slice(&read_frame(peer).unwrap()).unwrap()
+}
+fn reply(peer: &mut Peer, event: Event) {
+    writeln!(peer.get_mut(), "{}", serde_json::to_string(&event).unwrap()).unwrap();
+}
+
+#[test]
+fn queued_input_waits_for_grant_and_finishes_on_the_same_connection() {
+    let (dir, server) = peer(|mut p| {
+        let Command::Request {
+            id,
+            kind: Kind::Interaction,
+            ..
+        } = command(&mut p)
+        else {
+            panic!()
+        };
+        reply(&mut p, Event::Queued);
+        assert!(matches!(command(&mut p), Command::Poll));
+        reply(&mut p, Event::Granted { id: id.clone() });
+        loop {
+            match command(&mut p) {
+                Command::FinishInteraction { id: owner } if id == owner => break,
+                Command::Poll => reply(&mut p, Event::Granted { id: id.clone() }),
+                _ => panic!(),
+            }
+        }
+        reply(&mut p, Event::Idle);
+    });
+    let mut ui = RuneUi::new(dir.path().join("daemon.sock"), Theme::default(), None);
+    ui.render = |mut state, _, _| {
+        assert_eq!(state.scene, Scene::Secret);
+        assert_eq!(state.details, "SSH passphrase");
+        state.secret.insert("dummy");
+        state.submit_credential();
+        state.take_answer()
+    };
+    let mut output = vec![];
+    askpass::run(None, "SSH passphrase", &mut ui, &mut output).unwrap();
+    server.join().unwrap();
+    assert_eq!(output, b"dummy\n");
+}
+
+#[test]
+fn wrong_grant_or_revoked_queue_never_opens_a_dialog() {
+    for event in [Event::Idle, Event::Granted { id: "other".into() }] {
+        let (dir, server) = peer(move |mut p| {
+            assert!(matches!(command(&mut p), Command::Request { .. }));
+            reply(&mut p, Event::Queued);
+            assert!(matches!(command(&mut p), Command::Poll));
+            reply(&mut p, event);
+        });
+        let mut ui = RuneUi::new(dir.path().join("daemon.sock"), Theme::default(), None);
+        ui.render = |_, _, _| panic!("unleased dialog");
+        assert!(!askpass::Ui::confirm(&mut ui, "confirm"));
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn disconnect_and_lock_discard_pending_pin() {
+    for disconnect in [true, false] {
+        let (dir, server) = peer(move |mut p| {
+            let Command::Request { id, .. } = command(&mut p) else {
+                panic!()
+            };
+            reply(&mut p, Event::Granted { id: id.clone() });
+            assert!(matches!(command(&mut p), Command::Poll));
+            if disconnect {
+                return;
+            }
+            reply(&mut p, Event::Revoked { id: id.clone() });
+            assert!(matches!(command(&mut p), Command::Release { id: owner } if owner == id));
+            reply(&mut p, Event::Idle);
+        });
+        let mut ui = RuneUi::new(dir.path().join("daemon.sock"), Theme::default(), None);
+        ui.render = |state, _, revoked| {
+            assert_eq!(state.scene, Scene::Secret);
+            assert_eq!(state.details, "Sign\nPIN");
+            let start = std::time::Instant::now();
+            while !revoked.load(Ordering::Acquire) {
+                assert!(start.elapsed() < Duration::from_secs(3));
+                thread::sleep(Duration::from_millis(5));
+            }
+            Some(CredentialAnswer::Secret("discard".into()))
+        };
+        let mut out = vec![];
+        pinentry::run(
+            &b"SETDESC Sign\nSETPROMPT PIN\nGETPIN\n"[..],
+            &mut out,
+            &mut ui,
+            || None,
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(out, b"OK ready\nOK\nOK\nERR 83886179 canceled\n");
+    }
+}
+
+#[test]
+fn loss_during_window_teardown_cannot_authorize_confirmation() {
+    let (dir, server) = peer(|mut p| {
+        let Command::Request { id, .. } = command(&mut p) else {
+            panic!()
+        };
+        reply(&mut p, Event::Granted { id: id.clone() });
+        loop {
+            match command(&mut p) {
+                Command::Poll => reply(&mut p, Event::Granted { id: id.clone() }),
+                Command::FinishInteraction { id: owner } if owner == id => break,
+                _ => panic!(),
+            }
+        }
+        reply(&mut p, Event::Rejected);
+    });
+    let mut ui = RuneUi::new(dir.path().join("daemon.sock"), Theme::default(), None);
+    ui.render = |state, _, _| {
+        assert_eq!(state.scene, Scene::Confirm);
+        Some(CredentialAnswer::Confirmed)
+    };
+    assert!(!pinentry::Ui::confirm(&mut ui, Prompt::default()));
+    server.join().unwrap();
+}
+
+#[test]
+fn submitted_answer_waits_for_exit_and_is_taken_once() {
+    let mut state = OverlayState::new(Scene::Secret);
+    state.secret.insert("dummy");
+    state.submit_credential();
+    assert!(completion(&mut state, false).is_none());
+    state.theme.animation = false;
+    assert!(matches!(
+        completion(&mut state, false),
+        Some(Some(CredentialAnswer::Secret(_)))
+    ));
+    assert!(matches!(completion(&mut state, false), Some(None)));
+}
+
+#[test]
+fn cancellation_waits_for_exit_but_revocation_discards_answer_immediately() {
+    let mut state = OverlayState::new(Scene::Confirm);
+    state.event(keyveil_overlay::Event::Close);
+    assert!(completion(&mut state, false).is_none());
+    state.theme.animation = false;
+    assert!(matches!(completion(&mut state, false), Some(None)));
+
+    let mut state = OverlayState::new(Scene::Secret);
+    state.secret.insert("dummy");
+    state.submit_credential();
+    assert!(matches!(completion(&mut state, true), Some(None)));
+    assert!(state.take_answer().is_none());
+}

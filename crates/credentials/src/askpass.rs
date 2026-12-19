@@ -1,0 +1,51 @@
+use std::io::{self, Write};
+
+use rune_edit::SecretString;
+
+/// A dialog owned by this AskPass invocation.
+pub trait Ui {
+    fn input(&mut self, prompt: &str) -> Option<SecretString>;
+    fn confirm(&mut self, prompt: &str) -> bool;
+    fn notify(&mut self, prompt: &str);
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Cancelled,
+    UnsupportedMode,
+    InvalidInput,
+    Output(io::Error),
+}
+
+/// Writes a single response to the calling SSH process.
+pub fn run(
+    mode: Option<&str>,
+    prompt: &str,
+    ui: &mut impl Ui,
+    output: &mut impl Write,
+) -> Result<(), Error> {
+    match mode {
+        None => {
+            let secret = ui.input(prompt).ok_or(Error::Cancelled)?;
+            secret.expose_secret(|value| {
+                if value.contains(['\n', '\r', '\0']) {
+                    return Err(Error::InvalidInput);
+                }
+                writeln!(output, "{value}").map_err(Error::Output)?;
+                output.flush().map_err(Error::Output)
+            })
+        }
+        Some("confirm") => {
+            if ui.confirm(prompt) {
+                Ok(())
+            } else {
+                Err(Error::Cancelled)
+            }
+        }
+        Some("none") => {
+            ui.notify(prompt);
+            Ok(())
+        }
+        Some(_) => Err(Error::UnsupportedMode),
+    }
+}

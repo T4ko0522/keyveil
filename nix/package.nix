@@ -42,6 +42,8 @@ rustPlatform.buildRustPackage {
         "keyveil-cli"
         "-p"
         "keyveil-daemon"
+        "-p"
+        "keyveil-credentials"
       ];
   doCheck = false;
   postInstall = ''

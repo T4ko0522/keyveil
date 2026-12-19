@@ -1,6 +1,6 @@
 # Phase 5　Pinentry と SSH
 
-P10 ・ P11 の技術検証を完了。実際の Pinentry と SSH への接続、本実装は対象外。
+隔離した Sway で GPG 復号と OpenSSH の鍵読み込みを確認。Git CLI のタグ署名も確認した。次は Lazygit と SSH 接続を検証する。
 
 - [作業項目と完了条件](credentials.md)
 - [関連する製品仕様](../../keyveil-spec.md)

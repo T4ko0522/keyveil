@@ -1,0 +1,193 @@
+use keyveil_credentials::pinentry::{Attempts, Counter, Pin, Prompt, Target, Ui, run};
+use rune_edit::SecretString;
+
+#[derive(Default)]
+struct Dialog {
+    answers: Vec<SecretString>,
+    prompts: Vec<Prompt>,
+    blocked: Vec<Attempts>,
+    confirmations: Vec<String>,
+}
+impl Ui for Dialog {
+    fn confirm(&mut self, prompt: Prompt) -> bool {
+        self.confirmations.push(prompt.description);
+        self.confirmations.len() == 1
+    }
+    fn blocked(&mut self, prompt: Prompt) {
+        self.blocked.push(prompt.attempts);
+    }
+    fn input(&mut self, prompt: Prompt) -> Option<SecretString> {
+        self.prompts.push(prompt);
+        self.answers.pop()
+    }
+}
+
+#[test]
+fn each_getpin_needs_a_new_answer() {
+    let mut dialog = Dialog::default();
+    dialog.answers.push("a%b\r\n".into());
+    let mut out = Vec::new();
+    run(
+        &b"SETDESC Sign%0Afile\nSETPROMPT PIN\nGETPIN\nSETERROR retry 1\nGETPIN\nBYE\nGETPIN\n"[..],
+        &mut out,
+        &mut dialog,
+        || None,
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        b"OK ready\nOK\nOK\nD a%25b%0D%0A\nOK\nOK\nERR 83886179 canceled\nOK\n"
+    );
+    assert_eq!(dialog.prompts.len(), 2);
+    assert_eq!(dialog.prompts[0].description, "Sign\nfile");
+    assert_eq!(dialog.prompts[1].label, "PIN");
+    assert_eq!(dialog.prompts[1].error, "retry 1");
+}
+
+#[test]
+fn stop_before_input_and_never_carry_a_count_to_the_next_getpin() {
+    let mut dialog = Dialog {
+        answers: vec!["second".into(), "first".into()],
+        ..Default::default()
+    };
+    let mut out = vec![];
+    let target = Target {
+        request: 42,
+        key: "A",
+        pin: Pin::OpenPgpUser,
+    };
+    let mut counts = [2, 1, 0].into_iter();
+    run(
+        &b"GETPIN\nGETPIN\nGETPIN\nGETPIN\n"[..],
+        &mut out,
+        &mut dialog,
+        || {
+            Some((
+                target,
+                Counter {
+                    target,
+                    fresh: true,
+                    remaining: counts.next()?,
+                },
+            ))
+        },
+    )
+    .unwrap();
+    assert_eq!(dialog.blocked, [Attempts::Last, Attempts::Locked]);
+    assert_eq!(dialog.prompts[0].attempts, Attempts::Warning);
+    assert_eq!(dialog.prompts[1].attempts, Attempts::Unknown);
+    assert_eq!(
+        out,
+        b"OK ready\nD first\nOK\nERR 83886179 canceled\nERR 83886179 canceled\nD second\nOK\n"
+    );
+}
+
+#[test]
+fn unverified_counts_are_unknown() {
+    let target = Target {
+        request: 42,
+        key: "A",
+        pin: Pin::OpenPgpUser,
+    };
+    for (other, fresh) in [
+        (
+            Target {
+                request: 43,
+                ..target
+            },
+            true,
+        ),
+        (Target { key: "B", ..target }, true),
+        (
+            Target {
+                pin: Pin::OpenPgpAdmin,
+                ..target
+            },
+            true,
+        ),
+        (
+            Target {
+                pin: Pin::Fido2,
+                ..target
+            },
+            true,
+        ),
+        (target, false),
+    ] {
+        let mut dialog = Dialog::default();
+        run(
+            &b"SETERROR retry 1\nGETPIN\n"[..],
+            &mut Vec::new(),
+            &mut dialog,
+            || {
+                Some((
+                    target,
+                    Counter {
+                        target: other,
+                        fresh,
+                        remaining: 1,
+                    },
+                ))
+            },
+        )
+        .unwrap();
+        assert_eq!(dialog.prompts[0].attempts, Attempts::Unknown);
+    }
+}
+
+#[test]
+fn confirmation_does_not_ask_for_a_secret_and_reset_clears_context() {
+    let mut dialog = Dialog::default();
+    let mut out = vec![];
+    run(
+        &b"SETDESC Confirm%3F\nSETOK Proceed\nSETCANCEL Stop\nCONFIRM --focus=ok\nRESET\nCONFIRM\nBYE\n"[..],
+        &mut out,
+        &mut dialog,
+        || panic!(),
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        b"OK ready\nOK\nOK\nOK\nOK\nOK\nERR 83886179 canceled\nOK\n"
+    );
+    assert!(dialog.prompts.is_empty());
+    assert_eq!(dialog.confirmations, ["Confirm?", ""]);
+}
+
+#[test]
+fn incomplete_or_malformed_commands_never_open_input() {
+    for input in ["GETPIN", "SETDESC bad%0Z\nGETPIN\n", &"x".repeat(1000)] {
+        let mut dialog = Dialog::default();
+        let mut out = vec![];
+        assert!(run(input.as_bytes(), &mut out, &mut dialog, || None).is_err());
+        assert_eq!(out, b"OK ready\n");
+        assert!(dialog.prompts.is_empty());
+    }
+}
+
+#[test]
+fn broken_output_ends_the_conversation() {
+    let mut dialog = Dialog::default();
+    dialog.answers.push("dummy".into());
+    let mut buffer = [0; 13];
+    let result = run(
+        &b"GETPIN\nGETPIN\n"[..],
+        &mut &mut buffer[..],
+        &mut dialog,
+        || None,
+    );
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::WriteZero);
+    assert_eq!(dialog.prompts.len(), 1);
+}
+
+#[test]
+fn escaped_bytes_are_not_split_across_data_lines() {
+    let mut dialog = Dialog::default();
+    dialog.answers.push(format!("{}%", "a".repeat(995)).into());
+    let mut out = vec![];
+    run(&b"GETPIN\n"[..], &mut out, &mut dialog, || None).unwrap();
+    assert_eq!(
+        out,
+        format!("OK ready\nD {}\nD %25\nOK\n", "a".repeat(995)).as_bytes()
+    );
+}

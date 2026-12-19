@@ -227,6 +227,14 @@ pub fn confirms_touch(event: &TouchEvent, request: &str) -> bool {
 pub struct WaitingFile {
     fd: std::os::fd::OwnedFd,
 }
+
+fn allowed_waiting_file(path: &Path, uid: u32, owner: u32, mode: u32) -> bool {
+    owner == uid
+        || (owner == 0
+            && mode & 0o022 == 0
+            && path == Path::new(&format!("/run/user/{uid}/pam-u2f-authpending")))
+}
+
 impl WaitingFile {
     pub fn watch(path: &Path) -> io::Result<Self> {
         use std::os::{
@@ -234,7 +242,9 @@ impl WaitingFile {
             unix::{ffi::OsStrExt, fs::MetadataExt},
         };
         let meta = std::fs::symlink_metadata(path)?;
-        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
+        if !meta.is_file()
+            || !allowed_waiting_file(path, unsafe { libc::geteuid() }, meta.uid(), meta.mode())
+        {
             return Err(io::Error::other("unsafe waiting file"));
         }
         let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
@@ -303,6 +313,18 @@ impl WaitingFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn root_owned_waiting_file_requires_the_users_pam_u2f_path() {
+        let path = Path::new("/run/user/1000/pam-u2f-authpending");
+        assert!(allowed_waiting_file(path, 1000, 0, 0o644));
+        assert!(!allowed_waiting_file(path, 1001, 0, 0o644));
+        assert!(!allowed_waiting_file(path, 1000, 1001, 0o644));
+        assert!(!allowed_waiting_file(path, 1000, 0, 0o664));
+        assert!(!allowed_waiting_file(path, 1000, 0, 0o646));
+        let custom = Path::new("/tmp/pam-u2f-authpending");
+        assert!(!allowed_waiting_file(custom, 1000, 0, 0o644));
+        assert!(allowed_waiting_file(custom, 1000, 1000, 0o600));
+    }
     fn request(id: &str, kind: Kind) -> Command {
         Command::Request {
             id: id.into(),

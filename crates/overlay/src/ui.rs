@@ -559,6 +559,15 @@ fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
     overlay.show();
     // Niri may focus an OnDemand layer at map time. Enable it only after mapping.
     overlay.release_keys();
+    // A remap creates a fresh OnDemand surface. Rune skips key requests in
+    // its creation turn, so release again on the next update before first paint.
+    let keys = overlay.clone();
+    overlay.update_if(move |state, _| {
+        if !state.closed && !state.hidden {
+            keys.release_keys();
+        }
+        false
+    });
     let handle = overlay.clone();
     overlay.after_presented(move |state, outcome, tx| {
         if outcome.is_presented() && !state.closed && !state.hidden {

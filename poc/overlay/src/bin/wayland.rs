@@ -1,6 +1,8 @@
-//! Run only in dedicated headless Sway with no inherited Wayland or IPC sockets.
+//! Dedicated headless compositors only. Never inherit display or IPC sockets.
 #[path = "wayland/keyboard.rs"]
 mod keyboard;
+#[path = "wayland/niri.rs"]
+mod niri;
 use std::{
     env, fs,
     io::{BufRead, BufReader},
@@ -70,20 +72,6 @@ fn main() {
     fs::create_dir(&root).unwrap();
     let _cleanup = Root(root.clone());
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(
-        root.join("config"),
-        "output * mode 1280x720\nfocus_follows_mouse no\ndefault_border none\n",
-    )
-    .unwrap();
-    fs::create_dir(root.join("keyveil")).unwrap();
-    fs::write(
-        root.join("keyveil/config.toml"),
-        format!(
-            "[overlay]\noutput = 'HEADLESS-1'\nhide_on_fullscreen = {}\n",
-            !basic
-        ),
-    )
-    .unwrap();
     let run = |name: &Path| {
         let mut c = Command::new(name);
         c.env_clear()
@@ -97,6 +85,23 @@ fn main() {
             .stdout(Stdio::null());
         c
     };
+    fs::create_dir(root.join("keyveil")).unwrap();
+    if env::args().nth(2).as_deref() == Some("--niri") {
+        return niri::exercise(&root, &preview, run);
+    }
+    fs::write(
+        root.join("config"),
+        "output * mode 1280x720\nfocus_follows_mouse no\ndefault_border none\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("keyveil/config.toml"),
+        format!(
+            "[overlay]\noutput = 'HEADLESS-1'\nhide_on_fullscreen = {}\n",
+            !basic
+        ),
+    )
+    .unwrap();
     let _sway = Process(
         run(Path::new("sway"))
             .env("WLR_BACKENDS", "headless")

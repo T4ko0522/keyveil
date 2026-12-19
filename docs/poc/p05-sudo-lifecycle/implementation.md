@@ -13,3 +13,13 @@ CARGO_TARGET_DIR=/tmp/keyveil-agent-target nix develop --command cargo test --ma
 次は隔離した実機で sudo/PAM の拒否・キャッシュ・開始通知・取消を確認する。終了コードのみで認証成否を決めない。子孫のグループ離脱や zombie の残存は別途検証する。
 
 計 11 件の検証で実行開始の観測がない場合、終了コード 0 でも結果不明を維持した。開始を明示的に模擬した場合だけ終了コードで成否を判定する。取消要求後の停止未確認も結果不明とし、認証結果は独立した観測がない限り不明のままとした。
+
+## 2026-12-19　Keyveil の実 sudo
+
+Niri と YubiKey を使い、一時ディレクトリで同じビルドの `keyveild` と `keyveil sudo --impact 説明 -- /run/current-system/sw/bin/sleep 2` を起動。既定のキャッシュ無効設定で Rune の表示後にタッチした。
+
+- 初回は Rune がプロセスを終了し、受付だけが残った。`orderly_exit` 適用後、実行開始を観測し、終了コード 0 と履歴の success を確認。
+- `sleep 20` は sudo のセッション開始後に × で取り消した。CLI は 130、履歴は cancelled。対象 unit は inactive になり、要求の許可ファイルも消えた。
+- `timeout 2 /run/current-system/sw/bin/sleep 5` は認証が成立せず、開始を観測しなかった。CLI は 1、履歴は unknown。対象コマンドの終了コード 124 は実機未確認。
+
+次は認証拒否とコマンド失敗を区別できる観測方法、別の cgroup に移る子孫の扱いを検証する。

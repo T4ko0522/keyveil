@@ -55,7 +55,7 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
         "opencode" => "▣",
         _ => "?",
     };
-    state.heading = Some(format!("{icon} {harness} · {provider} · {model}"));
+    state.heading = Some(format!("{icon} {model}"));
     let command = inv
         .sudo_arguments(cache)
         .iter()
@@ -68,7 +68,7 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
         "Privileged execution disabled"
     };
     state.details = format!(
-        "{disabled}\n{}\nsudo {command}\n{:?}",
+        "{disabled}\n{harness} · {provider}\n{}\nsudo {command}\n{:?}",
         inv.impact.escape_debug(),
         inv.cwd
     );
@@ -227,5 +227,36 @@ mod tests {
             DisplayFlow::default().observe(Reason::User),
             Some(Reason::User)
         );
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    #[test]
+    fn long_harness_does_not_hide_model_or_provenance() {
+        let inv = Invocation::parse(
+            &["--impact", "test", "--", "/bin/echo", ""].map(String::from),
+            "/tmp".into(),
+        )
+        .unwrap();
+        let identity = keyveil_agent::identify(
+            &[],
+            Some("a-very-long-harness-name-that-cannot-fit"),
+            Some("provider"),
+            Some("model-123"),
+        );
+        let state = agent(&inv, &identity, false, Theme::default());
+        let heading = state.heading.unwrap();
+        assert!(heading.chars().count() <= 20);
+        assert!(heading.contains("model-123"));
+        assert!(heading.contains(if state.japanese { "申告" } else { "claimed" }));
+        assert!(
+            state
+                .details
+                .contains("a-very-long-harness-name-that-cannot-fit")
+        );
+        assert!(state.details.contains("provider"));
+        assert!(state.details.contains("\"/bin/echo\" \"\""));
     }
 }

@@ -8,4 +8,4 @@
 
 ## 結論と制約
 
-未判定。 [検証手順と実測](implementation.md)
+履歴はロックと一時ファイルの置換で単一ファイルに収める。診断の送信元は daemon に限定した。実 journald の付加情報は未検証。 [検証手順と実測](implementation.md)

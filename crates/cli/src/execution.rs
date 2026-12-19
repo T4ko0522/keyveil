@@ -79,6 +79,9 @@ pub struct Execution {
     origin: Option<Instant>,
 }
 impl Execution {
+    pub fn invocation(&self) -> &Invocation {
+        &self.invocation
+    }
     pub fn new(invocation: Invocation, cache: bool) -> Self {
         Self {
             invocation,

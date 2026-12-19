@@ -1,6 +1,7 @@
 use crate::*;
 mod brands;
 mod drag;
+pub(crate) mod keyboard;
 mod style;
 mod waiting;
 pub use rune::PresentedOutcome;
@@ -45,6 +46,43 @@ fn command_spans(command: &str) -> std::rc::Rc<[rune::Span]> {
     Highlighter::builtin().shared_spans(Some("bash"), command, &SyntaxTheme::neutral(true), 0)
 }
 
+fn highlighted(shown: &str, warnings: &[std::ops::Range<usize>]) -> std::rc::Rc<[rune::Span]> {
+    let spans = command_spans(shown);
+    if warnings.is_empty() {
+        return spans;
+    }
+    // Syntax highlighting may merge adjacent quoted arguments into one span.
+    let mut result = Vec::new();
+    for original in spans.iter() {
+        let mut part = original.clone();
+        let first = warnings.partition_point(|range| range.end <= part.start as usize);
+        for range in &warnings[first..] {
+            if range.start >= original.end as usize {
+                break;
+            }
+            if part.start < range.start as u32 {
+                result.push(rune::Span {
+                    end: range.start as u32,
+                    ..part.clone()
+                });
+                part.start = range.start as u32;
+            }
+            let end = original.end.min(range.end as u32);
+            result.push(rune::Span {
+                end,
+                color: Some(Color::srgb(0xff9266)),
+                weight: Some(650.),
+                ..part.clone()
+            });
+            part.start = end;
+        }
+        if part.start < original.end {
+            result.push(part);
+        }
+    }
+    result.into()
+}
+
 fn command_block(
     s: &OverlayState,
     animate: bool,
@@ -64,7 +102,7 @@ fn command_block(
         Some(end) if !s.command_open => format!("{}…", &s.command[..end]),
         _ => s.command.clone(),
     };
-    let spans = command_spans(&shown);
+    let spans = highlighted(&shown, &s.warnings);
     let expandable =
         line_break.is_some() || rune::text::measure(&shown, &spans, font, None).0 > available;
     let expanded = expandable && s.command_open;
@@ -221,6 +259,33 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .font(body_font),
         );
     }
+    if let Some((summary, _)) = &s.plan
+        && matches!(s.scene, Scene::Agent | Scene::Countdown)
+        && !s.collapsed
+    {
+        header = header.child(control(
+            el().key("plan-toggle")
+                .label(summary.clone())
+                .h(30.)
+                .px(6.)
+                .center()
+                .child(
+                    text(format!(
+                        "{} {}",
+                        summary,
+                        if s.plan_open { "▴" } else { "▾" }
+                    ))
+                    .font(body_font)
+                    .color(if s.warnings.is_empty() {
+                        fg
+                    } else {
+                        Color::srgb(0xff9266)
+                    }),
+                )
+                .on_press(|s: &mut OverlayState| s.event(Event::TogglePlan)),
+            animate,
+        ));
+    }
     if s.waiting.is_some() {
         header = header.child(waiting::indicators(s, body_font, fg));
     }
@@ -250,11 +315,16 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     }
     let code = (s.expanded() && !s.command.is_empty())
         .then(|| command_block(s, animate, body_font, width));
-    let details_height = if code.is_some() {
+    let details_height = if s.plan_open && !s.command_open {
+        132.
+    } else if code.is_some() {
         3. * line_height
     } else {
         104.
     };
+    let keyboard = (s.scene == Scene::Secret)
+        .then(|| s.keyboard.label())
+        .flatten();
     let height = if !s.expanded() {
         44.
     } else if let Some((_, height)) = &code {
@@ -265,11 +335,12 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 details_height + 12.
             }
     } else if s.scene == Scene::Secret || s.scene == Scene::Confirm {
-        116. + if s.details.is_empty() {
-            0.
-        } else {
-            details_height + 12.
-        }
+        116. + if keyboard.is_some() { 32. } else { 0. }
+            + if s.details.is_empty() {
+                0.
+            } else {
+                details_height + 12.
+            }
     } else if s.details.is_empty() {
         if matches!(s.scene, Scene::Running | Scene::Countdown) {
             84.
@@ -314,16 +385,22 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         });
     }
     if s.expanded() {
-        if !s.details.is_empty() {
+        let plan = s.plan.as_ref().filter(|_| s.plan_open);
+        let details = plan.map_or(s.details.as_str(), |(_, text)| text.as_str());
+        if !details.is_empty() {
             let details_width = width - 40.;
-            let overflow = rune::text::measure(&s.details, &[], body_font, Some(details_width)).1
+            let overflow = rune::text::measure(details, &[], body_font, Some(details_width)).1
                 > details_height;
-            let content = text(s.details.clone())
+            let content = text(details.to_owned())
                 .hit()
                 .selectable(true)
                 .font(body_font)
                 .color(fg.alpha(fg.a * 0.8))
-                .key("details-text")
+                .key(if plan.is_some() {
+                    "plan-text"
+                } else {
+                    "details-text"
+                })
                 .self_start()
                 .max_w(details_width)
                 .wrap();
@@ -372,9 +449,27 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                             .hit()
                             .w_full()
                             .h(32.)
+                            .on_physical_input(|s: &mut OverlayState, input, tx| {
+                                let before = s.keyboard.caps_lock;
+                                s.keyboard.observe(input, tx.key_modifier_state());
+                                before != s.keyboard.caps_lock
+                            })
                             .on_secret_edit(|s: &mut OverlayState| &mut s.secret)
                             .on_submit(|s: &mut OverlayState, _| s.submit_credential()),
                     ),
+            );
+        }
+        if let Some(label) = keyboard {
+            body = body.child(
+                text(label)
+                    .key("keyboard")
+                    .h(20.)
+                    .font(rune::TextStyle::new(14., 500.))
+                    .color(if s.keyboard.caps_lock == Some(true) {
+                        Color::srgb(0xff9266)
+                    } else {
+                        fg
+                    }),
             );
         }
         if s.scene == Scene::Confirm {
@@ -498,6 +593,7 @@ pub fn launch(
     let placement = placement::Placement::prepare(policy, &mut state);
     let output = placement.policy.output.clone();
     let hidden = state.hidden;
+    let secret = state.scene == Scene::Secret;
     let (_stop, stopped) = std::sync::mpsc::channel();
     let mut spec = rune::AppSpec::new(
         "Keyveil",
@@ -520,7 +616,7 @@ pub fn launch(
             placement.monitored(),
             move |displays| output_target(output.as_deref(), displays),
         ));
-        placement.monitor(overlay.clone(), stopped);
+        placement.monitor(overlay.clone(), stopped, secret);
         on_ready(overlay.clone(), app.handle());
         if !hidden {
             show_unfocused(&overlay);
@@ -681,6 +777,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn warning_color_stays_on_the_flag() {
+        let command = r#"sudo "-k" "--" "/bin/rm" "-rf" "日本語""#;
+        let start = command.find("\"-rf\"").unwrap();
+        let range = start..start + 5;
+        let spans = highlighted(command, std::slice::from_ref(&range));
+        let marked: String = spans
+            .iter()
+            .filter(|s| s.weight == Some(650.))
+            .map(|s| &command[s.start as usize..s.end as usize])
+            .collect();
+        assert_eq!(marked, r#""-rf""#);
+    }
     #[test]
     fn shell_colors_are_valid_for_full_and_abbreviated_utf8_commands() {
         for command in [

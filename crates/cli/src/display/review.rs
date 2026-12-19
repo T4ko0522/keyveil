@@ -1,0 +1,243 @@
+use super::*;
+use crate::comparison::{Change, Comparison};
+use keyveil_agent::preview::{self, Operation, Source as Origin};
+use std::{io::Read, os::unix::fs::OpenOptionsExt, path::Path};
+
+fn dangerous(program: &str, arg: &str) -> bool {
+    match program {
+        "rm" => {
+            arg == "--recursive"
+                || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains(['r', 'R']))
+        }
+        "chmod" | "chown" | "chgrp" => true,
+        "systemctl" => matches!(arg, "stop" | "disable" | "mask" | "poweroff" | "reboot"),
+        _ => false,
+    }
+}
+pub(super) fn command(
+    inv: &Invocation,
+    cache: bool,
+    warnings: &mut Vec<std::ops::Range<usize>>,
+) -> String {
+    let mut text = String::from("sudo");
+    let program = inv
+        .executable
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let args = inv.sudo_arguments(cache);
+    let first = args.len() - inv.arguments.len();
+    let mut options = true;
+    for (index, arg) in args.iter().enumerate() {
+        text.push(' ');
+        let start = text.len();
+        text.push_str(&format!("{arg:?}"));
+        if index < first {
+            continue;
+        }
+        if options && arg == "--" {
+            options = false;
+            continue;
+        }
+        if (options || program != "rm") && dangerous(program, arg) {
+            warnings.push(start..text.len());
+        }
+    }
+    text
+}
+
+fn git_context(cwd: &Path) -> Option<String> {
+    let root = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
+    let git = root.join(".git");
+    if !git.symlink_metadata().ok()?.is_dir() {
+        return None;
+    }
+    let head = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(git.join("HEAD"))
+        .ok()?;
+    if !head.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut reference = String::new();
+    head.take(1025).read_to_string(&mut reference).ok()?;
+    if reference.len() > 1024 {
+        return None;
+    }
+    let branch = reference.trim_end().strip_prefix("ref: refs/heads/")?;
+    if branch.is_empty() || branch.chars().any(char::is_control) {
+        return None;
+    }
+    Some(format!(
+        "{} · {}",
+        root.file_name()?.to_str()?.escape_debug(),
+        branch.escape_debug()
+    ))
+}
+fn difference(key: &str, change: Change) -> String {
+    match (change.previous, change.current) {
+        (Some(a), Some(b)) => format!("{key}  {a:?} → {b:?}"),
+        (None, Some(b)) => format!("+ {key}  {b:?}"),
+        (Some(a), None) => format!("− {key}  {a:?}"),
+        _ => String::new(),
+    }
+}
+pub(super) fn attach(
+    state: &mut OverlayState,
+    inv: &Invocation,
+    id: &str,
+    previous: Option<Comparison>,
+) {
+    let ja = state.japanese;
+    if let Some(context) = git_context(&inv.cwd) {
+        state.details.push_str(&format!("\n{context}"));
+    }
+    let mut lines = Vec::new();
+    let warning = !state.warnings.is_empty();
+    if warning {
+        let args = state
+            .warnings
+            .iter()
+            .map(|r| &state.command[r.clone()])
+            .collect::<Vec<_>>()
+            .join(" ");
+        lines.push(format!(
+            "⚠ {}  {args}",
+            if ja { "要確認" } else { "Review" }
+        ));
+    }
+    if let Some(diff) = previous {
+        if let Some(change) = diff.executable {
+            lines.push(difference(
+                if ja {
+                    "実行ファイル"
+                } else {
+                    "Executable"
+                },
+                change,
+            ));
+        }
+        for (index, change) in diff.arguments {
+            lines.push(difference(&format!("argv[{}]", index + 1), change));
+        }
+    }
+    let mut summary = None;
+    for plan in preview::collect(inv, id) {
+        let source = match &plan.source {
+            Origin::Native => "Native".to_owned(),
+            Origin::Agent => if ja { "AI による申告" } else { "AI claim" }.into(),
+            Origin::Provider { tool } => format!("Provider · {}", tool.escape_debug()),
+        };
+        for caution in plan.warnings {
+            let note = match (caution, ja) {
+                (preview::Warning::StateMayChange, true) => "取得後に変わる場合があります",
+                (preview::Warning::StateMayChange, false) => "State may change",
+                (preview::Warning::UnverifiedClaim, true) => "未検証",
+                (preview::Warning::UnverifiedClaim, false) => "Unverified",
+            };
+            lines.push(format!("{source} · {note}"));
+        }
+        for (index, change) in plan.changes.iter().enumerate() {
+            let observed = plan.observed_modes.get(index).copied().flatten();
+            let action = match &change.operation {
+                Operation::Permissions { mode } => observed.map_or_else(
+                    || format!("chmod {mode}"),
+                    |before| format!("{before:04o} → {mode}"),
+                ),
+                Operation::Ownership { uid, gid } => [
+                    uid.map(|v| format!("uid {v}")),
+                    gid.map(|v| format!("gid {v}")),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
+                Operation::Remove => if ja { "削除" } else { "Remove" }.to_owned(),
+                Operation::Service { action } => format!("{action:?}"),
+            };
+            if plan.source == Origin::Native {
+                summary = Some(format!("⚠ {action}"));
+            }
+            lines.push(format!("  {:?}  {action}", change.target));
+        }
+    }
+    if !lines.is_empty() {
+        let title = match (warning, ja) {
+            (true, true) => "⚠ 要確認",
+            (true, false) => "⚠ Review",
+            (false, true) => "変更予定",
+            (false, false) => "Changes",
+        };
+        state.plan = Some((
+            summary.unwrap_or_else(|| title.into()),
+            format!("{}\n{}", state.details, lines.join("\n")),
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn flags_and_nested_paths_remain_literal() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join(".git")).unwrap();
+        std::fs::write(
+            tmp.path().join(".git/HEAD"),
+            "ref: refs/heads/topic/preview\n",
+        )
+        .unwrap();
+        let inv = Invocation::parse(
+            &[
+                "--impact",
+                "test",
+                "--",
+                "/bin/rm",
+                "-rf",
+                "--",
+                "-rf",
+                "two words",
+            ]
+            .map(str::to_owned),
+            tmp.path().into(),
+        )
+        .unwrap();
+        let mut state = OverlayState::new(Scene::Agent);
+        state.command = command(&inv, false, &mut state.warnings);
+        attach(&mut state, &inv, "test", None);
+        assert!(state.details.contains("topic/preview"));
+        assert!(
+            state
+                .warnings
+                .iter()
+                .any(|range| &state.command[range.clone()] == "\"-rf\"")
+        );
+        assert_eq!(state.warnings.len(), 1);
+        assert!(state.command.ends_with("\"two words\""));
+        assert!(state.plan.unwrap().1.contains("-rf"));
+    }
+    #[test]
+    fn native_and_declared_plans_cannot_replace_each_other_or_the_command() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("file"), "private-file-content").unwrap();
+        let chmod = [
+            "/bin/chmod",
+            "/run/current-system/sw/bin/chmod",
+            "/usr/bin/chmod",
+        ]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+        .unwrap();
+        let inv=Invocation::parse(&["--impact","test","--plan-json",r#"{"changes":[{"target":"file","operation":{"type":"permissions","mode":"0777"}}]}"#,"--",chmod,"600","file"].map(str::to_owned),tmp.path().into()).unwrap();
+        let mut state = OverlayState::new(Scene::Agent);
+        state.japanese = true;
+        state.command = command(&inv, true, &mut state.warnings);
+        attach(&mut state, &inv, "id", None);
+        let plan = state.plan.unwrap().1;
+        assert!(plan.contains("Native") && plan.contains("0600"));
+        assert!(plan.contains("AI による申告") && plan.contains("0777"));
+        assert!(!plan.contains("private-file-content"));
+        assert!(!state.command.contains("0777"));
+    }
+}

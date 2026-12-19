@@ -50,8 +50,9 @@ impl Placement {
         self,
         overlay: rune::OverlayHandle<super::OverlayState>,
         stop: std::sync::mpsc::Receiver<()>,
+        secret: bool,
     ) {
-        if !self.monitored() {
+        if !self.monitored() && !secret {
             return;
         }
         std::thread::spawn(move || {
@@ -59,12 +60,26 @@ impl Placement {
             while let Err(RecvTimeoutError::Timeout) =
                 stop.recv_timeout(std::time::Duration::from_millis(250))
             {
-                let result = self.resolve(&Snapshot::current().unwrap_or_default());
+                let result = self
+                    .monitored()
+                    .then(|| self.resolve(&Snapshot::current().unwrap_or_default()));
+                let layout = secret
+                    .then(keyveil_core::monitors::layout::current)
+                    .and_then(Result::ok)
+                    .flatten();
                 let handle = overlay.clone();
                 overlay.update_if(move |state, _| {
                     if state.closed || state.output_lost {
                         return false;
                     }
+                    let changed = secret
+                        && !state.hidden
+                        && !state.collapsed
+                        && state.keyboard.layout != layout;
+                    if changed {
+                        state.keyboard.layout = layout;
+                    }
+                    let Some(result) = result else { return changed };
                     let resized = state.theme.width != result.width
                         || state.theme.font_size != result.font_size;
                     if resized {
@@ -74,7 +89,7 @@ impl Placement {
                         handle.resize(super::overlay_size(&state.theme));
                     }
                     if state.hidden == result.hidden {
-                        return resized;
+                        return resized || changed;
                     }
                     state.event(super::Event::Hidden(result.hidden));
                     if result.hidden {

@@ -1,3 +1,4 @@
+mod review;
 mod status;
 use crate::execution::{Execution, Report};
 use crate::{now_ms, request_id};
@@ -49,16 +50,10 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
         },
     );
     state.heading = Some(format!("{}{}", model.prefix, model.name));
-    let command = inv
-        .sudo_arguments(cache)
-        .iter()
-        .map(|a| format!("{a:?}"))
-        .collect::<Vec<_>>()
-        .join(" ");
+    state.command = review::command(inv, cache, &mut state.warnings);
     if cache {
         state.scene = Scene::Countdown;
     }
-    state.command = format!("sudo {command}");
     state.sources = Some((harness, provider));
     state.details = format!("{}\n{:?}", inv.impact.escape_debug(), inv.cwd);
     state
@@ -98,7 +93,7 @@ fn dismiss(
 
 pub fn show(
     id: String,
-    state: OverlayState,
+    mut state: OverlayState,
     output: keyveil_core::Overlay,
     mut request: Request,
 ) -> Report {
@@ -116,6 +111,10 @@ pub fn show(
     } else {
         Kind::AgentSudo
     };
+    if let Request::Sudo(exec) = &request {
+        let inv = exec.invocation();
+        review::attach(&mut state, inv, &id, crate::comparison::previous(inv));
+    }
     let deadline_ms = now_ms() + 120_000;
     let mut cmd = Command::Request {
         id: id.clone(),

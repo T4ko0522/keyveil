@@ -1,3 +1,4 @@
+mod comparison;
 mod display;
 mod execution;
 mod history;
@@ -29,6 +30,10 @@ fn run() -> io::Result<u8> {
         .map(|s| s.into_string().map_err(|_| io::ErrorKind::InvalidInput))
         .collect::<Result<Vec<_>, _>>()?;
     let (cmd, rest) = args.split_first().ok_or(io::ErrorKind::InvalidInput)?;
+    if cmd == "comparison-server" && rest.len() == 2 {
+        comparison::serve()?;
+        return Ok(0);
+    }
     if cmd == "sudo-session"
         && let [dir, key] = rest
     {
@@ -45,6 +50,10 @@ fn run() -> io::Result<u8> {
             .args(rest)
             .status()?;
         return Ok(status.code().unwrap_or(1) as u8);
+    }
+    if cmd == "preview" {
+        keyveil_overlay::preview::run(rest.iter().cloned()).map_err(io::Error::other)?;
+        return Ok(0);
     }
     if cmd == "config" && rest == ["check"] {
         Config::load()?;
@@ -121,10 +130,10 @@ fn main() -> ExitCode {
         Err(e) => {
             let msg = match (japanese(), e.kind()) {
                 (true, io::ErrorKind::InvalidInput) => {
-                    "引数を確認してください。keyveil sudo --impact 説明 -- /絶対パス [引数…] | history | focus | config check | reload | status [--watch] [--json] | logs [--follow]"
+                    "引数を確認してください。keyveil sudo --impact 説明 -- /絶対パス [引数…] | history | preview | focus | config check | reload | status [--watch] [--json] | logs [--follow]"
                 }
                 (false, io::ErrorKind::InvalidInput) => {
-                    "Usage: keyveil sudo --impact TEXT -- /absolute/path [args…] | history | focus | config check | reload | status [--watch] [--json] | logs [--follow]"
+                    "Usage: keyveil sudo --impact TEXT -- /absolute/path [args…] | history | preview | focus | config check | reload | status [--watch] [--json] | logs [--follow]"
                 }
                 (true, _) => "Keyveil の設定または入出力を確認してください。",
                 _ => "Check Keyveil configuration and I/O.",

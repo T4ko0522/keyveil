@@ -1,4 +1,6 @@
 //! UI state independent of authentication and native surfaces.
+#[cfg(feature = "rune-ui")]
+pub mod preview;
 mod waiting;
 pub use waiting::Waiting;
 const SUCCESS_DURATION: f64 = 1.5;
@@ -26,6 +28,7 @@ pub enum Event {
     ToggleCollapse,
     Hover(bool),
     ToggleCommand,
+    TogglePlan,
     Selection(bool),
     Hidden(bool),
     Focus,
@@ -58,6 +61,8 @@ pub enum CredentialAnswer {
 #[derive(Debug)]
 pub struct OverlayState {
     permit: Option<LaunchPermit>,
+    #[cfg(feature = "rune-ui")]
+    keyboard: ui::keyboard::State,
     #[cfg(feature = "rune-ui")]
     pub secret: rune::SecretInput,
     #[cfg(feature = "rune-ui")]
@@ -92,6 +97,9 @@ pub struct OverlayState {
     pub sources: Option<(SourceLabel, SourceLabel)>,
     pub command: String,
     pub command_open: bool,
+    pub plan: Option<(String, String)>,
+    plan_open: bool,
+    pub warnings: Vec<std::ops::Range<usize>>,
     pub heading: Option<String>,
     pub theme: Theme,
 }
@@ -120,11 +128,12 @@ impl OverlayState {
             _ => return,
         };
         self.secret.clear_and_hide();
+        self.keyboard.clear();
         self.closed = true;
     }
 
     pub fn held(&self) -> bool {
-        self.collapsed || self.command_open || self.hidden || self.selecting
+        self.collapsed || self.command_open || self.plan_open || self.hidden || self.selecting
     }
     pub fn presentation_generation(&self) -> u64 {
         self.presentation
@@ -149,6 +158,8 @@ impl OverlayState {
         Self {
             permit: None,
             scene,
+            #[cfg(feature = "rune-ui")]
+            keyboard: Default::default(),
             #[cfg(feature = "rune-ui")]
             secret: rune::SecretInput::empty(),
             #[cfg(feature = "rune-ui")]
@@ -181,6 +192,9 @@ impl OverlayState {
             sources: None,
             command: String::new(),
             command_open: false,
+            plan: None,
+            plan_open: false,
+            warnings: Vec::new(),
             heading: None,
             theme: Theme::default(),
         }
@@ -191,7 +205,7 @@ impl OverlayState {
     pub fn event(&mut self, event: Event) {
         if matches!(
             event,
-            Event::Close | Event::ToggleCollapse | Event::ToggleCommand
+            Event::Close | Event::ToggleCollapse | Event::ToggleCommand | Event::TogglePlan
         ) || (matches!(event, Event::Escape) && self.focused)
             || matches!(event, Event::Hidden(value) if self.hidden != value)
             || matches!(event, Event::Selection(value) if self.selecting != value)
@@ -206,10 +220,15 @@ impl OverlayState {
         ) || (matches!(event, Event::Escape) && self.focused)
         {
             self.secret.clear_and_hide();
+            self.keyboard.clear();
             self.answer = None;
         }
         match event {
             Event::ToggleCommand => self.command_open = !self.command_open,
+            Event::TogglePlan if self.plan.is_some() => {
+                self.plan_open = !self.plan_open;
+                self.selecting = false;
+            }
             Event::Selection(value) => self.selecting = value,
             Event::Hidden(value) => {
                 self.hidden = value;
@@ -223,15 +242,20 @@ impl OverlayState {
                 self.collapsed = !self.collapsed;
                 self.selecting = false;
                 self.command_open = false;
+                self.plan_open = false;
                 self.focused = false;
             }
             Event::Hover(inside) if self.collapsed && !self.closed => {
                 self.peeking = inside;
                 if !inside {
                     self.command_open = false;
+                    self.plan_open = false;
                     self.focused = false;
                     #[cfg(feature = "rune-ui")]
-                    self.secret.clear_and_hide();
+                    {
+                        self.secret.clear_and_hide();
+                        self.keyboard.clear();
+                    }
                 }
             }
             Event::Focus if !self.closed => {

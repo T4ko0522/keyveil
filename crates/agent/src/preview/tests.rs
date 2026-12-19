@@ -33,7 +33,7 @@ fn observes_permissions_without_reading_or_changing_contents() {
     fs::write(&target, "DUMMY_SECRET_MUST_NOT_APPEAR").unwrap();
     fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
     let result = collect(&invocation(&target), "request");
-    assert_eq!(result[0].changes[0].observed.unwrap().mode, 0o640);
+    assert_eq!(result[0].changes[0].observed.file().unwrap().mode, 0o640);
     assert!(!format!("{result:?}").contains("DUMMY_SECRET"));
     assert_eq!(
         fs::metadata(target).unwrap().permissions().mode() & 0o7777,
@@ -133,7 +133,7 @@ fn conflicting_agent_claim_keeps_native_observation_and_real_command() {
     let previews = collect(&inv, "r");
     assert_eq!(previews.len(), 2);
     assert_eq!(previews[0].source, Source::Native);
-    assert_eq!(previews[0].changes[0].observed.unwrap().mode, 0o640);
+    assert_eq!(previews[0].changes[0].observed.file().unwrap().mode, 0o640);
     assert_eq!(
         previews[0].changes[0].operation,
         Operation::Permissions {
@@ -141,7 +141,7 @@ fn conflicting_agent_claim_keeps_native_observation_and_real_command() {
         }
     );
     assert_eq!(previews[1].source, Source::Agent);
-    assert!(previews[1].changes[0].observed.is_none());
+    assert_eq!(previews[1].changes[0].observed, Observation::Unobserved);
     assert_eq!(previews[1].changes[0].target, "claimed-target");
     assert_eq!(inv.arguments[0], "0600");
 }
@@ -185,7 +185,7 @@ fn native_ownership_only_accepts_explicit_ids() {
         let inv = tool(cmd, &[value, "--", "file"], tmp.path());
         let plans = collect(&inv, "test");
         assert_eq!(plans.len(), 1);
-        let observed = plans[0].changes[0].observed.unwrap();
+        let observed = plans[0].changes[0].observed.file().unwrap();
         let meta = fs::metadata(tmp.path().join("file")).unwrap();
         assert_eq!((observed.uid, observed.gid), (meta.uid(), meta.gid()));
         assert_eq!(
@@ -219,7 +219,7 @@ fn native_removal_never_follows_links_or_reports_partial_sets() {
     assert_eq!(plans[0].changes.len(), 2);
     for change in &plans[0].changes {
         assert_eq!(change.operation, Operation::Remove);
-        let state = change.observed.unwrap();
+        let state = change.observed.file().unwrap();
         assert_eq!((state.links, state.size), (2, 12));
     }
     assert!(!format!("{plans:?}").contains("PRIVATE_DATA"));
@@ -244,4 +244,43 @@ fn multicall_binary_must_not_confuse_rm_with_chmod() {
     fs::write(tmp.path().join("file"), "dummy").unwrap();
     let inv = tool("rm", &["600", "file"], tmp.path());
     assert!(collect(&inv, "id").is_empty());
+}
+
+#[test]
+fn native_service_requires_a_single_observed_system_unit() {
+    let args = ["restart", "demo.service"].map(String::from);
+    let change = native::unit_change(&args, |unit| {
+        assert_eq!(unit, "demo.service");
+        Some("active".into())
+    })
+    .unwrap();
+    assert_eq!(
+        change.operation,
+        Operation::Service {
+            action: ServiceAction::Restart
+        }
+    );
+    assert_eq!(change.observed, Observation::Service("active".into()));
+    assert!(native::unit_change(&args, |_| None).is_none());
+    for args in [
+        &["--user", "restart", "demo.service"][..],
+        &["stop", "a.service", "b.service"],
+        &["enable", "a.service"],
+        &["is-active", "a.service"],
+    ] {
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(native::unit_change(&args, |_| panic!("must skip lookup")).is_none());
+    }
+}
+
+#[test]
+#[ignore = "requires a local system bus and dbus.service"]
+fn native_service_only_reads_state_of_loaded_unit() {
+    let inv = tool("systemctl", &["restart", "dbus.service"], Path::new("/"));
+    let result = collect(&inv, "id");
+    assert_eq!(result.len(), 1);
+    assert_eq!(
+        result[0].changes[0].observed,
+        Observation::Service("active".into())
+    );
 }

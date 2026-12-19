@@ -407,6 +407,8 @@ dependencies = [
 name = "keyveil-agent"
 version = "0.1.0"
 dependencies = [
+ "async-io",
+ "futures-lite",
  "http",
  "keyveil-core",
  "libc",
@@ -414,6 +416,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "zbus",
  "zeroize",
 ]
 

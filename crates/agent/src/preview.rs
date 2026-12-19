@@ -3,6 +3,7 @@ use crate::Invocation;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 mod native;
+mod service;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -55,7 +56,22 @@ pub struct Preview {
 pub struct PlannedChange {
     pub target: String,
     pub operation: Operation,
-    pub observed: Option<FileState>,
+    pub observed: Observation,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Observation {
+    Unobserved,
+    File(FileState),
+    Service(String),
+}
+impl Observation {
+    pub fn file(&self) -> Option<FileState> {
+        if let Self::File(file) = self {
+            Some(*file)
+        } else {
+            None
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileState {
@@ -72,7 +88,7 @@ impl AgentPlan {
             .map(|change| PlannedChange {
                 target: change.target.clone(),
                 operation: change.operation.clone(),
-                observed: None,
+                observed: Observation::Unobserved,
             })
             .collect()
     }

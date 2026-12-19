@@ -84,7 +84,7 @@ fn difference(key: &str, change: Change) -> String {
     }
 }
 fn describe(change: &preview::PlannedChange, ja: bool) -> String {
-    let observed = change.observed;
+    let observed = change.observed.file();
     match &change.operation {
         Operation::Permissions { mode } => observed.map_or_else(
             || format!("chmod {mode}"),
@@ -109,7 +109,22 @@ fn describe(change: &preview::PlannedChange, ja: bool) -> String {
             Some(file) => format!("Unlink · {} B · links {}", file.size, file.links),
             None => if ja { "削除" } else { "Remove" }.to_owned(),
         },
-        Operation::Service { action } => format!("{action:?}"),
+        Operation::Service { action } => {
+            let verb = match (action, ja) {
+                (preview::ServiceAction::Start, true) => "起動",
+                (preview::ServiceAction::Stop, true) => "停止",
+                (preview::ServiceAction::Restart, true) => "再起動",
+                (preview::ServiceAction::Reload, true) => "再読み込み",
+                (preview::ServiceAction::Enable, true) => "有効化",
+                (preview::ServiceAction::Disable, true) => "無効化",
+                (_, false) => &format!("{action:?}"),
+            };
+            match &change.observed {
+                preview::Observation::Service(state) if ja => format!("現在 {state} · {verb}予定"),
+                preview::Observation::Service(state) => format!("Current: {state} · {verb}"),
+                _ => verb.to_owned(),
+            }
+        }
     }
 }
 
@@ -181,6 +196,12 @@ pub(super) fn attach(
                     .into(),
                     Operation::Remove if ja => format!("⚠ 削除 {count} 件"),
                     Operation::Remove => format!("⚠ Remove ({count})"),
+                    Operation::Service { .. } => if ja {
+                        "⚠ サービス操作"
+                    } else {
+                        "⚠ Service"
+                    }
+                    .into(),
                     _ => format!("⚠ {action}"),
                 });
             }
@@ -298,7 +319,7 @@ mod tests {
                 uid: Some(23),
                 gid: None,
             },
-            observed: Some(preview::FileState {
+            observed: preview::Observation::File(preview::FileState {
                 uid: 71,
                 gid: 3,
                 mode: 0o640,
@@ -307,7 +328,21 @@ mod tests {
             }),
         };
         assert_eq!(describe(&change, true), "UID 71 → 23");
-        change.observed = None;
+        change.observed = preview::Observation::Unobserved;
         assert_eq!(describe(&change, true), "UID 23");
+    }
+
+    #[test]
+    fn observed_unit_state_is_not_a_predicted_result() {
+        let mut change = preview::PlannedChange {
+            target: "demo.service".into(),
+            operation: Operation::Service {
+                action: preview::ServiceAction::Stop,
+            },
+            observed: preview::Observation::Service("active".into()),
+        };
+        assert_eq!(describe(&change, true), "現在 active · 停止予定");
+        change.observed = preview::Observation::Unobserved;
+        assert_eq!(describe(&change, true), "停止");
     }
 }

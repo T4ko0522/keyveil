@@ -1,10 +1,13 @@
-use super::{FileState, Invocation, Operation, PlannedChange, Preview, Source, Warning, mode};
+use super::{
+    FileState, Invocation, Observation, Operation, PlannedChange, Preview, ServiceAction, Source,
+    Warning, mode, service,
+};
 use std::{collections::HashSet, fs, os::unix::fs::MetadataExt, path::Path};
 
 // Multicall builds share one canonical path, but dispatch according to argv[0].
 fn program(executable: &Path) -> Option<&str> {
     let name = executable.file_name()?.to_str()?;
-    if !matches!(name, "chmod" | "chown" | "chgrp" | "rm") {
+    if !matches!(name, "chmod" | "chown" | "chgrp" | "rm" | "systemctl") {
         return None;
     }
     let actual = fs::canonicalize(executable).ok()?;
@@ -72,8 +75,27 @@ fn operands<'a>(name: &str, args: &'a [String]) -> Option<(Operation, &'a [Strin
     Some((operation(name, value)?, targets))
 }
 
-pub(super) fn collect(inv: &Invocation, request_id: &str) -> Option<Preview> {
-    let (operation, targets) = operands(program(&inv.executable)?, &inv.arguments)?;
+pub(super) fn unit_change(
+    args: &[String],
+    read: impl FnOnce(&str) -> Option<String>,
+) -> Option<PlannedChange> {
+    let [verb, unit] = args else { return None };
+    let action = match verb.as_str() {
+        "start" => ServiceAction::Start,
+        "stop" => ServiceAction::Stop,
+        "restart" => ServiceAction::Restart,
+        "reload" => ServiceAction::Reload,
+        _ => return None,
+    };
+    Some(PlannedChange {
+        target: unit.clone(),
+        operation: Operation::Service { action },
+        observed: Observation::Service(read(unit)?),
+    })
+}
+
+fn files(name: &str, inv: &Invocation) -> Option<Vec<PlannedChange>> {
+    let (operation, targets) = operands(name, &inv.arguments)?;
     let mut paths = HashSet::new();
     let mut changes = Vec::with_capacity(targets.len());
     for target in targets {
@@ -88,7 +110,7 @@ pub(super) fn collect(inv: &Invocation, request_id: &str) -> Option<Preview> {
         changes.push(PlannedChange {
             target: path.to_str()?.into(),
             operation: operation.clone(),
-            observed: Some(FileState {
+            observed: Observation::File(FileState {
                 mode: meta.mode() & 0o7777,
                 uid: meta.uid(),
                 gid: meta.gid(),
@@ -97,6 +119,14 @@ pub(super) fn collect(inv: &Invocation, request_id: &str) -> Option<Preview> {
             }),
         });
     }
+    Some(changes)
+}
+
+pub(super) fn collect(inv: &Invocation, request_id: &str) -> Option<Preview> {
+    let changes = match program(&inv.executable)? {
+        "systemctl" => vec![unit_change(&inv.arguments, service::current)?],
+        name => files(name, inv)?,
+    };
     Some(Preview {
         request_id: request_id.into(),
         source: Source::Native,

@@ -4,8 +4,8 @@
 | --- | --- |
 | [Phase 0　技術検証](phase-0-validation/README.md) | 部分検証 |
 | [Phase 1　プロジェクト基盤](phase-1-foundation/README.md) | 基盤実装済み・ CI 未実行 |
-| [Phase 2　Rune UI](phase-2-overlay/README.md) | Niri で配置・提示を確認、入力は部分検証 |
-| [Phase 3　常駐処理とタッチ通知](phase-3-daemon/README.md) | Niri で試験通知を確認、実タッチ・ロック未検証 |
+| [Phase 2　Rune UI](phase-2-overlay/README.md) | Niri で配置・提示・入力転送・ Esc を確認 |
+| [Phase 3　常駐処理とタッチ通知](phase-3-daemon/README.md) | 模擬ロックで通知終了を確認、実タッチ・実ロック未検証 |
 | [Phase 4　AI Sudo と実行履歴](phase-4-agent-sudo/README.md) | 非特権検証済み・特権起動無効 |
 | [Phase 5　Pinentry と SSH](phase-5-credentials/README.md) | 技術検証のみ実施 |
 | [Phase 6　デスクトップ統合](phase-6-desktop/README.md) | 未着手 |

@@ -76,7 +76,7 @@ fn run() -> io::Result<u8> {
     }
     let config = Config::load()?;
     if cmd == "notify" && rest.is_empty() {
-        return Ok(display::notification(config.theme, config.overlay.output));
+        return Ok(display::notification(config.theme, config.overlay));
     }
     let store = History::new(xdg_dir("XDG_STATE_HOME", ".local/state")?, config.audit);
     match cmd.as_str() {
@@ -99,7 +99,7 @@ fn run() -> io::Result<u8> {
             let report = display::show(
                 id,
                 state,
-                config.overlay.output,
+                config.overlay,
                 display::Request::Sudo(Box::new(execution::Execution::new(inv, cache))),
             );
             row.timestamp = now_ms() / 1000;

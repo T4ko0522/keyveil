@@ -383,8 +383,8 @@ pub enum ExecutionState {
 /// ```
 #[derive(Debug)]
 pub struct LaunchGate {
-    cache: bool,
     deadline: Option<u64>,
+    remaining: u64,
     cancelled: bool,
     execution: ExecutionState,
     authentication: AuthenticationState,
@@ -393,8 +393,8 @@ pub struct LaunchGate {
 impl LaunchGate {
     pub fn new(cache: bool) -> Self {
         Self {
-            cache,
             deadline: None,
+            remaining: if cache { 3000 } else { 0 },
             cancelled: false,
             execution: ExecutionState::NotStarted,
             authentication: AuthenticationState::Unknown,
@@ -409,8 +409,21 @@ impl LaunchGate {
         {
             return Err("presentation rejected");
         }
-        self.deadline = Some(now_ms.saturating_add(if self.cache { 3000 } else { 0 }));
+        self.deadline = Some(now_ms.saturating_add(self.remaining));
         Ok(())
+    }
+    pub fn hold(&mut self, now_ms: u64) {
+        if self.execution == ExecutionState::NotStarted {
+            self.remaining = self.remaining_ms(now_ms);
+            self.deadline = None;
+        }
+    }
+    pub fn remaining_ms(&self, now_ms: u64) -> u64 {
+        self.deadline
+            .map_or(self.remaining, |deadline| deadline.saturating_sub(now_ms))
+    }
+    pub fn needs_presentation(&self) -> bool {
+        !self.cancelled && self.execution == ExecutionState::NotStarted && self.deadline.is_none()
     }
     pub fn ready(&self, now_ms: u64) -> bool {
         !self.cancelled
@@ -799,5 +812,53 @@ mod current_tests {
             panic!("unexpected argv read")
         });
         assert_eq!(id.harness.source, Source::Inferred);
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+    #[test]
+    fn holding_requires_another_presentation_and_resumes_remaining_time() {
+        for cache in [false, true] {
+            let mut gate = LaunchGate::new(cache);
+            gate.presented(Some(0), 0).unwrap();
+            gate.hold(1000);
+            assert!(!gate.ready(9000));
+            assert!(gate.presented(None, 9000).is_err());
+            gate.presented(Some(9000), 9000).unwrap();
+            if cache {
+                assert_eq!(gate.remaining_ms(9000), 2000);
+                assert!(!gate.ready(10999));
+            }
+            assert!(gate.ready(11000));
+            gate.mark_started(11000).unwrap();
+            gate.hold(12000);
+            assert_eq!(gate.execution(), ExecutionState::LaunchRequested);
+        }
+    }
+    #[test]
+    fn repeated_hold_preserves_time_and_second_hold_deducts_only_visible_time() {
+        let mut gate = LaunchGate::new(true);
+        gate.hold(50);
+        gate.presented(Some(100), 100).unwrap();
+        gate.hold(600);
+        gate.hold(9000);
+        assert_eq!(gate.remaining_ms(9000), 2500);
+        gate.presented(Some(10000), 10000).unwrap();
+        gate.hold(10500);
+        assert_eq!(gate.remaining_ms(20000), 2000);
+        gate.presented(Some(30000), 30000).unwrap();
+        assert!(!gate.ready(31999));
+        assert!(gate.ready(32000));
+    }
+    #[test]
+    fn cancellation_during_hold_cannot_be_resumed() {
+        let mut gate = LaunchGate::new(true);
+        gate.presented(Some(0), 0).unwrap();
+        gate.hold(1000);
+        gate.cancel();
+        assert!(gate.presented(Some(10000), 10000).is_err());
+        assert!(!gate.ready(20000));
     }
 }

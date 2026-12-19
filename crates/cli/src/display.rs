@@ -63,7 +63,7 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
     state.details = format!("{}\n{:?}", inv.impact.escape_debug(), inv.cwd);
     state
 }
-pub fn notification(theme: Theme, output: Option<String>) -> u8 {
+pub fn notification(theme: Theme, output: keyveil_core::Overlay) -> u8 {
     let mut state = OverlayState::new(Scene::Touch);
     state.theme = theme;
     state.japanese = japanese();
@@ -98,8 +98,8 @@ fn dismiss(
 
 pub fn show(
     id: String,
-    mut state: OverlayState,
-    output: Option<String>,
+    state: OverlayState,
+    output: keyveil_core::Overlay,
     mut request: Request,
 ) -> Report {
     let Some(root) = env::var_os("XDG_RUNTIME_DIR")
@@ -140,7 +140,6 @@ pub fn show(
         }
     }
     let status = status::Subscription::start(root.join("keyveil/daemon.sock"));
-    let permit = state.launch_permit();
     let lease_id = id.clone();
     let (done, finished) = mpsc::channel();
     let (shutdown, disconnected) = mpsc::channel::<()>();
@@ -148,7 +147,8 @@ pub fn show(
         thread::spawn(move || {
             let started = Instant::now();
             let (feedback, presented) = mpsc::channel();
-            let mut waiting = true;
+            let mut waiting_since = started;
+            let mut observed = 0;
             let mut requested = false;
             let mut completed = None;
             let mut progress = None;
@@ -179,16 +179,18 @@ pub fn show(
                     let _ = snapshot.send((
                         s.closed,
                         ui::finished(s),
-                        !s.collapsed,
+                        s.held(),
+                        s.presentation_generation(),
+                        s.launch_permit(),
                         ui::command_visible(s),
                     ));
                     false
                 });
-                let (closed, finished, expanded, visible) =
+                let (closed, finished, held, generation, permit, visible) =
                     match rx.recv_timeout(Duration::from_millis(350)) {
                         Ok(snapshot) => snapshot,
                         Err(mpsc::RecvTimeoutError::Timeout)
-                            if waiting && started.elapsed() < Duration::from_secs(5) =>
+                            if started.elapsed() < Duration::from_secs(5) =>
                         {
                             continue;
                         }
@@ -200,43 +202,51 @@ pub fn show(
                 if let Request::Sudo(exec) = &mut request
                     && completed.is_none()
                 {
-                    if waiting {
-                        if started.elapsed() > Duration::from_secs(5) {
+                    if !exec.launched() && (held || generation != observed) {
+                        exec.hold(started.elapsed().as_millis() as u64);
+                        observed = generation;
+                        requested = false;
+                        waiting_since = Instant::now();
+                    }
+                    if exec.needs_presentation() {
+                        if !held && waiting_since.elapsed() > Duration::from_secs(5) {
                             break Reason::Unavailable;
                         }
-                        // Startup can outlast the minimum delay. Request presentation
-                        // feedback only after the command has actually been revealed.
-                        if !requested && visible && started.elapsed() >= Duration::from_millis(500)
+                        if !requested
+                            && visible
+                            && waiting_since.elapsed() >= Duration::from_millis(500)
                         {
                             requested = true;
                             let reply = feedback.clone();
                             handle.after_presented(move |s, outcome, _| {
-                                let valid = ui::command_visible(s)
-                                    && matches!(outcome, ui::PresentedOutcome::Presented(Some(_)));
-                                let _ = reply.send(valid.then(Instant::now));
+                                if s.presentation_generation() == generation {
+                                    let valid = ui::command_visible(s)
+                                        && matches!(
+                                            outcome,
+                                            ui::PresentedOutcome::Presented(Some(_))
+                                        );
+                                    let _ = reply.send((generation, valid.then(Instant::now)));
+                                }
                             });
                         }
-                        if let Ok(timestamp) = presented.try_recv() {
+                        if let Ok((epoch, timestamp)) = presented.try_recv()
+                            && epoch == generation
+                            && !held
+                        {
                             let Some(time) = timestamp else {
                                 break Reason::Unavailable;
                             };
                             if let Err(reason) = exec.presented(time, started) {
                                 break reason;
                             }
-                            waiting = false;
-                            // Recheck the lease and UI after the presentation callback.
+                            // Recheck lease and presentation generation before attempting launch.
                             continue;
                         }
                     } else {
                         if now_ms() >= deadline_ms {
                             break Reason::Deadline;
                         }
-                        match exec.poll(
-                            &id,
-                            started.elapsed().as_millis() as u64,
-                            expanded,
-                            &permit,
-                        ) {
+                        match exec.poll(&id, started.elapsed().as_millis() as u64, !held, &permit) {
                             Err(Reason::User) => {
                                 completed = Some(exec.stop(Reason::User));
                                 handle.update(|s, _| s.event(keyveil_overlay::Event::Close));

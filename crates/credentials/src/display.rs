@@ -18,12 +18,12 @@ use std::{
 };
 
 type Render =
-    fn(OverlayState, Option<String>, Arc<lease::LeaseSignals>) -> Option<CredentialAnswer>;
+    fn(OverlayState, keyveil_core::Overlay, Arc<lease::LeaseSignals>) -> Option<CredentialAnswer>;
 
 pub struct RuneUi {
     socket: PathBuf,
     theme: Theme,
-    output: Option<String>,
+    output: keyveil_core::Overlay,
     render: Render,
 }
 
@@ -37,11 +37,11 @@ impl RuneUi {
         Ok(Self::new(
             root.join("keyveil/daemon.sock"),
             config.theme,
-            config.overlay.output,
+            config.overlay,
         ))
     }
 
-    pub fn new(socket: PathBuf, theme: Theme, output: Option<String>) -> Self {
+    pub fn new(socket: PathBuf, theme: Theme, output: keyveil_core::Overlay) -> Self {
         Self {
             socket,
             theme,
@@ -103,7 +103,7 @@ fn completion(state: &mut OverlayState, invalid: bool) -> Option<Option<Credenti
 
 fn launch(
     state: OverlayState,
-    output: Option<String>,
+    output: keyveil_core::Overlay,
     revoked: Arc<lease::LeaseSignals>,
 ) -> Option<CredentialAnswer> {
     let (worker, started) = mpsc::channel();

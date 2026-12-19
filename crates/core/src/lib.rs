@@ -1,3 +1,4 @@
+pub mod monitors;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,10 +58,13 @@ pub struct Config {
     pub audit: Audit,
     pub agent_sudo: AgentSudo,
 }
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Overlay {
     pub output: Option<String>,
+    pub follow_active_output: bool,
+    pub hide_on_fullscreen: bool,
+    pub monitors: std::collections::BTreeMap<String, monitors::MonitorSettings>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -126,7 +130,8 @@ impl Config {
             Ok(data) => {
                 let config: Self = toml::from_str(&data).map_err(|_| io::ErrorKind::InvalidData)?;
                 let theme = &config.theme;
-                if !theme.radius.is_finite()
+                if config.overlay.monitors.values().any(|m| !m.valid())
+                    || !theme.radius.is_finite()
                     || theme.radius < 0.
                     || !(8.0..=20.0).contains(&theme.font_size)
                     || !(380.0..=1200.0).contains(&theme.width)

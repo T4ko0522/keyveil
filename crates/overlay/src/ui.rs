@@ -123,7 +123,7 @@ fn command_block(
             button("command-toggle", label)
                 .fill(Color::srgb(0x363636))
                 .child(arrow)
-                .on_press(|s: &mut OverlayState| s.command_open = !s.command_open),
+                .on_press(|s: &mut OverlayState| s.event(Event::ToggleCommand)),
             animate,
         ));
     }
@@ -301,6 +301,9 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .fill(bg)
         .color(fg)
         .child(header)
+        .on_selection_change(|s: &mut OverlayState, change, _| {
+            s.event(Event::Selection(change.selection().is_some()))
+        })
         .on_focus_within_change(|s: &mut OverlayState, within, _| s.focused = within)
         // Wayland delivers Escape to the focused surface even if no field has focus.
         .on_escape(|s: &mut OverlayState, _| s.event(Event::Close));
@@ -442,7 +445,7 @@ pub fn overlay_spec(scene: Scene, theme: &Theme) -> rune::OverlaySpec<OverlaySta
 pub fn focus(overlay: &rune::OverlayHandle<OverlayState>) {
     let handle = overlay.clone();
     overlay.update(move |state, tx| {
-        if state.closed {
+        if state.closed || state.hidden {
             return;
         }
         state.event(Event::Focus);
@@ -463,10 +466,10 @@ fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
     overlay.release_keys();
     let handle = overlay.clone();
     overlay.after_presented(move |state, outcome, tx| {
-        if outcome.is_presented() && !state.closed {
+        if outcome.is_presented() && !state.closed && !state.hidden {
             state.mapped = true;
             handle.request_keys();
-        } else if !state.mapped {
+        } else if !state.mapped && !state.hidden {
             state.event(Event::Close);
         }
         tx.wake_after(std::time::Duration::ZERO);
@@ -474,6 +477,7 @@ fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
 }
 
 mod outputs;
+mod placement;
 
 fn output_target(output: Option<&str>, displays: &[rune::Display]) -> rune::DisplayTarget {
     output
@@ -485,12 +489,16 @@ fn output_target(output: Option<&str>, displays: &[rune::Display]) -> rune::Disp
 
 /// The caller owns the lease and must close the handle on revocation.
 pub fn launch(
-    state: OverlayState,
-    output: Option<String>,
+    mut state: OverlayState,
+    policy: keyveil_core::Overlay,
     on_ready: impl FnOnce(rune::OverlayHandle<OverlayState>, rune::AppHandle<OverlayState>) + 'static,
 ) -> Result<(), String> {
     // The CLI must persist the result and return the observed exit status after quit.
     rune::orderly_exit();
+    let placement = placement::Placement::prepare(policy, &mut state);
+    let output = placement.policy.output.clone();
+    let hidden = state.hidden;
+    let (_stop, stopped) = std::sync::mpsc::channel();
     let mut spec = rune::AppSpec::new(
         "Keyveil",
         overlay_size(&state.theme),
@@ -506,11 +514,17 @@ pub fn launch(
         panel.options.display = output_target(output.as_deref(), displays);
         let target = panel.options.display.clone();
         let overlay = app.overlay(panel, state);
-        app = app.on_displays(outputs::watch(overlay.clone(), target, move |displays| {
-            output_target(output.as_deref(), displays)
-        }));
+        app = app.on_displays(outputs::watch(
+            overlay.clone(),
+            target,
+            placement.monitored(),
+            move |displays| output_target(output.as_deref(), displays),
+        ));
+        placement.monitor(overlay.clone(), stopped);
         on_ready(overlay.clone(), app.handle());
-        show_unfocused(&overlay);
+        if !hidden {
+            show_unfocused(&overlay);
+        }
         [rune::WindowSpec::from_app("keyveil", app)]
     })
 }
@@ -547,10 +561,7 @@ pub fn fonts() -> Result<&'static [&'static [u8]], String> {
     Ok(fonts.leak())
 }
 pub fn command_visible(s: &OverlayState) -> bool {
-    !s.closed
-        && !s.collapsed
-        && !s.command.is_empty()
-        && (!s.theme.animation || s.last_tick >= ENTER)
+    !s.closed && !s.held() && !s.command.is_empty() && (!s.theme.animation || s.last_tick >= ENTER)
 }
 
 pub fn finished(s: &OverlayState) -> bool {

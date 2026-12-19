@@ -107,7 +107,7 @@ fn main() -> Result<(), String> {
             .unwrap_or_default();
         let mut state = waiting_overlay(&name)?;
         state.theme = config.theme;
-        return keyveil_overlay::ui::launch(state, config.overlay.output, |overlay, app| {
+        return keyveil_overlay::ui::launch(state, config.overlay, |overlay, app| {
             // The preview has no daemon lease loop to end the windowless app.
             std::thread::spawn(move || {
                 loop {

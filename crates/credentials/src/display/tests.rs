@@ -49,7 +49,11 @@ fn queued_input_waits_for_grant_and_finishes_on_the_same_connection() {
         }
         reply(&mut p, Event::Idle);
     });
-    let mut ui = RuneUi::new(dir.path().join("daemon.sock"), Theme::default(), None);
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
     ui.render = |mut state, _, _| {
         assert_eq!(state.scene, Scene::Secret);
         assert_eq!(state.details, "SSH passphrase");
@@ -72,7 +76,11 @@ fn wrong_grant_or_revoked_queue_never_opens_a_dialog() {
             assert!(matches!(command(&mut p), Command::Poll));
             reply(&mut p, event);
         });
-        let mut ui = RuneUi::new(dir.path().join("daemon.sock"), Theme::default(), None);
+        let mut ui = RuneUi::new(
+            dir.path().join("daemon.sock"),
+            Theme::default(),
+            Default::default(),
+        );
         ui.render = |_, _, _| panic!("unleased dialog");
         assert!(!askpass::Ui::confirm(&mut ui, "confirm"));
         server.join().unwrap();
@@ -95,7 +103,11 @@ fn disconnect_and_lock_discard_pending_pin() {
             assert!(matches!(command(&mut p), Command::Release { id: owner } if owner == id));
             reply(&mut p, Event::Idle);
         });
-        let mut ui = RuneUi::new(dir.path().join("daemon.sock"), Theme::default(), None);
+        let mut ui = RuneUi::new(
+            dir.path().join("daemon.sock"),
+            Theme::default(),
+            Default::default(),
+        );
         ui.render = |state, _, revoked| {
             assert_eq!(state.scene, Scene::Secret);
             assert_eq!(state.details, "Sign\nPIN");
@@ -135,7 +147,11 @@ fn loss_during_window_teardown_cannot_authorize_confirmation() {
         }
         reply(&mut p, Event::Rejected);
     });
-    let mut ui = RuneUi::new(dir.path().join("daemon.sock"), Theme::default(), None);
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
     ui.render = |state, _, _| {
         assert_eq!(state.scene, Scene::Confirm);
         Some(CredentialAnswer::Confirmed)

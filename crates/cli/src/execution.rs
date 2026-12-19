@@ -76,7 +76,7 @@ pub struct Execution {
     cache: bool,
     gate: LaunchGate,
     child: Option<Sudo>,
-    presented: Option<Instant>,
+    origin: Option<Instant>,
 }
 impl Execution {
     pub fn new(invocation: Invocation, cache: bool) -> Self {
@@ -85,7 +85,7 @@ impl Execution {
             cache,
             gate: LaunchGate::new(cache),
             child: None,
-            presented: None,
+            origin: None,
         }
     }
     // Called only on a timestamped presentation for the expanded request.
@@ -94,14 +94,24 @@ impl Execution {
         self.gate
             .presented(Some(ms), ms)
             .map_err(|_| Reason::Unavailable)?;
-        self.presented = Some(time);
+        self.origin = Some(origin);
         Ok(())
     }
     pub fn countdown(&self) -> Option<u8> {
         if !self.cache || self.child.is_some() {
             return None;
         }
-        Some(3u8.saturating_sub(self.presented?.elapsed().as_secs() as u8))
+        let ms = self.origin?.elapsed().as_millis() as u64;
+        Some(self.gate.remaining_ms(ms).div_ceil(1000) as u8)
+    }
+    pub fn hold(&mut self, elapsed: u64) {
+        self.gate.hold(elapsed);
+    }
+    pub fn launched(&self) -> bool {
+        self.child.is_some()
+    }
+    pub fn needs_presentation(&self) -> bool {
+        self.gate.needs_presentation()
     }
     pub fn running(&self) -> bool {
         self.gate.execution() == ExecutionState::Running
@@ -113,20 +123,21 @@ impl Execution {
         expanded: bool,
         permit: &keyveil_overlay::LaunchPermit,
     ) -> Result<Option<Report>, Reason> {
-        if self.gate.ready(elapsed) && (!self.cache || self.countdown() == Some(0)) {
-            if !expanded {
-                return Err(Reason::Unavailable);
-            }
-            let child = self.child.insert(
-                Sudo::prepare(&self.invocation, self.cache, id).map_err(|_| Reason::Unavailable)?,
-            );
+        if !expanded {
+            self.hold(elapsed);
+        }
+        if self.gate.ready(elapsed) {
+            let mut child =
+                Sudo::prepare(&self.invocation, self.cache, id).map_err(|_| Reason::Unavailable)?;
             if !permit.commit() {
-                return Err(Reason::User);
+                self.hold(elapsed);
+                return Ok(None);
             }
             self.gate
                 .mark_started(elapsed)
                 .map_err(|_| Reason::Unavailable)?;
             child.launch().map_err(|_| Reason::Unavailable)?;
+            self.child = Some(child);
         }
         let Some(child) = self.child.as_mut() else {
             return Ok(None);
@@ -196,5 +207,57 @@ mod tests {
             Report::interrupted(Reason::LeaseLost, true).result,
             Outcome::Disconnected
         );
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+    #[test]
+    fn cancellation_and_expiry_during_hold_prevent_resume() {
+        for cache in [false, true] {
+            for reason in [Reason::User, Reason::Deadline, Reason::LeaseLost] {
+                let inv = Invocation::parse(
+                    &["--impact", "test", "--", "/bin/true"].map(String::from),
+                    "/tmp".into(),
+                )
+                .unwrap();
+                let mut execution = Execution::new(inv, cache);
+                let origin = Instant::now();
+                execution.presented(origin, origin).unwrap();
+                execution.hold(1000);
+                let report = execution.stop(reason);
+                assert!(report.stopped);
+                assert!(!execution.needs_presentation());
+                assert!(execution.presented(origin, origin).is_err());
+                assert!(!execution.gate.ready(10000));
+            }
+        }
+    }
+    #[test]
+    fn hold_freezes_countdown_until_new_presentation() {
+        let inv = Invocation::parse(
+            &["--impact", "test", "--", "/bin/true"].map(String::from),
+            "/tmp".into(),
+        )
+        .unwrap();
+        for cache in [false, true] {
+            let mut execution = Execution::new(inv.clone(), cache);
+            let origin = Instant::now();
+            assert!(execution.needs_presentation());
+            execution.presented(origin, origin).unwrap();
+            execution.hold(1000);
+            assert!(execution.needs_presentation());
+            assert!(!execution.launched());
+            assert!(!execution.gate.ready(10000));
+            execution
+                .presented(origin + std::time::Duration::from_secs(10), origin)
+                .unwrap();
+            assert!(!execution.needs_presentation());
+            assert_eq!(
+                execution.gate.remaining_ms(10000),
+                if cache { 2000 } else { 0 }
+            );
+        }
     }
 }

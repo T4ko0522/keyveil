@@ -9,12 +9,17 @@ fn needs_show(previous: Option<&DisplayTarget>, next: &DisplayTarget, removed: b
 pub(super) fn watch(
     overlay: OverlayHandle<OverlayState>,
     initial: DisplayTarget,
+    monitored: bool,
     resolve: impl Fn(&[Display]) -> DisplayTarget,
 ) -> impl FnMut(&DisplayEvent, &[Display]) {
     let mut current = Some(initial);
     move |event, displays| {
         if displays.is_empty() {
             current = None;
+            overlay.update(|state, _| {
+                state.output_lost = true;
+                state.event(crate::Event::Hidden(true));
+            });
             return;
         }
         let next = resolve(displays);
@@ -26,9 +31,19 @@ pub(super) fn watch(
         let handle = overlay.clone();
         overlay.update_if(move |state, _| {
             if !state.closed {
+                state.output_lost = false;
+                state.invalidate_presentation();
+                if monitored {
+                    state.event(crate::Event::Hidden(true));
+                    handle.hide();
+                } else {
+                    state.event(crate::Event::Hidden(false));
+                }
                 handle.set_display(next);
                 // Output removal hides the layer. Retargeting alone does not restore it.
-                show_unfocused(&handle);
+                if !state.hidden {
+                    show_unfocused(&handle);
+                }
             }
             false
         });

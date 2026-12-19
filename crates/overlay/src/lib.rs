@@ -25,6 +25,9 @@ pub enum Touch {
 pub enum Event {
     ToggleCollapse,
     Hover(bool),
+    ToggleCommand,
+    Selection(bool),
+    Hidden(bool),
     Focus,
     Escape,
     Close,
@@ -65,6 +68,11 @@ pub struct OverlayState {
     pub touch_progress: f32,
     pub collapsed: bool,
     peeking: bool,
+    pub hidden: bool,
+    #[cfg(feature = "rune-ui")]
+    output_lost: bool,
+    selecting: bool,
+    presentation: u64,
     pub focused: bool,
     pub closed: bool,
     pub japanese: bool,
@@ -103,7 +111,7 @@ impl OverlayState {
 
     #[cfg(feature = "rune-ui")]
     pub fn submit_credential(&mut self) {
-        if self.closed || self.collapsed {
+        if self.closed || self.collapsed || self.hidden {
             return;
         }
         self.answer = match self.scene {
@@ -115,11 +123,24 @@ impl OverlayState {
         self.closed = true;
     }
 
+    pub fn held(&self) -> bool {
+        self.collapsed || self.command_open || self.hidden || self.selecting
+    }
+    pub fn presentation_generation(&self) -> u64 {
+        self.presentation
+    }
+    fn invalidate_presentation(&mut self) {
+        self.presentation = self.presentation.wrapping_add(1);
+        if let Some(permit) = self.permit.take() {
+            permit.0.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
     pub fn launch_permit(&mut self) -> LaunchPermit {
+        let allowed = !self.closed && !self.held();
         self.permit
             .get_or_insert_with(|| {
                 LaunchPermit(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
-                    !self.closed && !self.collapsed,
+                    allowed,
                 )))
             })
             .clone()
@@ -137,6 +158,11 @@ impl OverlayState {
             touch_progress: 0.,
             collapsed: false,
             peeking: false,
+            hidden: false,
+            #[cfg(feature = "rune-ui")]
+            output_lost: false,
+            selecting: false,
+            presentation: 0,
             focused: false,
             closed: false,
             japanese: true,
@@ -163,23 +189,39 @@ impl OverlayState {
         !self.collapsed || self.peeking
     }
     pub fn event(&mut self, event: Event) {
-        if (matches!(event, Event::Close | Event::ToggleCollapse)
-            || (matches!(event, Event::Escape) && self.focused))
-            && let Some(permit) = &self.permit
+        if matches!(
+            event,
+            Event::Close | Event::ToggleCollapse | Event::ToggleCommand
+        ) || (matches!(event, Event::Escape) && self.focused)
+            || matches!(event, Event::Hidden(value) if self.hidden != value)
+            || matches!(event, Event::Selection(value) if self.selecting != value)
+            || (matches!(event, Event::Focus) && self.collapsed)
         {
-            permit.0.store(false, std::sync::atomic::Ordering::Release);
+            self.invalidate_presentation();
         }
         #[cfg(feature = "rune-ui")]
-        if matches!(event, Event::ToggleCollapse | Event::Close)
-            || (matches!(event, Event::Escape) && self.focused)
+        if matches!(
+            event,
+            Event::ToggleCollapse | Event::Close | Event::Hidden(true)
+        ) || (matches!(event, Event::Escape) && self.focused)
         {
             self.secret.clear_and_hide();
             self.answer = None;
         }
         match event {
+            Event::ToggleCommand => self.command_open = !self.command_open,
+            Event::Selection(value) => self.selecting = value,
+            Event::Hidden(value) => {
+                self.hidden = value;
+                if value {
+                    self.focused = false;
+                    self.peeking = false;
+                }
+            }
             Event::ToggleCollapse => {
                 self.peeking = false;
                 self.collapsed = !self.collapsed;
+                self.selecting = false;
                 self.command_open = false;
                 self.focused = false;
             }

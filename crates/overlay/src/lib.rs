@@ -1,4 +1,6 @@
 //! UI state independent of authentication and native surfaces.
+mod waiting;
+pub use waiting::Waiting;
 const SUCCESS_DURATION: f64 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,7 @@ pub struct OverlayState {
     answer: Option<CredentialAnswer>,
     pub scene: Scene,
     pub touch: Touch,
+    pub waiting: Option<Waiting>,
     pub touch_progress: f32,
     pub collapsed: bool,
     pub focused: bool,
@@ -127,6 +130,7 @@ impl OverlayState {
             #[cfg(feature = "rune-ui")]
             answer: None,
             touch: Touch::Waiting,
+            waiting: None,
             touch_progress: 0.,
             collapsed: false,
             focused: false,

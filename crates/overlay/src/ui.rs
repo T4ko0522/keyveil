@@ -2,6 +2,7 @@ use crate::*;
 mod brands;
 mod drag;
 mod style;
+mod waiting;
 pub use rune::PresentedOutcome;
 use rune::{Color, Cx, El, col, el, row, text};
 use style::*;
@@ -218,6 +219,9 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .color(accent(s))
                 .font(body_font),
         );
+    }
+    if s.waiting.is_some() {
+        header = header.child(waiting::indicators(s, body_font, fg));
     }
     let toggle = el()
         .key("collapse-toggle")

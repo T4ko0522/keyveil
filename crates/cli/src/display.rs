@@ -1,3 +1,4 @@
+mod status;
 use crate::execution::{Execution, Report};
 use crate::{now_ms, request_id};
 use keyveil_agent::{Identity, IdentityField, Invocation, Source};
@@ -138,6 +139,7 @@ pub fn show(
             _ => return Report::interrupted(Reason::LeaseLost, true),
         }
     }
+    let status = status::Subscription::start(root.join("keyveil/daemon.sock"));
     let permit = state.launch_permit();
     let lease_id = id.clone();
     let (done, finished) = mpsc::channel();
@@ -166,6 +168,9 @@ pub fn show(
                 }
                 if matches!(&request,Request::Notification(r) if r.try_recv().is_ok()) {
                     handle.update(|s, _| s.event(keyveil_overlay::Event::Close));
+                }
+                if let Some(update) = status.take() {
+                    handle.update(move |state, _| status::apply(state, update));
                 }
                 // The UI thread orders this snapshot with Esc, close and collapse.
                 let (snapshot, rx) = mpsc::channel();

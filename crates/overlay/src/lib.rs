@@ -57,6 +57,8 @@ pub struct OverlayState {
     pub details: String,
     /// Harness and provider display names, including provenance when applicable.
     pub sources: Option<(SourceLabel, SourceLabel)>,
+    pub command: String,
+    pub command_open: bool,
     pub heading: Option<String>,
     pub details_open: bool,
     pub theme: Theme,
@@ -79,6 +81,8 @@ impl OverlayState {
             last_scene: scene,
             details: String::new(),
             sources: None,
+            command: String::new(),
+            command_open: false,
             heading: None,
             details_open: false,
             theme: Theme::default(),
@@ -94,6 +98,7 @@ impl OverlayState {
         match event {
             Event::ToggleCollapse => {
                 self.collapsed = !self.collapsed;
+                self.command_open = false;
                 self.focused = false;
             }
             Event::Escape if self.focused => self.closed = true,

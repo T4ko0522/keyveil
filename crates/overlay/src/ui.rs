@@ -6,6 +6,81 @@ const EXPANDED_WIDTH: f32 = 604.;
 const EXPANDED_LIP: f32 = 20.;
 pub const OVERLAY_SIZE: (f32, f32) = (EXPANDED_WIDTH + 2. * EXPANDED_LIP, 328.);
 
+static COMMAND_DOWN: rune::Icon = rune::Icon {
+    name: "command-down",
+    view: 20.,
+    body: r#"<path d="M4 7L10 13L16 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static COMMAND_UP: rune::Icon = rune::Icon {
+    name: "command-up",
+    view: 20.,
+    body: r#"<path d="M4 13L10 7L16 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+fn command_block(s: &OverlayState) -> (El, f32) {
+    // Leave space for the inline control and count non-ASCII as two columns.
+    let mut columns = 0;
+    let cut = s.command.char_indices().find(|(_, c)| {
+        columns += if c.is_ascii() { 1 } else { 2 };
+        columns > 48 || *c == '\n'
+    });
+    let expanded = cut.is_some() && s.command_open;
+    let shown = match cut {
+        Some((end, _)) if !expanded => format!("{}…", &s.command[..end]),
+        _ => s.command.clone(),
+    };
+    let height = if expanded { 144. } else { 48. };
+    let content = text(shown)
+        .font(rune::TextStyle::new(13., 400.).lh(20.).mono())
+        .w_full()
+        .wrap_anywhere();
+    let region = col().key("command").grow(1.).h(height - 24.).child(content);
+    let mut block = row()
+        .w_full()
+        .h(height)
+        .px(14.)
+        .py(10.)
+        .gap(12.)
+        .radius(12.)
+        .fill(Color {
+            r: 0.014,
+            g: 0.018,
+            b: 0.024,
+            a: 1.,
+        })
+        .color(Color::WHITE)
+        .child(if expanded {
+            region.scroll(rune::ScrollSpec::default())
+        } else {
+            region.center()
+        });
+    if cut.is_some() {
+        let label = match (s.japanese, expanded) {
+            (true, false) => "展開",
+            (true, true) => "縮小",
+            (false, false) => "Expand",
+            (false, true) => "Collapse",
+        };
+        let icon = if expanded { &COMMAND_UP } else { &COMMAND_DOWN };
+        block = block.child(
+            el().key(icon.name)
+                .label(label)
+                .size(32., 28.)
+                .radius(10.)
+                .center()
+                .fill(Color {
+                    r: 0.045,
+                    g: 0.065,
+                    b: 0.085,
+                    a: 1.,
+                })
+                .child(rune::icon(icon, 18.))
+                .on_press(|s: &mut OverlayState| s.command_open = !s.command_open),
+        );
+    }
+    (block, height)
+}
+
 pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
     if s.closed {
         return el();
@@ -59,10 +134,13 @@ pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
     header = header
         .child(button("^", |s| s.event(Event::ToggleCollapse)))
         .child(button("×", |s| s.event(Event::Close)));
+    let code = (!s.collapsed && !s.command.is_empty()).then(|| command_block(s));
     let mut card = col()
         .w(width)
         .h(if s.collapsed {
             44.
+        } else if let Some((_, height)) = &code {
+            68. + height + if s.details.is_empty() { 0. } else { 92. }
         } else if s.scene == Scene::Secret || s.scene == Scene::Confirm {
             116.
         } else if s.details.is_empty() {
@@ -96,12 +174,19 @@ pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
     if !s.collapsed {
         if !s.details.is_empty() {
             let content = text(s.details.clone()).key("details-text").w_full().wrap();
-            let region = col().key("details").w_full().h(104.).child(content);
+            let region = col()
+                .key("details")
+                .w_full()
+                .h(if code.is_some() { 80. } else { 104. })
+                .child(content);
             card = card.child(if s.details_open {
                 region.scroll(rune::ScrollSpec::default())
             } else {
-                region
+                region.clip_soft(0.)
             });
+        }
+        if let Some((block, _)) = code {
+            card = card.child(block);
         }
         if s.scene == Scene::Running {
             card = card.child(text(format!("{:.1}s", s.elapsed_seconds)));

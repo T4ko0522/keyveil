@@ -30,6 +30,19 @@ fn bar_preview(state: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .child(view(state, cx).pin(Some(0.), Some(0.), None, None))
 }
 
+fn long_command(s: &mut OverlayState) {
+    s.scene = Scene::Agent;
+    s.heading =
+        Some("日本語の非常に長いモデル名とハーネス名、English model provider long heading".into());
+    s.sources = Some(("Codex".into(), "OpenAI".into()));
+    s.details = "模擬要求 · 認証と実行は行いません\n引数を表示\n/tmp".into();
+    s.command = String::from("sudo -k -- /usr/bin/printf");
+    for i in 0..30 {
+        s.command
+            .push_str(&format!(" \"日本語 English argument {i}\""));
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1).peekable();
     let bar = args.next_if(|arg| arg == "--bar").is_some();
@@ -45,9 +58,8 @@ fn main() {
                 s.scene = Scene::Agent;
                 s.sources = Some(("Codex".into(), "OpenAI".into()));
                 s.heading = Some("GPT-5.5".into());
-                s.details =
-                    "/usr/bin/printf  [\"hello\", \"\"]\n/tmp\n模擬要求 · 認証と実行は行いません"
-                        .into();
+                s.details = "模擬要求 · 認証と実行は行いません\nメッセージを表示\n/tmp".into();
+                s.command = r#"sudo -k -- /usr/bin/printf "hello" """#.into();
             }),
             ("secret", |s| {
                 s.scene = Scene::Secret;
@@ -65,18 +77,10 @@ fn main() {
             ("success", |s| s.scene = Scene::Success),
             ("error", |s| s.scene = Scene::Error),
             ("unknown", |s| s.scene = Scene::Unknown),
-            ("long", |s| {
-                s.scene = Scene::Agent;
-                s.heading = Some(
-                    "日本語の非常に長いモデル名とハーネス名、English model provider long heading"
-                        .into(),
-                );
-                s.details_open = true;
-                s.details = (0..30)
-                    .map(|i| {
-                        format!("argument[{i}] = \"日本語 English long argument with spaces\"\n")
-                    })
-                    .collect();
+            ("long", long_command),
+            ("expanded", |s| {
+                long_command(s);
+                s.command_open = true;
             }),
             ("english", |s| {
                 s.scene = Scene::Agent;

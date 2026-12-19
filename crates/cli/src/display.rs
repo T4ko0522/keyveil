@@ -64,12 +64,9 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
     } else {
         "Privileged execution disabled"
     };
+    state.command = format!("sudo {command}");
     state.sources = Some((harness, provider));
-    state.details = format!(
-        "{disabled}\n{}\nsudo {command}\n{:?}",
-        inv.impact.escape_debug(),
-        inv.cwd
-    );
+    state.details = format!("{disabled}\n{}\n{:?}", inv.impact.escape_debug(), inv.cwd);
     state
 }
 pub fn notification(theme: Theme) -> u8 {
@@ -259,6 +256,7 @@ mod identity_tests {
         assert_eq!(provider.name, "provider");
         assert_eq!(harness.prefix, prefix);
         assert_eq!(provider.prefix, prefix);
-        assert!(state.details.contains("\"/bin/echo\" \"\""));
+        assert!(!state.details.contains("/bin/echo"));
+        assert!(state.command.contains("\"/bin/echo\" \"\""));
     }
 }

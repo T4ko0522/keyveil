@@ -250,6 +250,56 @@ fn default_notch_blocks_underlying_bar_content() {
 
 #[cfg(feature = "rune-ui")]
 #[test]
+fn command_expands_independently_and_scrolls_only_on_demand() {
+    let mut state = OverlayState::new(Scene::Agent);
+    state.theme.animation = false;
+    state.command = format!("sudo {}", "引数".repeat(300));
+    let mut rt = rune::Runtime::new(
+        state,
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    assert!(rt.scroll_offset_f64("command").is_none());
+    for icon in ["command-down", "command-up"] {
+        let (x, y) = rt.find(icon).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        if icon == "command-down" {
+            assert!(rt.scroll_max_f64("command").is_some_and(|(_, y)| y > 0.));
+            assert!(!rt.state.details_open);
+        }
+    }
+    assert!(rt.scroll_offset_f64("command").is_none());
+    assert_eq!(rt.state.command, format!("sudo {}", "引数".repeat(300)));
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn short_command_needs_no_expansion() {
+    let mut state = OverlayState::new(Scene::Agent);
+    state.command = "sudo -k -- /bin/true".into();
+    let mut rt = rune::Runtime::new(
+        state,
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(1. / 60.);
+    assert!(rt.find("command-down").is_none());
+    assert!(rt.find("command").is_some());
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
 fn expanded_agent_shows_two_source_icons_on_one_line() {
     let mut state = OverlayState::new(Scene::Agent);
     state.details = "Preview".into();

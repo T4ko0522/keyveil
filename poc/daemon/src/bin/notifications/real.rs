@@ -10,19 +10,14 @@ impl Drop for Compositor {
         }
     }
 }
-fn deleted_fixture_cwds() -> Vec<u32> {
-    fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let pid = entry.file_name().to_str()?.parse().ok()?;
-            let cwd = fs::read_link(entry.path().join("cwd")).ok()?;
-            let cwd = cwd.to_string_lossy();
-            (cwd.contains("/keyveil-real-notifications-") && cwd.ends_with(" (deleted)"))
-                .then_some(pid)
-        })
-        .collect()
+fn in_fixture(cwd: &Path, root: &Path) -> bool {
+    // Linux appends this suffix to the cwd symlink after directory removal.
+    cwd.starts_with(root)
+        || cwd
+            .as_os_str()
+            .as_encoded_bytes()
+            .strip_suffix(b" (deleted)")
+            == Some(root.as_os_str().as_encoded_bytes())
 }
 fn root_cwds(root: &Path) -> usize {
     fs::read_dir("/proc")
@@ -30,10 +25,7 @@ fn root_cwds(root: &Path) -> usize {
         .flatten()
         .flatten()
         .filter(|entry| {
-            fs::read_link(entry.path().join("cwd")).is_ok_and(|cwd| {
-                cwd.to_string_lossy()
-                    .starts_with(root.to_string_lossy().as_ref())
-            })
+            fs::read_link(entry.path().join("cwd")).is_ok_and(|cwd| in_fixture(&cwd, root))
         })
         .count()
 }
@@ -53,6 +45,13 @@ fn wait<T>(mut observe: impl FnMut() -> io::Result<Option<T>>) -> io::Result<T> 
     let started = Instant::now();
     loop {
         if let Some(value) = observe()? {
+            if started.elapsed() >= Duration::from_secs(3) {
+                eprintln!(
+                    "slow observation at {} elapsed_ms={}",
+                    std::panic::Location::caller(),
+                    started.elapsed().as_millis()
+                );
+            }
             return Ok(value);
         }
         if started.elapsed() >= Duration::from_secs(15) {
@@ -127,7 +126,6 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
     let [daemon, sway, mako, makoctl, grim, bus_binary] = paths else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
-    ensure(deleted_fixture_cwds().is_empty())?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -291,7 +289,7 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
     wait(|| Ok((root_cwds(&root.0) == 0).then_some(())))?;
     let path = root.0.clone();
     drop(root);
-    ensure(!path.exists() && deleted_fixture_cwds().is_empty())?;
+    ensure(!path.exists() && root_cwds(&path) == 0)?;
     println!(
         "real_mako_waiting_visible=true close_removed_pixels=true reload_removed_pixels=true reload_no_resend=true changed_channels={changed:?} children_reaped=true sockets_removed=true"
     );
@@ -300,6 +298,22 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_current_fixture_counts_for_cleanup() {
+        let root = Path::new("/tmp/keyveil-real-notifications-12");
+        for (suffix, expected) in [
+            ("", true),
+            ("/bin", true),
+            (" (deleted)", true),
+            ("3", false),
+            ("3 (deleted)", false),
+        ] {
+            assert_eq!(
+                in_fixture(Path::new(&format!("{}{suffix}", root.display())), root),
+                expected
+            );
+        }
+    }
     #[test]
     fn reads_ids_from_mako_json_without_reporting_notification_contents() {
         assert_eq!(

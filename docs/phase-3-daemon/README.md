@@ -19,3 +19,5 @@ nix shell nixpkgs#mako nixpkgs#sway-unwrapped nixpkgs#grim nixpkgs#dbus -c sh -c
 nix develop -c cargo run --locked --offline --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin notifications -- --real target/debug/keyveild "$(command -v sway)" "$(command -v mako)" "$(command -v makoctl)" "$(command -v grim)" "$(command -v dbus-daemon)"
 '
 ```
+
+[隔離試験の判定 #31](https://github.com/T4ko0522/keyveil/issues/31) を調査。別の試験ディレクトリを文字列の前方一致で残存扱いする誤判定を再現し、削除済みを含め今回のディレクトリと配下だけを判定するよう修正した。修正前 10 回、修正後 5 回とも通知・消去・回収に成功し、初回の失敗と誤判定の因果関係は不明。

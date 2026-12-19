@@ -16,3 +16,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "7e4a5140dc494a94978c0
 name = "keyveil-preview"
 path = "src/bin/preview.rs"
 required-features = ["rune-ui"]
+
+[[example]]
+name = "presentation"
+required-features = ["rune-ui"]

@@ -1,4 +1,6 @@
 //! End-to-end probes using Rust fixtures exclusively, with an isolated environment.
+#[path = "session/measurements.rs"]
+mod measurements;
 use keyveil_daemon::{Client, Command as Request, Event, Kind};
 use std::{
     env, fs, io,
@@ -187,7 +189,7 @@ impl Bus {
             .map_err(io::Error::other)
     }
 }
-fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
+fn probe(daemon: &Path, cli: &Path, measure: bool) -> io::Result<()> {
     let root = env::temp_dir().join(format!("keyveil-session-{}-{}", std::process::id(), now()));
     fs::create_dir(&root)?;
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
@@ -226,6 +228,10 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
             return Err(io::ErrorKind::TimedOut.into());
         }
         thread::sleep(Duration::from_millis(10));
+    }
+    if measure {
+        measurements::run(child.0.id(), &root, &socket, &bus)?;
+        return measurements::live(&root.join("bin/keyveild"), &root);
     }
     // Binding precedes the initial loginctl response. Retry only rejected fixture requests.
     let mut client = Client::connect(&socket)?;
@@ -494,12 +500,16 @@ fn main() -> io::Result<()> {
         return fixture(&name);
     }
     let args = env::args_os().skip(1).collect::<Vec<_>>();
-    if args.len() != 2 {
+    if args.len() != 2 && !(args.len() == 3 && args[2] == "--measure") {
         return Err(io::Error::other(
-            "usage: session /absolute/keyveild /absolute/keyveil",
+            "usage: session /absolute/keyveild /absolute/keyveil [--measure]",
         ));
     }
-    probe(&fs::canonicalize(&args[0])?, &fs::canonicalize(&args[1])?)
+    probe(
+        &fs::canonicalize(&args[0])?,
+        &fs::canonicalize(&args[1])?,
+        args.len() == 3,
+    )
 }
 #[cfg(test)]
 mod tests {

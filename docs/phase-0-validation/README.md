@@ -4,3 +4,5 @@ P01〜P14 を部分検証した。模擬した条件と未確認の範囲は各�
 
 - [作業項目と完了条件](validation.md)
 - [関連する検証一覧](../poc/README.md)
+
+[OpenCode のモデル判別](../poc/p08-agent-identity/implementation.md)、[模擬ロックの失効](../poc/p12-session-lock/implementation.md)、[実 logind の負荷と Niri の提示時間](../poc/p13-performance/implementation.md)、[拒否時の journal](../poc/p14-logging/implementation.md) を確認した。次は Nix パッケージでのネイティブ表示を確認する。

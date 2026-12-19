@@ -10,3 +10,9 @@
 `nix develop -c cargo test -p keyveil-core -p keyveil-history --lib` で 6 診断レベルの模擬データグラムと、書き込み中の容量不足を検証した。旧ファイルを維持し、部分的な一時ファイルが残らなかった。実 journal は読み書きしていない。
 
 [P12 の隔離環境](../p12-session-lock/implementation.md) で `keyveil logs --follow` が模擬 journalctl にユーザー単位、対象 unit、ページャー無効、追跡を指定することを確認した。
+
+2026-12-20、`nix develop -c cargo run --offline --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin journal -- target/debug/keyveild target/debug/keyveil "$(command -v journalctl)"` を実行。隔離した HOME と実行時ディレクトリでロック状態の daemon に模擬要求を送り、専用 PID ・識別子・開始時刻で実 journal を絞った。
+
+2 回とも off は 0 件、trace は拒否 2 件と切断 2 件。実行ファイル・起動引数・ UID ・ GID ・ systemd の所属情報を含む付加フィールドを確認し、ダミーマーカーの混入はなかった。表示権は付与されず、認証とコマンド実行は行っていない。
+
+変更計画を含む要求でも再検証し、計画内のダミー値が journal と受付・終了の履歴 2 件のどちらにも含まれないことを確認した。

@@ -11,7 +11,7 @@ app-server の `-c` とユーザー設定を併用する回帰テストを追加
 
 [Pi の設定不備](https://github.com/T4ko0522/keyveil/issues/9)と [Claude Code の開始通知](https://github.com/T4ko0522/keyveil/issues/10)でモデルが消える問題を修正。agent ・ CLI の 80 件、ロゴの 3 件、対象の Clippy が通過。
 
-一時 HOME と Rust 製のローカル模擬 API を使い、Claude Code 2.1.353、OpenCode 2.6.4、Pi 1.10.0 の実 CLI からシェルツールを通して受付・終了履歴を確認。全てモデルは `claude-sonnet-4-6`、接続先はローカルのため不明。Pi の実行元は推定。OpenCode のプラグイン単独の寄与と外部サービスへの送信は未検証。
+一時 HOME と Rust 製のローカル模擬 API を使い、Claude Code 2.1.353、OpenCode 2.6.4、Pi 1.10.0 の実 CLI からシェルツールを通して受付・終了履歴を確認。全てモデルは `claude-sonnet-4-6`、接続先はローカルのため不明。Pi の実行元は推定。[OpenCode のプラグイン単独の寄与](../poc/p08-agent-identity/implementation.md#opencode-のプラグイン)も確認。外部サービスへの送信は未検証。
 
 実機で [Rune 終了時の履歴欠落](https://github.com/T4ko0522/keyveil/issues/11)を修正し、成功・取消・結果不明を確認。[切断後の許可ファイル](https://github.com/T4ko0522/keyveil/issues/12)を CLI 側でも削除するよう修正。実測は [P05](../poc/p05-sudo-lifecycle/implementation.md)・[P06](../poc/p06-sudo-cache/implementation.md) に記録。
 

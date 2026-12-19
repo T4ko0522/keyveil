@@ -6,8 +6,8 @@ mod context;
 mod opencode;
 mod options;
 mod pi;
-mod provider;
 pub mod preview;
+mod provider;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -65,7 +65,11 @@ impl Invocation {
             return Err("NUL is unsupported".into());
         }
         let invocation = Self {
-            plan: plan_json.as_deref().map(preview::AgentPlan::parse).transpose().map_err(str::to_owned)?,
+            plan: plan_json
+                .as_deref()
+                .map(preview::AgentPlan::parse)
+                .transpose()
+                .map_err(str::to_owned)?,
             impact,
             executable,
             arguments: args[i + 2..].to_vec(),

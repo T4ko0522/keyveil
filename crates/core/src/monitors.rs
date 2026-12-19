@@ -1,6 +1,6 @@
 //! Read-only compositor state used to choose a request's output.
-pub mod layout;
 mod fullscreen;
+pub mod layout;
 use crate::{Overlay, Theme};
 use serde::Deserialize;
 use serde_json::Value;

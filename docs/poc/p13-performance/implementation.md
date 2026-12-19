@@ -22,3 +22,15 @@ Rune のフレーム診断値であり、プロセス起動から表示までの
 ## Nix パッケージ
 
 CJK フォントを含む preview の agent scene を開発シェル外でヘッドレス描画した。別プロセス 3 回の Rune 報告値は GPU 初期化が 3641.3、135.2、97.7 ms、初回フレームが 34.24、17.03、13.05 ms。デバイス種別と初回差の原因は未特定。
+
+## 常駐監視
+
+2026-12-20、debug 版で `nix develop -c cargo run --offline --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin session -- target/debug/keyveild target/debug/keyveil --measure` を実行。隔離した D-Bus で[失効までの時間](../p12-session-lock/implementation.md)を確認した後、実 logind につないだ別の daemon が Idle になってから 5 秒ずつ 3 回測定した。
+
+実 logind の監視中は各回 RSS 8904 KiB。CPU 時間は daemon が 0、0、0 tick、回収した子プロセスが 0、1、1 tick。100 tick/秒換算で合計 20 ms、15 秒間の 1 コアの約 0.13% に相当する。logind 自体の負荷は含まない。
+
+## ネイティブ表示
+
+Niri 上で `nix develop -c cargo run --offline -p keyveil-overlay --features rune-ui --example presentation` を実行。親が子を起動する直前から、子で模擬 Agent 画面の時刻付き提示通知を受け取り、親に伝わるまでを測った。実行許可の待ち時間や daemon との通信は含まない。
+
+debug 版でビルドと重なった 3 回は 2063.876、383.371、204.925 ms。リンク処理後の再測定では 223.923、231.692、220.319 ms。初回差の原因は切り分けていない。

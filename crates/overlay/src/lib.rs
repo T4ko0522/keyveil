@@ -54,6 +54,7 @@ pub struct OverlayState {
     pub elapsed_seconds: f64,
     last_tick: f64,
     last_scene: Scene,
+    had_padlock: bool,
     pub details: String,
     /// Harness and provider display names, including provenance when applicable.
     pub sources: Option<(SourceLabel, SourceLabel)>,
@@ -79,6 +80,7 @@ impl OverlayState {
             elapsed_seconds: 0.,
             last_tick: 0.,
             last_scene: scene,
+            had_padlock: false,
             details: String::new(),
             sources: None,
             command: String::new(),
@@ -109,6 +111,11 @@ impl OverlayState {
         }
     }
     pub fn tick(&mut self, now: f64) {
+        if self.sources.is_none()
+            && matches!(self.scene, Scene::Secret | Scene::Confirm | Scene::Agent)
+        {
+            self.had_padlock = true;
+        }
         if self.scene != self.last_scene {
             self.last_scene = self.scene;
             self.elapsed_seconds = 0.;
@@ -119,7 +126,7 @@ impl OverlayState {
         self.elapsed_seconds += delta;
         if self.touch == Touch::Confirmed {
             self.touch_progress = if self.theme.animation {
-                (self.touch_progress + delta as f32 / 0.2).min(1.)
+                (self.touch_progress + delta as f32 / 0.32).min(1.)
             } else {
                 1.
             };

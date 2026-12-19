@@ -4,6 +4,8 @@
 
 ## 検証とプレビュー
 
+`nix develop -c cargo run -p keyveil-overlay --features rune-ui --bin keyveil-preview -- --bar --demo` で、タッチ待ちから成功表示の収納までを模擬再生する。認証やコマンド実行は行わない。
+
 Nix パッケージでは `nix run .#preview -- --scene agent --snap /tmp/keyveil-agent.png` でフォントを含む画像を出力する。
 
 `nix develop -c cargo test -p keyveil-overlay --features rune-ui --test state` で要求世代、取消、手動折りたたみ、Esc、SecretInput の消去、Rune Runtime のボタン操作と詳細スクロールを検証する。
@@ -42,9 +44,13 @@ Wayland layer-shell の Overlay 層で `ExclusiveZone::Ignore` を指定し、�
 
 ## コマンドの表示
 
-コードブロックは Rune Kit の組み込み Bash ハイライターと暗色テーマを使う。省略時も展開時も表示文字列だけに色を付ける。シェルによる解釈や実行は行わない。
+コードブロックは Rune Kit の組み込み Bash ハイライターと暗色テーマを使う。省略時も展開時も構文をグレーの濃淡で示す。シェルによる解釈や実行は行わない。
 
-展開時と折りたたみ時はモデル名の左にハーネス、プロバイダーの順でロゴを並べ、詳細を開いても名称は表示しない。申告・推定の表示は残す。未対応・不明は `?` を使う。[Lobe Icons](https://github.com/lobehub/lobe-icons) 1.107.0 の SVG を Rune 用に加工し、[MIT ライセンス](../../crates/overlay/assets/lobe/LICENSE) とともに同梱する。
+展開時と折りたたみ時はモデル名の左にハーネス、プロバイダーの順でロゴを並べ、詳細を開いても名称は表示しない。申告・推定の表示は残す。未対応・不明は `?` を使う。ロゴには状態色を重ねず、単色の `currentColor` だけを黒背景用の白で描く。
+
+[Gemini CLI](https://geminicli.com/brand-kit/)、[OpenCode](https://opencode.ai/brand)、[OpenRouter](https://openrouter.ai/brand/)、[LM Studio](https://lmstudio.ai/brand) は各社の配布 SVG、[Google](https://commons.wikimedia.org/wiki/File:Google_Favicon_2025.svg) はグラデーション版を使用する。その他は [Lobe Icons](https://github.com/lobehub/lobe-icons) 1.107.0 の SVG と [MIT ライセンス](../../crates/overlay/assets/lobe/LICENSE) を同梱する。
+
+ロゴの確認用に `--scene` で `codex`、`claude`、`gemini`、`router`、`ollama`、`lmstudio`、`azure`、`deepseek` を選べる。このプレビューでは見出しにプロバイダー名を表示する。
 
 [短いコマンド](assets/keyveil-bar-agent.png) は全文を表示する。長い場合は [先頭と省略記号](assets/keyveil-bar-long.png) を表示し、ブロック右端の下向きアイコンで [全文](assets/keyveil-bar-expanded.png) を折り返してスクロールできる。上向きアイコンまたはノッチの折りたたみで省略表示に戻る。プレビューは `--bar --scene long` と `--bar --scene expanded` で確認できる。
 

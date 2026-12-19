@@ -57,6 +57,7 @@ fn close_button_is_interactive_and_background_does_not_close() {
             scale: 1.,
         },
     );
+    runtime.poll = Some(ui::poll);
     runtime.frame(0.);
     for _ in 0..120 {
         runtime.frame(1. / 60.);
@@ -128,6 +129,8 @@ fn confirmed_touch_crossfades_on_consecutive_frames() {
     state.tick(0.1);
     assert!(state.touch_progress > 0. && state.touch_progress < 1.);
     state.tick(0.2);
+    assert!(state.touch_progress < 1.);
+    state.tick(0.32);
     assert_eq!(state.touch_progress, 1.);
     let mut state = OverlayState::new(Scene::Touch);
     state.theme.animation = false;
@@ -416,5 +419,68 @@ fn source_logos_preserve_provenance_and_do_not_guess_the_provider() {
             assert!(rt.find(key).is_some(), "{key}");
         }
         assert!(rt.find("openai").is_none());
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn reduced_motion_shows_controls_on_the_first_frame() {
+    let mut rt = rune::Runtime::new(
+        OverlayState::new(Scene::Touch),
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    let (x, y) = rt.find("×").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    assert!(rt.state.closed);
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn unlock_requires_a_padlock_and_confirmed_success_in_the_same_request() {
+    let mut rt = rune::Runtime::new(
+        OverlayState::new(Scene::Secret),
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.poll = Some(ui::poll);
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    rt.state.scene = Scene::Touch;
+    rt.state.event(Event::TouchConfirmed);
+    for scene in [Scene::Touch, Scene::Running, Scene::Success] {
+        rt.state.scene = scene;
+        for _ in 0..36 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.find("unlock").is_some(), scene == Scene::Success);
+    }
+    for scene in [Scene::Success, Scene::Error, Scene::Unknown] {
+        let mut s = OverlayState::new(scene);
+        s.theme.animation = false;
+        let mut rt = rune::Runtime::new(
+            s,
+            ui::view,
+            ui::OVERLAY_SIZE,
+            rune::Env {
+                system_dark: true,
+                scale: 1.,
+            },
+        );
+        rt.frame(0.);
+        assert!(rt.find("unlock").is_none());
     }
 }

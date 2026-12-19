@@ -2,6 +2,7 @@
 use keyveil_daemon::{Client, Command as Request, Event, Kind};
 use std::{
     env, fs, io,
+    io::{BufRead, BufReader},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -114,6 +115,78 @@ fn wait_for(client: &mut Client, expected: Event) -> io::Result<()> {
         thread::sleep(Duration::from_millis(50));
     }
 }
+struct LoginManager;
+#[zbus::interface(name = "org.freedesktop.login1.Manager")]
+impl LoginManager {
+    #[zbus(property)]
+    fn preparing_for_sleep(&self) -> bool {
+        false
+    }
+    fn get_session(&self, session: &str) -> zbus::zvariant::OwnedObjectPath {
+        assert_eq!(session, "fixture");
+        "/org/freedesktop/login1/session/fixture"
+            .try_into()
+            .unwrap()
+    }
+}
+struct Bus {
+    _process: Process,
+    connection: zbus::blocking::Connection,
+    address: String,
+}
+impl Bus {
+    fn start() -> io::Result<Self> {
+        let mut child = Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--print-address=1"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut address = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut address)?;
+        let address = address.trim().to_owned();
+        let connection = zbus::blocking::connection::Builder::address(address.as_str())
+            .map_err(io::Error::other)?
+            .name("org.freedesktop.login1")
+            .map_err(io::Error::other)?
+            .serve_at("/org/freedesktop/login1", LoginManager)
+            .map_err(io::Error::other)?
+            .build()
+            .map_err(io::Error::other)?;
+        Ok(Self {
+            _process: Process(child),
+            connection,
+            address,
+        })
+    }
+    fn locked(&self, locked: bool) -> io::Result<()> {
+        let changed =
+            std::collections::HashMap::from([("LockedHint", zbus::zvariant::Value::from(locked))]);
+        self.connection
+            .emit_signal(
+                None::<&str>,
+                "/org/freedesktop/login1/session/fixture",
+                "org.freedesktop.DBus.Properties",
+                "PropertiesChanged",
+                &(
+                    "org.freedesktop.login1.Session",
+                    changed,
+                    Vec::<&str>::new(),
+                ),
+            )
+            .map_err(io::Error::other)
+    }
+    fn sleep(&self, sleeping: bool) -> io::Result<()> {
+        self.connection
+            .emit_signal(
+                None::<&str>,
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "PrepareForSleep",
+                &(sleeping,),
+            )
+            .map_err(io::Error::other)
+    }
+}
 fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
     let root = env::temp_dir().join(format!("keyveil-session-{}-{}", std::process::id(), now()));
     fs::create_dir(&root)?;
@@ -137,7 +210,12 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
     fs::copy(&executable, root.join("loginctl"))?;
     fs::copy(&executable, root.join("journalctl"))?;
     state(&root, "unlocked")?;
-    let mut child = Process(isolated(&root.join("bin/keyveild"), &root).spawn()?);
+    let bus = Bus::start()?;
+    let mut child = Process(
+        isolated(&root.join("bin/keyveild"), &root)
+            .env("DBUS_SYSTEM_BUS_ADDRESS", &bus.address)
+            .spawn()?,
+    );
     let socket = root.join("keyveil/daemon.sock");
     let start = Instant::now();
     while !socket.exists() {
@@ -169,6 +247,85 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
         }
         thread::sleep(Duration::from_millis(50));
     }
+    bus.locked(true)?;
+    bus.locked(false)?;
+    wait_for(
+        &mut client,
+        Event::Revoked {
+            id: "fixture".into(),
+        },
+    )?;
+    client.send(&Request::Release {
+        id: "fixture".into(),
+    })?;
+    let start = Instant::now();
+    loop {
+        if client.send(&Request::Request {
+            id: "fixture".into(),
+            kind: Kind::Interaction,
+            deadline_ms: now() + 20000,
+        })? == (Event::Granted {
+            id: "fixture".into(),
+        }) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(4));
+        thread::sleep(Duration::from_millis(25));
+    }
+    println!("short_lock_revokes=true fresh_request_after_short_lock=true");
+    bus.sleep(true)?;
+    wait_for(
+        &mut client,
+        Event::Revoked {
+            id: "fixture".into(),
+        },
+    )?;
+    let mut other = Client::connect(&socket)?;
+    assert_eq!(
+        other.send(&Request::Request {
+            id: "sleep".into(),
+            kind: Kind::Interaction,
+            deadline_ms: now() + 10000
+        })?,
+        Event::Rejected
+    );
+    // Poll for over one former polling interval to verify sleep cannot be cleared by loginctl.
+    for _ in 0..25 {
+        assert_eq!(
+            client.send(&Request::Poll)?,
+            Event::Revoked {
+                id: "fixture".into()
+            }
+        );
+        assert_eq!(
+            other.send(&Request::Request {
+                id: "sleep".into(),
+                kind: Kind::Interaction,
+                deadline_ms: now() + 10000
+            })?,
+            Event::Rejected
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    bus.sleep(false)?;
+    client.send(&Request::Release {
+        id: "fixture".into(),
+    })?;
+    let start = Instant::now();
+    loop {
+        if client.send(&Request::Request {
+            id: "fixture".into(),
+            kind: Kind::Interaction,
+            deadline_ms: now() + 20000,
+        })? == (Event::Granted {
+            id: "fixture".into(),
+        }) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(4));
+        thread::sleep(Duration::from_millis(25));
+    }
+    println!("sleep_revokes=true sleeping_rejects=true resume_accepts_fresh=true");
     let held = fs::File::open(&waiting)?;
     wait_notification(&root, 1, 0, &mut client)?;
     state(&root, "locked")?;
@@ -194,14 +351,21 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
     client.send(&Request::Release {
         id: "fixture".into(),
     })?;
-    assert_eq!(
-        client.send(&Request::Request {
+    let unlocked = Instant::now();
+    loop {
+        if client.send(&Request::Request {
             id: "new".into(),
             kind: Kind::Interaction,
-            deadline_ms: now() + 10000
-        })?,
-        Event::Granted { id: "new".into() }
-    );
+            deadline_ms: now() + 10000,
+        })? == (Event::Granted { id: "new".into() })
+        {
+            break;
+        }
+        if unlocked.elapsed() > Duration::from_secs(4) {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "unlock acceptance"));
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
     println!("unlock_no_replay=true fresh_request_after_unlock=true");
     assert_eq!(notification_counts(&root)?, (1, 1));
     drop(held);

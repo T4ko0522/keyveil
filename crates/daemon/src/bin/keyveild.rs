@@ -1,3 +1,5 @@
+#[path = "keyveild/session.rs"]
+mod session;
 #[path = "keyveild/sudo_guard.rs"]
 mod sudo_guard;
 use keyveil_core::{Config, Diagnostic, Level, diagnose};
@@ -156,17 +158,7 @@ fn main() -> io::Result<()> {
     let _guard = SocketGuard(socket.clone());
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
     let manager = Arc::new(Mutex::new(Manager::default()));
-    manager.lock().unwrap().set_locked(!session_unlocked());
-    let session_manager = manager.clone();
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(Duration::from_secs(1));
-            let locked = !session_unlocked();
-            let mut m = session_manager.lock().unwrap();
-            m.set_locked(locked);
-            m.expire(now());
-        }
-    });
+    session::start(manager.clone());
     if let Some(path) = config.touch.waiting_file {
         let watch = WaitingFile::watch(&path)?;
         let manager = manager.clone();
@@ -254,6 +246,7 @@ fn touch_notifications(
 ) -> io::Result<()> {
     let mut notification = Notification(None);
     let mut waiting = false;
+    let mut generation = manager.lock().unwrap().lock_generation();
     loop {
         for event in watch.drain()? {
             match event {
@@ -262,9 +255,13 @@ fn touch_notifications(
                 _ => (),
             }
         }
-        let locked = manager.lock().unwrap().is_locked();
-        if locked {
+        let (locked, current) = {
+            let m = manager.lock().unwrap();
+            (m.is_locked(), m.lock_generation())
+        };
+        if locked || current != generation {
             waiting = false;
+            generation = current;
         }
         notification.update(waiting, &executable)?;
         std::thread::sleep(Duration::from_millis(50));

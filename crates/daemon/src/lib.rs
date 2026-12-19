@@ -53,6 +53,7 @@ pub struct Manager {
     active: Option<Lease>,
     queue: VecDeque<Lease>,
     locked: bool,
+    lock_generation: u64,
 }
 impl Manager {
     pub fn command(&mut self, owner: u64, command: Command, now: u64) -> Event {
@@ -160,7 +161,13 @@ impl Manager {
             self.promote();
         }
     }
+    pub fn lock_generation(&self) -> u64 {
+        self.lock_generation
+    }
     pub fn set_locked(&mut self, locked: bool) {
+        if locked && !self.locked {
+            self.lock_generation = self.lock_generation.wrapping_add(1);
+        }
         self.locked = locked;
         if locked {
             self.queue.clear();

@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 keyveil-daemon = { path = "../../crates/daemon" }
+zbus = "5.13.2"

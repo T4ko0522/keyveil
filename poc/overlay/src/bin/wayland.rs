@@ -148,6 +148,20 @@ fn main() {
     exit.arg("-s").arg(&ipc).arg("exit").stderr(Stdio::null());
     let _sway = Sway { launcher, exit };
     let wayland = socket(&root, "wayland-");
+    if env::args().nth(2).as_deref() == Some("--timing") {
+        let status = run(&preview)
+            .env("WAYLAND_DISPLAY", &wayland)
+            .env(
+                "LD_LIBRARY_PATH",
+                env::var_os("LD_LIBRARY_PATH").unwrap_or_default(),
+            )
+            .arg("--isolated")
+            .stdout(Stdio::inherit())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     // Headless Sway needs a virtual pointer before it dispatches seat cursor events.
     let (_connection, _device) = pointer(&wayland);
     let client = |name: &Path| {

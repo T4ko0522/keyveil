@@ -1,0 +1,23 @@
+# PoC 一覧
+
+P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は対応環境の拡張時に検証する。優先度とフェーズ番号は独立している。
+
+項目名から結論と制約、手順から検証方法と実測を確認できる。検証時は環境、対象バージョン、観測結果を記録し、未達の場合は影響する機能を明示する。
+
+| ID | 検証項目 | 優先度 | 前提 | 状態 | 検証 |
+| --- | --- | --- | --- | --- | --- |
+| P01 | [Rune と Nix](p01-rune-nix/summary.md) | P0 | なし | 未着手 | [手順](p01-rune-nix/implementation.md) |
+| P02 | [Layer Shell](p02-layer-shell/summary.md) | P0 | P01 | 未着手 | [手順](p02-layer-shell/implementation.md) |
+| P03 | [入力透過とフォーカス](p03-input-region/summary.md) | P0 | P02 | 未着手 | [手順](p03-input-region/implementation.md) |
+| P04 | [表示完了と起動順序](p04-presentation/summary.md) | P0 | P02 | 未着手 | [手順](p04-presentation/implementation.md) |
+| P05 | [sudo の実行と取消](p05-sudo-lifecycle/summary.md) | P0 | なし | 未着手 | [手順](p05-sudo-lifecycle/implementation.md) |
+| P06 | [sudo 認証キャッシュ](p06-sudo-cache/summary.md) | P0 | P05 | 未着手 | [手順](p06-sudo-cache/implementation.md) |
+| P07 | [YubiKey タッチ検出](p07-touch/summary.md) | P0 | なし | 未着手 | [手順](p07-touch/implementation.md) |
+| P08 | [エージェント識別](p08-agent-identity/summary.md) | P1 | なし | 未着手 | [手順](p08-agent-identity/implementation.md) |
+| P09 | [Rune アニメーション](p09-animation/summary.md) | P1 | P02 | 未着手 | [手順](p09-animation/implementation.md) |
+| P10 | [Rune 秘密入力](p10-secret-input/summary.md) | P1 | P01 | 未着手 | [手順](p10-secret-input/implementation.md) |
+| P11 | [Pinentry と残り試行回数](p11-pinentry/summary.md) | P1 | P10 | 未着手 | [手順](p11-pinentry/implementation.md) |
+| P12 | [画面ロックとセッション](p12-session-lock/summary.md) | P0 | なし | 未着手 | [手順](p12-session-lock/implementation.md) |
+| P13 | [起動速度と常駐負荷](p13-performance/summary.md) | P1 | P09 | 未着手 | [手順](p13-performance/implementation.md) |
+| P14 | [ログと秘密情報の分離](p14-logging/summary.md) | P0 | なし | 未着手 | [手順](p14-logging/implementation.md) |
+| P15 | [複数コンポジター互換性](p15-compatibility/summary.md) | P2 | P02 ・ P03 ・ P04 ・ P12 | 未着手 | [手順](p15-compatibility/implementation.md) |

@@ -231,4 +231,47 @@ mod tests {
         }
         assert!(waiting_overlay("demo").is_err());
     }
+
+    #[test]
+    fn command_corner_stays_dark_during_panel_expansion() {
+        // Rune falls back to CPU without an adapter. Reproducing #18 requires a GPU.
+        let mut state = waiting_overlay("agent").unwrap();
+        state.collapsed = true;
+        let size = keyveil_overlay::ui::overlay_size(&state.theme);
+        let (tx, rx) = std::sync::mpsc::channel();
+        rune::App::new(AppSpec {
+            poll: Some(|s: &mut OverlayState, now, tx| {
+                let expand = s.collapsed && now >= 0.75;
+                if expand {
+                    tx.animated();
+                    s.event(Event::ToggleCollapse);
+                }
+                keyveil_overlay::ui::poll(s, now, tx) || expand
+            }),
+            ..AppSpec::new("Expansion", size, || OverlayState::new(Scene::Agent), view)
+        })
+        .with_state(state)
+        .args(["--start", "0.75", "--frames", "36", "--scale", "2"].map(String::from))
+        .on_captured_frame(move |frame| {
+            // The top 10 points of the block contain only the rounded background.
+            let peak = frame
+                .rgba
+                .chunks_exact(frame.width as usize * 4)
+                .skip(105 * 2)
+                .take(10 * 2)
+                .flat_map(|row| row[36 * 2 * 4..76 * 2 * 4].chunks_exact(4))
+                .flat_map(|p| p[..3].iter().copied())
+                .max()
+                .unwrap();
+            tx.send(peak).unwrap();
+            Ok(())
+        })
+        .try_run()
+        .unwrap();
+        let peaks: Vec<_> = rx.try_iter().collect();
+        assert_eq!(peaks.len(), 36);
+        assert!(peaks.iter().all(|&v| v <= 32), "{peaks:?}");
+        assert!(peaks.iter().any(|&v| (1..32).contains(&v)), "{peaks:?}");
+        assert_eq!(peaks.last(), Some(&32));
+    }
 }

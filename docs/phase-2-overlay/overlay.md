@@ -6,6 +6,8 @@
 
 `keyveil preview --scene plan --at 1 --snap plan.png` で認証や実行を伴わない模擬画像を保存できる。`waiting` は待機、`hover` は一時展開、`keyboard` は Caps Lock と配列名、`secret` は状態不明時の入力欄を表示する。
 
+`keyveil focus` の成功は daemon が要求を受け付けたことを表す。Sway では on-demand の要求だけでは入力先が移らないため、秘密を入力する前に入力欄をクリックする。
+
 ## 追加の実装計画
 
 - [x] ホバーによる一時展開と、ショートカットによる展開・フォーカスを分ける。背面への入力透過、離脱時の復帰、秘密入力の消去を検証する。

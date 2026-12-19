@@ -38,7 +38,11 @@ fn keyboard(socket: &Path, root: &Path) -> (Connection, Keyboard) {
     (conn, device)
 }
 
-fn lease(root: &Path) -> (mpsc::Sender<()>, thread::JoinHandle<()>) {
+enum Action {
+    Focus,
+    Revoke,
+}
+fn lease(root: &Path) -> (mpsc::Sender<Action>, thread::JoinHandle<()>) {
     let listener = UnixListener::bind(root.join("keyveil/daemon.sock")).unwrap();
     let (tx, rx) = mpsc::channel();
     let task = thread::spawn(move || {
@@ -60,9 +64,13 @@ fn lease(root: &Path) -> (mpsc::Sender<()>, thread::JoinHandle<()>) {
         };
         let mut revoked = false;
         loop {
-            let reply = if rx.try_recv().is_ok() {
-                revoked = true;
-                Event::Revoked { id: id.clone() }
+            let reply = if let Ok(command) = rx.try_recv() {
+                if matches!(command, Action::Focus) {
+                    Event::Focus { id: id.clone() }
+                } else {
+                    revoked = true;
+                    Event::Revoked { id: id.clone() }
+                }
             } else {
                 Event::Granted { id: id.clone() }
             };
@@ -88,14 +96,27 @@ pub(super) fn exercise(
     msg: impl Fn(&str),
 ) {
     let (conn, kb) = keyboard(socket, root);
-    let (revoke, server) = lease(root);
+    let (action, server) = lease(root);
     let mut dialog = Process(
         askpass
             .arg("Fixture")
+            .env("WAYLAND_DEBUG", "client")
+            .stderr(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap(),
     );
+    let err = dialog.0.stderr.take().unwrap();
+    let (event, events) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(err).lines().map_while(Result::ok) {
+            if line.contains("set_keyboard_interactivity(2)") {
+                let _ = event.send("on-demand");
+            } else if line.contains("wl_keyboard") && line.contains(".enter(") {
+                let _ = event.send("enter");
+            }
+        }
+    });
     let layout = || {
         let out = client(Path::new("swaymsg"))
             .args(["-rt", "get_inputs"])
@@ -142,10 +163,24 @@ pub(super) fn exercise(
         (n.1 > 30).then_some(n)
     });
     let initial_layout = layout();
+    if env::args().nth(3).as_deref() == Some("--focus") {
+        // Wait for the initial surface creation and post-presentation key policy.
+        let next = || events.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(next(), "on-demand");
+        assert_eq!(next(), "on-demand");
+        action.send(Action::Focus).unwrap();
+        assert_eq!(next(), "on-demand");
+        assert_eq!(
+            events.recv_timeout(Duration::from_millis(850)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        println!("focus_requested=true keyboard_enter_before_click=false");
+    }
     let x = output_x(&client) + 460;
     msg(&format!("seat seat0 cursor set {x} 188"));
     msg("seat seat0 cursor press button1");
     msg("seat seat0 cursor release button1");
+    await_value(|| events.try_iter().any(|e| e == "enter").then_some(()));
     thread::sleep(Duration::from_millis(200));
     for i in 0..5 {
         kb.key(10 * i, 30, 1);
@@ -166,7 +201,7 @@ pub(super) fn exercise(
         (f.0 > first.0 + 20 && f.1 > 30 && f.1.abs_diff(first.1) > 10).then_some(())
     });
     assert_ne!(layout(), initial_layout);
-    revoke.send(()).unwrap();
+    action.send(Action::Revoke).unwrap();
     let status = await_value(|| dialog.0.try_wait().unwrap());
     assert!(!status.success());
     let mut bytes = Vec::new();

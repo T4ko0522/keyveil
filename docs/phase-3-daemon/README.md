@@ -1,6 +1,5 @@
 # Phase 3　常駐処理とタッチ通知
 
-未着手。Phase 1 の IPC 契約と P07、P12 を参照する。
+Unix ソケット、表示権管理、クライアント、systemd user service と Home Manager モジュールを実装。限定テスト 10 件が成功。試験ファイルと模擬 loginctl でタッチ待機とロックを検証した。実機のタッチ検出と logind のイベント順序は未検証。
 
-- [作業項目と完了条件](daemon.md)
-- [関連する製品仕様](../../keyveil-spec.md)
+- [実装と制約](daemon.md)

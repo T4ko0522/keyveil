@@ -1,0 +1,243 @@
+//! End-to-end probes using Rust fixtures exclusively, with an isolated environment.
+use keyveil_daemon::{Client, Command as Request, Event, Kind};
+use std::{
+    env, fs, io,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+struct Process(Child);
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+fn isolated(binary: &Path, root: &Path) -> Command {
+    let mut c = Command::new(binary);
+    c.env_clear()
+        .env("HOME", root)
+        .env("XDG_RUNTIME_DIR", root)
+        .env("XDG_CONFIG_HOME", root)
+        .env("XDG_STATE_HOME", root)
+        .env("XDG_CACHE_HOME", root)
+        .env("XDG_SESSION_ID", "fixture")
+        .env("PATH", root)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    c
+}
+fn login_state(state: &str) -> io::Result<&'static str> {
+    match state.trim() {
+        "unlocked" => Ok("Active=yes\nLockedHint=no\n"),
+        "locked" => Ok("Active=yes\nLockedHint=yes\n"),
+        "inactive" => Ok("Active=no\nLockedHint=no\n"),
+        _ => Err(io::ErrorKind::InvalidData.into()),
+    }
+}
+fn fixture(name: &str) -> io::Result<()> {
+    let root = PathBuf::from(env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
+    match name {
+        "loginctl" => {
+            let args = env::args().skip(1).collect::<Vec<_>>();
+            if args
+                != [
+                    "show-session",
+                    "fixture",
+                    "--property=LockedHint",
+                    "--property=Active",
+                ]
+            {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            print!(
+                "{}",
+                login_state(&fs::read_to_string(root.join("session-state"))?)?
+            );
+        }
+        "journalctl" => fs::write(
+            root.join("journal-args"),
+            env::args().skip(1).collect::<Vec<_>>().join("\n"),
+        )?,
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    }
+    Ok(())
+}
+fn state(root: &Path, value: &str) -> io::Result<()> {
+    fs::write(root.join("session-state-next"), value)?;
+    fs::rename(root.join("session-state-next"), root.join("session-state"))
+}
+fn wait_for(client: &mut Client, expected: Event) -> io::Result<()> {
+    let started = Instant::now();
+    loop {
+        if client.send(&Request::Poll)? == expected {
+            return Ok(());
+        }
+        if started.elapsed() > Duration::from_secs(4) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "fixture state transition",
+            ));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
+    let root = env::temp_dir().join(format!("keyveil-session-{}-{}", std::process::id(), now()));
+    fs::create_dir(&root)?;
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+    let _scratch = Scratch(root.clone());
+    fs::create_dir(root.join("keyveil"))?;
+    fs::set_permissions(root.join("keyveil"), fs::Permissions::from_mode(0o700))?;
+    fs::write(root.join("keyveil/config.toml"), "[logging]\nlevel='off'\n")?;
+    let executable = env::current_exe()?;
+    fs::copy(&executable, root.join("loginctl"))?;
+    fs::copy(&executable, root.join("journalctl"))?;
+    state(&root, "unlocked")?;
+    let mut child = Process(isolated(daemon, &root).spawn()?);
+    let socket = root.join("keyveil/daemon.sock");
+    let start = Instant::now();
+    while !socket.exists() {
+        if child.0.try_wait()?.is_some() {
+            return Err(io::Error::other("fixture daemon exited"));
+        }
+        if start.elapsed() > Duration::from_secs(5) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Binding precedes the initial loginctl response. Retry only rejected fixture requests.
+    let mut client = Client::connect(&socket)?;
+    loop {
+        let event = client.send(&Request::Request {
+            id: "fixture".into(),
+            kind: Kind::Interaction,
+            deadline_ms: now() + 20000,
+        })?;
+        if event
+            == (Event::Granted {
+                id: "fixture".into(),
+            })
+        {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(5) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    state(&root, "locked")?;
+    wait_for(
+        &mut client,
+        Event::Revoked {
+            id: "fixture".into(),
+        },
+    )?;
+    println!("lock_revokes=true");
+    state(&root, "unlocked")?;
+    for _ in 0..30 {
+        assert_eq!(
+            client.send(&Request::Poll)?,
+            Event::Revoked {
+                id: "fixture".into()
+            }
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    client.send(&Request::Release {
+        id: "fixture".into(),
+    })?;
+    assert_eq!(
+        client.send(&Request::Request {
+            id: "new".into(),
+            kind: Kind::Interaction,
+            deadline_ms: now() + 10000
+        })?,
+        Event::Granted { id: "new".into() }
+    );
+    println!("unlock_no_replay=true fresh_request_after_unlock=true");
+    state(&root, "inactive")?;
+    wait_for(&mut client, Event::Revoked { id: "new".into() })?;
+    println!("inactive_revokes=true");
+    let mut logs = Process(isolated(cli, &root).args(["logs", "--follow"]).spawn()?);
+    let start = Instant::now();
+    loop {
+        if let Some(status) = logs.0.try_wait()? {
+            if !status.success() {
+                return Err(io::Error::other("logs fixture failed"));
+            }
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(5) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("journal-args"))?,
+        "--user\n--unit=keyveild.service\n--no-pager\n--follow"
+    );
+    println!("logs_follow_fixture_args=true");
+    drop(client);
+    child.0.kill()?;
+    child.0.wait()?;
+    assert!(!Path::new(&format!("/proc/{}", child.0.id())).exists());
+    println!("daemon_reaped=true");
+    Ok(())
+}
+fn main() -> io::Result<()> {
+    let name = env::args_os()
+        .next()
+        .and_then(|s| {
+            PathBuf::from(s)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default();
+    if name == "loginctl" || name == "journalctl" {
+        return fixture(&name);
+    }
+    let args = env::args_os().skip(1).collect::<Vec<_>>();
+    if args.len() != 2 {
+        return Err(io::Error::other(
+            "usage: session /absolute/keyveild /absolute/keyveil",
+        ));
+    }
+    probe(&fs::canonicalize(&args[0])?, &fs::canonicalize(&args[1])?)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fixture_distinguishes_lock_and_inactive() {
+        assert_eq!(
+            login_state("unlocked").unwrap(),
+            "Active=yes\nLockedHint=no\n"
+        );
+        assert_eq!(
+            login_state("locked").unwrap(),
+            "Active=yes\nLockedHint=yes\n"
+        );
+        assert_eq!(
+            login_state("inactive").unwrap(),
+            "Active=no\nLockedHint=no\n"
+        );
+        assert!(login_state("unknown").is_err());
+    }
+}

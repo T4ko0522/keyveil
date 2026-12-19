@@ -1,4 +1,6 @@
 //! Run only in dedicated headless Sway with no inherited Wayland or IPC sockets.
+#[path = "wayland/keyboard.rs"]
+mod keyboard;
 use std::{
     env, fs,
     io::{BufRead, BufReader},
@@ -168,6 +170,9 @@ fn main() {
             c.env(key, val);
         }
     }
+    if env::args().nth(2).as_deref() == Some("--askpass") {
+        return keyboard::exercise(&root, &wayland, c, client, msg);
+    }
     let mut panel = Process(
         c.env("WAYLAND_DEBUG", "client")
             .args(["--overlay", "agent"])
@@ -194,21 +199,15 @@ fn main() {
         (rects, commits, enters)
     });
     let frame = || {
-        let out = client(Path::new("grim"))
-            .args(["-o", "HEADLESS-1", "-t", "ppm", "-"])
-            .stdout(Stdio::piped())
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        let pixels = out.stdout.splitn(4, |c| *c == b'\n').nth(3).unwrap();
-        assert_eq!(pixels.len(), 1280 * 720 * 3);
-        pixels
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .take(1280 * 280)
-            .filter(|p| p.iter().all(|c| *c < 10))
-            .count()
+        capture(&client, |pixels| {
+            pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .take(1280 * 280)
+                .filter(|p| p.iter().all(|c| *c < 10))
+                .count()
+        })
     };
     let shown = await_value(|| {
         assert!(panel.0.try_wait().unwrap().is_none());
@@ -229,21 +228,7 @@ fn main() {
         await_value(|| (frame() > 30000).then_some(()));
         focused("probe1");
     }
-    let outputs = client(Path::new("swaymsg"))
-        .args(["-rt", "get_outputs"])
-        .stdout(Stdio::piped())
-        .output()
-        .unwrap();
-    let outputs: serde_json::Value = serde_json::from_slice(&outputs.stdout).unwrap();
-    let offset = outputs
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["name"] == "HEADLESS-1")
-        .unwrap()["rect"]["x"]
-        .as_i64()
-        .unwrap();
-
+    let offset = output_x(&client);
     let cursor = |x: i64, y: i64| msg(&format!("seat seat0 cursor set {} {y}", offset + x));
     // With a 644px surface centered on the 1280px output the collapse control is at (862,20).
     cursor(862, 20);
@@ -321,4 +306,32 @@ fn pointer(socket: &Path) -> (Connection, ZwlrVirtualPointerV1) {
     let device = manager.create_virtual_pointer(None, &q, ());
     conn.roundtrip().unwrap();
     (conn, device)
+}
+
+fn capture<T>(client: &impl Fn(&Path) -> Command, measure: impl FnOnce(&[u8]) -> T) -> T {
+    let out = client(Path::new("grim"))
+        .args(["-o", "HEADLESS-1", "-t", "ppm", "-"])
+        .stdout(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let pixels = out.stdout.splitn(4, |c| *c == b'\n').nth(3).unwrap();
+    assert_eq!(pixels.len(), 1280 * 720 * 3);
+    measure(pixels)
+}
+fn output_x(client: &impl Fn(&Path) -> Command) -> i64 {
+    let outputs = client(Path::new("swaymsg"))
+        .args(["-rt", "get_outputs"])
+        .stdout(Stdio::piped())
+        .output()
+        .unwrap();
+    let outputs: serde_json::Value = serde_json::from_slice(&outputs.stdout).unwrap();
+    outputs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "HEADLESS-1")
+        .unwrap()["rect"]["x"]
+        .as_i64()
+        .unwrap()
 }

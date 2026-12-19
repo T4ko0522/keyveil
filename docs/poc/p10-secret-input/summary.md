@@ -8,4 +8,4 @@
 
 ## 結論と制約
 
-入力の所有者は要求内の SecretInput に限定し、応答時に take_secret で移す。固定版 Rune の secret.rs によると描画用 TextEdit の複製はフレーム終了時に破棄される。メモリ消去の実測、実クリップボード、実 IME は未検証。 [検証手順と実測](implementation.md)
+入力の所有者は要求内の SecretInput に限定し、応答時に take_secret で移す。固定版 Rune の secret.rs によると描画用 TextEdit の複製はフレーム終了時に破棄される。仮想キーボードで入力中に表示権を失うと、値を返さず終了した。メモリ消去の実測、実クリップボード、実 IME は未検証。 [検証手順と実測](implementation.md)

@@ -7,3 +7,5 @@ keyveil-overlay = { path = "../../crates/overlay" }
 serde_json = "1"
 wayland-client = "0.31.11"
 wayland-protocols-wlr = { version = "0.3.9", features = ["client"] }
+wayland-protocols-misc = { version = "0.3.9", features = ["client"] }
+keyveil-daemon = { path = "../../crates/daemon" }

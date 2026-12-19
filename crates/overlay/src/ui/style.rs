@@ -111,6 +111,16 @@ fn unlock(frame: usize) -> El {
 // Cache the stroke geometry at 100 Hz. The host clock sets the playback speed.
 const SETTLED: usize = 84;
 
+pub(super) fn icon_animating(s: &OverlayState) -> bool {
+    s.theme.animation
+        && s.scene == Scene::Success
+        && if s.had_padlock {
+            unlock_frame(s.elapsed_seconds, true) < OPEN
+        } else {
+            success_frame(s.elapsed_seconds, true) < SETTLED
+        }
+}
+
 fn success_frame(elapsed: f64, animate: bool) -> usize {
     if !animate {
         return SETTLED;

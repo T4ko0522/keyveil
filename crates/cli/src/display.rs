@@ -167,34 +167,27 @@ pub fn show(
                 if matches!(&request,Request::Notification(r) if r.try_recv().is_ok()) {
                     handle.update(|s, _| s.event(keyveil_overlay::Event::Close));
                 }
-                if kind == Kind::AgentSudo
-                    && !requested
-                    && started.elapsed() >= Duration::from_millis(500)
-                {
-                    requested = true;
-                    let reply = feedback.clone();
-                    handle.after_presented(move |s, outcome, _| {
-                        let valid = ui::command_visible(s)
-                            && matches!(outcome, ui::PresentedOutcome::Presented(Some(_)));
-                        let _ = reply.send(valid.then(Instant::now));
-                    });
-                }
                 // The UI thread orders this snapshot with Esc, close and collapse.
                 let (snapshot, rx) = mpsc::channel();
                 handle.update_if(move |s, _| {
-                    let _ = snapshot.send((s.closed, ui::finished(s), !s.collapsed));
+                    let _ = snapshot.send((
+                        s.closed,
+                        ui::finished(s),
+                        !s.collapsed,
+                        ui::command_visible(s),
+                    ));
                     false
                 });
-                let (closed, finished, expanded) = match rx.recv_timeout(Duration::from_millis(350))
-                {
-                    Ok(snapshot) => snapshot,
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                        if waiting && started.elapsed() < Duration::from_secs(5) =>
-                    {
-                        continue;
-                    }
-                    Err(_) => break Reason::Unavailable,
-                };
+                let (closed, finished, expanded, visible) =
+                    match rx.recv_timeout(Duration::from_millis(350)) {
+                        Ok(snapshot) => snapshot,
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                            if waiting && started.elapsed() < Duration::from_secs(5) =>
+                        {
+                            continue;
+                        }
+                        Err(_) => break Reason::Unavailable,
+                    };
                 if dismiss(&mut request, &mut completed, closed, finished) {
                     break Reason::User;
                 }
@@ -204,6 +197,18 @@ pub fn show(
                     if waiting {
                         if started.elapsed() > Duration::from_secs(5) {
                             break Reason::Unavailable;
+                        }
+                        // Startup can outlast the minimum delay. Request presentation
+                        // feedback only after the command has actually been revealed.
+                        if !requested && visible && started.elapsed() >= Duration::from_millis(500)
+                        {
+                            requested = true;
+                            let reply = feedback.clone();
+                            handle.after_presented(move |s, outcome, _| {
+                                let valid = ui::command_visible(s)
+                                    && matches!(outcome, ui::PresentedOutcome::Presented(Some(_)));
+                                let _ = reply.send(valid.then(Instant::now));
+                            });
                         }
                         if let Ok(timestamp) = presented.try_recv() {
                             let Some(time) = timestamp else {

@@ -53,6 +53,7 @@ fn agent_preview(s: &mut OverlayState) {
 
 fn demo(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
     use keyveil_overlay::Event;
+    let now = keyveil_overlay::ui::live_time(s, now);
     if s.closed {
         return keyveil_overlay::ui::poll(s, now, tx);
     }
@@ -127,14 +128,20 @@ fn main() -> Result<(), String> {
     let size = keyveil_overlay::ui::overlay_size(&state.theme);
     let bar = args.next_if(|arg| arg == "--bar").is_some();
     let demo_mode = args.next_if(|arg| arg == "--demo").is_some();
+    let args = args.collect::<Vec<_>>();
+    let scripted = args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--snap" | "--frames" | "--at" | "--start"));
     let fonts = keyveil_overlay::ui::fonts().expect("configured font must be readable");
     rune::App::new(AppSpec::<OverlayState> {
         families: keyveil_overlay::ui::FONT_FAMILIES,
         fonts,
         poll: Some(if demo_mode {
             demo
-        } else {
+        } else if scripted {
             keyveil_overlay::ui::poll
+        } else {
+            keyveil_overlay::ui::poll_live
         }),
         scenes: &[
             ("touch", |s| s.scene = Scene::Touch),
@@ -195,6 +202,16 @@ fn main() -> Result<(), String> {
 mod tests {
     use super::*;
     use keyveil_overlay::{Event, Touch};
+
+    #[test]
+    fn demo_starts_at_touch_even_after_slow_startup() {
+        let mut state = OverlayState::new(Scene::Touch);
+        demo(&mut state, 4., &mut rune::Tx::default());
+        assert_eq!(state.scene, Scene::Touch);
+        assert_eq!(state.touch, Touch::Waiting);
+        demo(&mut state, 6., &mut rune::Tx::default());
+        assert_eq!(state.touch, Touch::Confirmed);
+    }
 
     #[test]
     fn overlay_waits_until_dismissed() {

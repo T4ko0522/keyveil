@@ -57,6 +57,10 @@ pub struct OverlayState {
     pub elapsed_seconds: f64,
     last_tick: f64,
     #[cfg(feature = "rune-ui")]
+    mapped: bool,
+    #[cfg(feature = "rune-ui")]
+    first_poll: Option<f64>,
+    #[cfg(feature = "rune-ui")]
     exit_started: Option<f64>,
     last_scene: Scene,
     had_padlock: bool,
@@ -101,6 +105,10 @@ impl OverlayState {
             countdown: 3,
             elapsed_seconds: 0.,
             last_tick: 0.,
+            #[cfg(feature = "rune-ui")]
+            mapped: false,
+            #[cfg(feature = "rune-ui")]
+            first_poll: None,
             #[cfg(feature = "rune-ui")]
             exit_started: None,
             last_scene: scene,

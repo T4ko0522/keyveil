@@ -169,7 +169,9 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     };
     let heading = s.heading.as_deref().unwrap_or(s.label());
     let model_heading = s.sources.is_some() && s.heading.is_some();
-    let leading = if let Some((harness, provider)) = &s.sources {
+    let leading = if let Some((harness, provider)) = &s.sources
+        && s.scene != Scene::Success
+    {
         brands::logos(harness, provider, body_font)
     } else {
         status_icon(s, accent(s), animate)
@@ -423,10 +425,14 @@ fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
     // Niri may focus an OnDemand layer at map time. Enable it only after mapping.
     overlay.release_keys();
     let handle = overlay.clone();
-    overlay.after_presented(move |state, outcome, _| {
+    overlay.after_presented(move |state, outcome, tx| {
         if outcome.is_presented() && !state.closed {
+            state.mapped = true;
             handle.request_keys();
+        } else if !state.mapped {
+            state.event(Event::Close);
         }
+        tx.wake_after(std::time::Duration::ZERO);
     });
 }
 
@@ -454,7 +460,7 @@ pub fn launch(
         || OverlayState::new(Scene::Touch),
         view,
     );
-    spec.poll = Some(poll);
+    spec.poll = Some(poll_overlay);
     spec.fonts = fonts()?;
     spec.families = FONT_FAMILIES;
     rune::try_run_windows_with_args(Default::default(), [], move |displays| {
@@ -518,6 +524,25 @@ pub fn finished(s: &OverlayState) -> bool {
                 .is_some_and(|start| s.last_tick - start >= EXIT))
 }
 
+fn poll_overlay(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
+    if !s.mapped && !s.closed {
+        return false;
+    }
+    poll_live(s, now, tx)
+}
+
+/// Native windows can spend most of the entry time preparing their first frame.
+/// Scripted snapshots use `poll` directly with an explicit timeline.
+pub fn live_time(s: &mut OverlayState, now: f64) -> f64 {
+    let origin = *s.first_poll.get_or_insert(now);
+    (now - origin).max(0.)
+}
+
+pub fn poll_live(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
+    let now = live_time(s, now);
+    poll(s, now, tx)
+}
+
 pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
     if finished(s) {
         return false;
@@ -538,6 +563,7 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
     }
     let changed = s.scene != s.last_scene;
     let entering = s.theme.animation && s.last_tick < ENTER;
+    let icon_was_animating = icon_animating(s);
     let touching = s.scene == Scene::Touch && s.touch == Touch::Confirmed && s.touch_progress < 1.;
     if s.theme.animation && (changed || touching) {
         tx.animated();
@@ -551,7 +577,7 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
         s.theme.animation && s.scene == Scene::Success && s.elapsed_seconds >= SUCCESS_EXIT;
     let clock = s.scene == Scene::Running || (s.scene == Scene::Countdown && s.sources.is_none());
     if !s.closed {
-        if entering || touching || exiting {
+        if entering || touching || exiting || icon_animating(s) {
             tx.wake_after(std::time::Duration::ZERO);
         } else if clock {
             tx.wake_after(std::time::Duration::from_millis(100));
@@ -564,7 +590,7 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
             tx.wake_after(std::time::Duration::from_secs_f64(wake - s.elapsed_seconds));
         }
     }
-    changed || entering || touching || exiting || clock || s.closed
+    changed || entering || touching || exiting || icon_was_animating || clock || s.closed
 }
 
 #[cfg(test)]
@@ -634,6 +660,65 @@ mod tests {
 #[cfg(test)]
 mod motion_tests {
     use super::*;
+    #[test]
+    fn late_first_poll_still_reveals_the_whole_panel() {
+        for scene in [Scene::Touch, Scene::Agent, Scene::Secret, Scene::Confirm] {
+            let mut s = OverlayState::new(scene);
+            s.command = "test".into();
+            poll_overlay(&mut s, 0., &mut rune::Tx::default());
+            s.mapped = true;
+            poll_overlay(&mut s, 2., &mut rune::Tx::default());
+            assert_eq!(reveal(&s), 0.);
+            assert!(!command_visible(&s));
+            poll_overlay(&mut s, 2.1, &mut rune::Tx::default());
+            assert!((0.1..0.9).contains(&reveal(&s)));
+            poll_overlay(&mut s, 2.35, &mut rune::Tx::default());
+            assert_eq!(reveal(&s), 1.);
+            assert!(command_visible(&s));
+        }
+    }
+
+    #[test]
+    fn closing_before_presentation_does_not_wait_for_mapping() {
+        let mut s = OverlayState::new(Scene::Touch);
+        s.event(Event::Close);
+        poll_overlay(&mut s, 2., &mut rune::Tx::default());
+        poll_overlay(&mut s, 2.3, &mut rune::Tx::default());
+        assert!(finished(&s));
+    }
+
+    #[test]
+    fn success_repaints_through_the_last_icon_frame_then_sleeps() {
+        for scene in [Scene::Running, Scene::Secret] {
+            let mut s = OverlayState::new(scene);
+            poll(&mut s, 0., &mut rune::Tx::default());
+            poll(&mut s, 1., &mut rune::Tx::default());
+            s.scene = Scene::Success;
+            for dt in [0., 0.15, 0.4, 0.55] {
+                let mut tx = rune::Tx::default();
+                assert!(poll(&mut s, 1. + dt, &mut tx));
+                assert!(tx.wakes.iter().any(std::time::Duration::is_zero));
+            }
+            let mut tx = rune::Tx::default();
+            assert!(poll(&mut s, 1.9, &mut tx));
+            assert!(!tx.wakes.iter().any(std::time::Duration::is_zero));
+        }
+    }
+
+    #[test]
+    fn branded_success_shows_check_and_model() {
+        let mut s = OverlayState::new(Scene::Success);
+        s.sources = Some(("Codex".into(), "OpenAI".into()));
+        s.heading = Some("Model".into());
+        s.collapsed = true;
+        let mut rt = rune::Runtime::new(s, view, OVERLAY_SIZE, rune::Env::new(true, 1.));
+        rt.poll = Some(poll);
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("SUCCESS").is_some());
+        assert!(rt.find("agent-model").is_some());
+    }
     #[test]
     fn eased_reveal_and_exit() {
         let mut s = OverlayState::new(Scene::Success);

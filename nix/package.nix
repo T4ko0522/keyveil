@@ -47,6 +47,7 @@ rustPlatform.buildRustPackage {
       ];
   doCheck = false;
   postInstall = ''
+    install -Dm644 crates/overlay/assets/lobe/LICENSE "$out/share/licenses/keyveil/lobe-icons/LICENSE"
     ln -s ${fontPaths.licenses} "$out/share/licenses/keyveil/fonts"
     for bin in "$out/bin/"*; do
       wrapProgram "$bin" \

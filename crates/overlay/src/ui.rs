@@ -1,4 +1,5 @@
 use crate::*;
+mod brands;
 pub use rune::PresentedOutcome;
 use rune::{Color, Cx, El, col, el, row, text};
 const EXPANDED_WIDTH: f32 = 604.;
@@ -29,32 +30,29 @@ pub fn view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
     } else {
         raw_heading.to_string()
     };
+    let leading = if let Some((harness, provider)) = &s.sources {
+        brands::logos(harness, provider)
+    } else {
+        el().size(24., 24.)
+            .child(
+                rune::icon(&FINGERPRINT, 24.)
+                    .key("fingerprint")
+                    .opacity(1. - s.touch_progress)
+                    .pin(Some(0.), Some(0.), None, None),
+            )
+            .child(
+                rune::icon(&CHECK, 24.)
+                    .key("check")
+                    .opacity(s.touch_progress)
+                    .pin(Some(0.), Some(0.), None, None),
+            )
+    };
     let mut header = row()
         .items_center()
         .w_full()
         .gap(12.)
-        .child(
-            el().size(24., 24.)
-                .child(
-                    rune::icon(&FINGERPRINT, 24.)
-                        .key("fingerprint")
-                        .opacity(1. - s.touch_progress)
-                        .pin(Some(0.), Some(0.), None, None),
-                )
-                .child(
-                    rune::icon(&CHECK, 24.)
-                        .key("check")
-                        .opacity(s.touch_progress)
-                        .pin(Some(0.), Some(0.), None, None),
-                ),
-        )
-        .child(text(heading).w(width
-            - if !s.details.is_empty() && !s.collapsed {
-                212.
-            } else {
-                168.
-            }))
-        .child(rune::spacer());
+        .child(leading)
+        .child(text(heading).key("heading").grow(1.).min_w(0.).truncate());
     if !s.details.is_empty() && !s.collapsed {
         header = header.child(button("+", |s| s.details_open = !s.details_open));
     }

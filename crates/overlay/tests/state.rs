@@ -250,6 +250,33 @@ fn default_notch_blocks_underlying_bar_content() {
 
 #[cfg(feature = "rune-ui")]
 #[test]
+fn expanded_agent_shows_two_source_icons_on_one_line() {
+    let mut state = OverlayState::new(Scene::Agent);
+    state.details = "Preview".into();
+    state.details_open = true;
+    state.sources = Some((
+        "Codex".repeat(30).as_str().into(),
+        "OpenAI".repeat(30).as_str().into(),
+    ));
+    state.theme.animation = false;
+    let mut rt = rune::Runtime::new(
+        state,
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    let (left, y) = rt.find("harness-icon").unwrap();
+    let (right, other_y) = rt.find("provider-icon").unwrap();
+    assert!(left < right && right < ui::OVERLAY_SIZE.0 - 40.);
+    assert_eq!(y, other_y);
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
 fn loads_ui_and_code_fonts_in_order() {
     let fonts = ui::fonts().unwrap();
     let expected: Vec<_> = ["KEYVEIL_FONT", "KEYVEIL_CODE_FONT"]
@@ -260,5 +287,84 @@ fn loads_ui_and_code_fonts_in_order() {
     assert_eq!(fonts.len(), expected.len());
     for (font, expected) in fonts.iter().zip(expected) {
         assert!(*font == expected);
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn source_names_stay_hidden_when_details_open() {
+    let mut state = OverlayState::new(Scene::Agent);
+    state.details = "Preview".into();
+    state.sources = Some(("Codex".into(), "OpenAI".into()));
+    state.theme.animation = false;
+    let mut rt = rune::Runtime::new(
+        state,
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    for key in ["codex", "openai"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    assert!(rt.find("harness-name").is_none());
+    assert!(rt.find("provider-name").is_none());
+    let (x, y) = rt.find("+").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    assert!(rt.state.details_open);
+    assert!(rt.find("harness-name").is_none());
+    assert!(rt.find("provider-name").is_none());
+    for _ in 0..2 {
+        let (h, hy) = rt.find("harness-icon").unwrap();
+        let (p, py) = rt.find("provider-icon").unwrap();
+        assert!((hy - 20.).abs() < 1. && (py - 20.).abs() < 1.);
+        let (m, my) = rt.find("heading").unwrap();
+        assert!(h < p && p < m && (my - py).abs() < 1.);
+        let (x, y) = rt.find("^").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn source_logos_preserve_provenance_and_do_not_guess_the_provider() {
+    for (harness, provider, left, right) in [
+        ("claude", "Anthropic", "claudecode", "anthropic"),
+        ("Gemini CLI", "Google", "geminicli", "google"),
+        ("OpenCode", "ollama", "opencode", "ollama"),
+        ("codex", "LM Studio", "codex", "lmstudio"),
+        ("codex", "?", "codex", "provider-icon"),
+    ] {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.details = "Preview".into();
+        state.sources = Some((
+            SourceLabel {
+                name: harness.into(),
+                prefix: "申告 ",
+            },
+            provider.into(),
+        ));
+        state.theme.animation = false;
+        let mut rt = rune::Runtime::new(
+            state,
+            ui::view,
+            ui::OVERLAY_SIZE,
+            rune::Env {
+                system_dark: true,
+                scale: 1.,
+            },
+        );
+        rt.frame(0.);
+        for key in [left, right, "harness-source"] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        assert!(rt.find("openai").is_none());
     }
 }

@@ -26,6 +26,20 @@ pub enum Event {
     WaitEnded,
 }
 #[derive(Debug)]
+pub struct SourceLabel {
+    pub name: String,
+    pub prefix: &'static str,
+}
+impl From<&str> for SourceLabel {
+    fn from(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            prefix: "",
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct OverlayState {
     #[cfg(feature = "rune-ui")]
     pub secret: rune::SecretInput,
@@ -41,6 +55,8 @@ pub struct OverlayState {
     last_tick: f64,
     last_scene: Scene,
     pub details: String,
+    /// Harness and provider display names, including provenance when applicable.
+    pub sources: Option<(SourceLabel, SourceLabel)>,
     pub heading: Option<String>,
     pub details_open: bool,
     pub theme: Theme,
@@ -62,6 +78,7 @@ impl OverlayState {
             last_tick: 0.,
             last_scene: scene,
             details: String::new(),
+            sources: None,
             heading: None,
             details_open: false,
             theme: Theme::default(),

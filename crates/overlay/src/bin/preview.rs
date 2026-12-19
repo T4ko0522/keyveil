@@ -43,6 +43,8 @@ fn main() {
             ("check", |s| s.event(keyveil_overlay::Event::TouchConfirmed)),
             ("agent", |s| {
                 s.scene = Scene::Agent;
+                s.sources = Some(("Codex".into(), "OpenAI".into()));
+                s.heading = Some("GPT-5.5".into());
                 s.details =
                     "/usr/bin/printf  [\"hello\", \"\"]\n/tmp\n模擬要求 · 認証と実行は行いません"
                         .into();
@@ -53,6 +55,8 @@ fn main() {
             }),
             ("confirm", |s| s.scene = Scene::Confirm),
             ("collapsed", |s| {
+                s.sources = Some(("Codex".into(), "OpenAI".into()));
+                s.heading = Some("GPT-5.5".into());
                 s.scene = Scene::Agent;
                 s.collapsed = true;
             }),

@@ -26,7 +26,10 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
             (Source::Inferred, false) => "inferred ",
             _ => "",
         };
-        format!("{prefix}{}", value.escape_debug())
+        keyveil_overlay::SourceLabel {
+            name: value.escape_debug().to_string(),
+            prefix,
+        }
     };
     let harness = label(
         &identity.harness,
@@ -37,7 +40,7 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
         },
     );
     let provider = label(&identity.provider, "?");
-    let mut model = label(
+    let model = label(
         &identity.model,
         if ja {
             "モデル不明"
@@ -45,17 +48,11 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
             "Unknown model"
         },
     );
+    let mut model = format!("{}{}", model.prefix, model.name);
     if model.chars().count() > 24 {
         model = model.chars().take(23).chain(['…']).collect()
     }
-    let icon = match identity.icon() {
-        "codex" => "◈",
-        "claude" => "✳",
-        "gemini" => "✦",
-        "opencode" => "▣",
-        _ => "?",
-    };
-    state.heading = Some(format!("{icon} {model}"));
+    state.heading = Some(model);
     let command = inv
         .sudo_arguments(cache)
         .iter()
@@ -67,8 +64,9 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
     } else {
         "Privileged execution disabled"
     };
+    state.sources = Some((harness, provider));
     state.details = format!(
-        "{disabled}\n{harness} · {provider}\n{}\nsudo {command}\n{:?}",
+        "{disabled}\n{}\nsudo {command}\n{:?}",
         inv.impact.escape_debug(),
         inv.cwd
     );
@@ -251,12 +249,16 @@ mod identity_tests {
         assert!(heading.chars().count() <= 20);
         assert!(heading.contains("model-123"));
         assert!(heading.contains(if state.japanese { "申告" } else { "claimed" }));
-        assert!(
-            state
-                .details
-                .contains("a-very-long-harness-name-that-cannot-fit")
-        );
-        assert!(state.details.contains("provider"));
+        let (harness, provider) = state.sources.unwrap();
+        let prefix = if state.japanese {
+            "申告 "
+        } else {
+            "claimed "
+        };
+        assert_eq!(harness.name, "a-very-long-harness-name-that-cannot-fit");
+        assert_eq!(provider.name, "provider");
+        assert_eq!(harness.prefix, prefix);
+        assert_eq!(provider.prefix, prefix);
         assert!(state.details.contains("\"/bin/echo\" \"\""));
     }
 }

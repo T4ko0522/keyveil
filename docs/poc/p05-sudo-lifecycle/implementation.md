@@ -28,4 +28,6 @@ Niri と YubiKey を使い、一時ディレクトリで同じビルドの `keyv
 
 [Issue #14](https://github.com/T4ko0522/keyveil/issues/14) の原因は、[sudo の PAM 会話処理](https://github.com/sudo-project/sudo/blob/v1.9.17p2/plugins/sudoers/auth/pam.c#L753)が優先する制御端末がなく、[情報メッセージの出力先](https://github.com/sudo-project/sudo/blob/v1.9.17p2/src/conversation.c#L83)が標準出力になっていたこと。
 
-修正後の Keyveil でキャッシュ利用を有効にし、Rust から `sleep 2` を要求。sudo の制御端末と pam-u2f 待機ファイルの open を観測した。標準出力は 0 バイト、標準エラーは 92 バイト。認証は成立せず、終了コードは 1、履歴は unknown。認証成功時の確認は残る。
+修正後の Keyveil でキャッシュ利用を有効にし、Rust から `sleep 2` を要求。sudo の制御端末と pam-u2f 待機ファイルの open を観測した。標準出力は 0 バイト、標準エラーは 92 バイト。認証は成立せず、終了コードは 1、履歴は unknown。
+
+2026-12-20 に [P06 の連続実行](../p06-sudo-cache/implementation.md#専用端末の再利用)で再検証。認証成功時も再利用時も標準出力は 0 バイトで、タッチ案内は混入しなかった。標準エラーは各 161 バイト。長さだけを取得したため内容は未確認。

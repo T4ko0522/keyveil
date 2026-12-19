@@ -21,4 +21,6 @@ app-server の `-c` とユーザー設定を併用する回帰テストを追加
 
 [#14](https://github.com/T4ko0522/keyveil/issues/14) と [#15](https://github.com/T4ko0522/keyveil/issues/15) の原因調査に着手。sudo の認証範囲とコマンド出力の境界を確認する。
 
-専用端末と起動直前の取消確認を実装。CLI の 22 件と Clippy が通過。実機では初回の認証が成立せず、連続成功の確認を保留。
+専用端末と起動直前の取消確認を実装。CLI の 22 件と Clippy が通過。
+
+2026-12-20 実機検証を再開し、[認証案内の分離](../poc/p05-sudo-lifecycle/implementation.md#専用端末での認証案内)と[同じ端末での認証再利用](../poc/p06-sudo-cache/implementation.md#専用端末の再利用)を確認。両要求とも成功した。

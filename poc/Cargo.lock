@@ -450,6 +450,7 @@ name = "keyveil-daemon-poc"
 version = "0.1.0"
 dependencies = [
  "keyveil-daemon",
+ "libc",
  "serde_json",
  "zbus",
 ]

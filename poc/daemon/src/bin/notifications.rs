@@ -1,4 +1,6 @@
-//! Notification integration probe on a private D-Bus with no desktop connection.
+//! Notification probes on private D-Bus, optionally with an isolated headless compositor.
+#[path = "notifications/real.rs"]
+mod real;
 use keyveil_daemon::{Client, Command as Request, Event, State, StatusClient};
 use std::{
     collections::HashMap,
@@ -125,6 +127,10 @@ fn probe(daemon: &Path) -> io::Result<()> {
     let mut bus = Process(
         Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--print-address=1"])
+            .arg(format!(
+                "--address=unix:path={}",
+                root.0.join("bus.sock").display()
+            ))
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?,
@@ -254,8 +260,17 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     let args = env::args_os().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--real") {
+        let paths = args[1..]
+            .iter()
+            .map(fs::canonicalize)
+            .collect::<io::Result<Vec<_>>>()?;
+        return real::probe(&paths);
+    }
     if args.len() != 1 {
-        return Err(io::Error::other("usage: notifications /absolute/keyveild"));
+        return Err(io::Error::other(
+            "usage: notifications [--real] keyveild [sway mako makoctl grim dbus-daemon]",
+        ));
     }
     probe(&fs::canonicalize(&args[0])?)
 }

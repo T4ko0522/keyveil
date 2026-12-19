@@ -134,6 +134,8 @@ dependencies = [
  "keyveil-core",
  "libc",
  "serde",
+ "serde_json",
+ "toml",
  "zeroize",
 ]
 

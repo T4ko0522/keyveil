@@ -1,0 +1,10 @@
+excludes = [".git/**", "**/target/**", "**/node_modules/**", "result/**"]
+
+[formatter.markdown]
+command = "flowmark"
+options = ["--inplace", "--nobackup", "--width", "0"]
+includes = ["*.md", "docs/README.me"]
+
+[formatter.nix]
+command = "nixfmt"
+includes = ["*.nix"]

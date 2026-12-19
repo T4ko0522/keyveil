@@ -17,6 +17,11 @@ static COMMAND_UP: rune::Icon = rune::Icon {
     body: r#"<path d="M4 13L10 7L16 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+fn command_spans(command: &str) -> std::rc::Rc<[rune::Span]> {
+    use rune_kit_core::syntax::{Highlighter, SyntaxTheme};
+    Highlighter::builtin().shared_spans(Some("bash"), command, &SyntaxTheme::neutral(true), 0)
+}
+
 fn command_block(s: &OverlayState) -> (El, f32) {
     // Leave space for the inline control and count non-ASCII as two columns.
     let mut columns = 0;
@@ -30,7 +35,8 @@ fn command_block(s: &OverlayState) -> (El, f32) {
         _ => s.command.clone(),
     };
     let height = if expanded { 144. } else { 48. };
-    let content = text(shown)
+    let spans = command_spans(&shown);
+    let content = rune::rich_shared(shown, spans)
         .font(rune::TextStyle::new(13., 400.).lh(20.).mono())
         .w_full()
         .wrap_anywhere();
@@ -323,4 +329,28 @@ pub fn poll(s: &mut OverlayState, now: f64, _: &mut rune::Tx) -> bool {
     (matches!(s.scene, Scene::Countdown | Scene::Running | Scene::Success)
         || (s.touch == Touch::Confirmed && s.touch_progress < 1.))
         && (!s.closed || s.closed != was_closed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_colors_are_valid_for_full_and_abbreviated_utf8_commands() {
+        for command in [
+            r#"sudo -k -- printf "日本語" """#,
+            "sudo -k -- printf \"日本…",
+        ] {
+            let spans = command_spans(command);
+            assert!(spans.iter().any(|span| span.color.is_some()
+                && command[span.start as usize..span.end as usize].contains('日')));
+            for span in spans.iter() {
+                assert!(
+                    command
+                        .get(span.start as usize..span.end as usize)
+                        .is_some()
+                );
+            }
+        }
+    }
 }

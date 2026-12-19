@@ -175,6 +175,7 @@ version = "0.1.0"
 dependencies = [
  "keyveil-core",
  "rune",
+ "rune-kit-core",
 ]
 
 [[package]]
@@ -418,6 +419,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-headless"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+dependencies = [
+ "rune",
+]
+
+[[package]]
+name = "rune-highlights"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+dependencies = [
+ "js-sys",
+ "procwatch",
+ "rune-core",
+ "rune-unicode",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "rune-host"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
@@ -472,6 +494,20 @@ source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974
 name = "rune-justify"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+
+[[package]]
+name = "rune-kit-core"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+dependencies = [
+ "procwatch",
+ "rune",
+ "rune-core",
+ "rune-headless",
+ "rune-highlights",
+ "rune-motion",
+ "rune-unicode",
+]
 
 [[package]]
 name = "rune-layout"

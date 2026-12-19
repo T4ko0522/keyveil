@@ -30,24 +30,27 @@ fn root_cwds(root: &Path) -> usize {
         .count()
 }
 #[track_caller]
-fn ensure(ok: bool) -> io::Result<()> {
+fn ensure(stage: &str, ok: bool) -> io::Result<()> {
     if ok {
         Ok(())
     } else {
         Err(io::Error::other(format!(
-            "isolated notification assertion at {}",
+            "isolated notification {stage} failed at {}",
             std::panic::Location::caller()
         )))
     }
 }
 #[track_caller]
-fn wait<T>(mut observe: impl FnMut() -> io::Result<Option<T>>) -> io::Result<T> {
+fn wait<T>(stage: &str, mut observe: impl FnMut() -> io::Result<Option<T>>) -> io::Result<T> {
     let started = Instant::now();
     loop {
-        if let Some(value) = observe()? {
+        let observation = observe().map_err(|error| {
+            io::Error::new(error.kind(), format!("notification {stage}: {error}"))
+        })?;
+        if let Some(value) = observation {
             if started.elapsed() >= Duration::from_secs(3) {
                 eprintln!(
-                    "slow observation at {} elapsed_ms={}",
+                    "slow observation {stage} at {} elapsed_ms={}",
                     std::panic::Location::caller(),
                     started.elapsed().as_millis()
                 );
@@ -58,7 +61,7 @@ fn wait<T>(mut observe: impl FnMut() -> io::Result<Option<T>>) -> io::Result<T> 
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!(
-                    "notification probe timeout at {}",
+                    "notification {stage} timeout at {}",
                     std::panic::Location::caller()
                 ),
             ));
@@ -119,7 +122,10 @@ fn capture(grim: &Path, root: &Path, address: &str, display: &Path) -> io::Resul
         .args(["-o", "HEADLESS-1", "-t", "ppm", "-"])
         .stdout(Stdio::piped())
         .output()?;
-    ensure(output.status.success() && output.stdout.len() > 800 * 600 * 3)?;
+    ensure(
+        "screen capture",
+        output.status.success() && output.stdout.len() > 800 * 600 * 3,
+    )?;
     Ok(output.stdout)
 }
 pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
@@ -191,7 +197,7 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
             .process_group(0)
             .spawn()?,
     ));
-    let display = wait(|| {
+    let display = wait("Wayland socket startup", || {
         Ok(fs::read_dir(&root.0)?
             .flatten()
             .find(|entry| {
@@ -205,7 +211,9 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
             .args(["--config", root.0.join("mako.conf").to_str().unwrap()])
             .spawn()?,
     );
-    wait(|| Ok(listed(makoctl, &root.0, address)?.filter(Vec::is_empty)))?;
+    wait("mako startup", || {
+        Ok(listed(makoctl, &root.0, address)?.filter(Vec::is_empty))
+    })?;
     let baseline = capture(grim, &root.0, address, &display)?;
     let daemon = Process(
         command(
@@ -217,7 +225,7 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
         .spawn()?,
     );
     let socket = root.0.join("keyveil/daemon.sock");
-    wait(|| {
+    wait("daemon idle startup", || {
         Ok(socket
             .exists()
             .then(|| {
@@ -233,13 +241,13 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
     let mut notification_ids = Vec::new();
     for reload in [false, true] {
         let held = fs::File::open(&waiting)?;
-        let id = wait(|| {
+        let id = wait("waiting notification listing", || {
             Ok(listed(makoctl, &root.0, address)?
                 .filter(|ids| ids.len() == 1)
                 .map(|ids| ids[0]))
         })?;
         notification_ids.push(id);
-        let pixels = wait(|| {
+        let pixels = wait("waiting notification pixels", || {
             let pixels = capture(grim, &root.0, address, &display)?;
             let count = baseline.iter().zip(&pixels).filter(|(a, b)| a != b).count();
             Ok((count > 1000).then_some(count))
@@ -247,26 +255,40 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
         changed.push(pixels);
         if reload {
             fs::write(&config, &base)?;
-            assert_eq!(
-                Client::connect(&socket)?.send(&Request::Reload)?,
-                Event::Reloaded
-            );
+            ensure(
+                "configuration reload",
+                Client::connect(&socket)?.send(&Request::Reload)? == Event::Reloaded,
+            )?;
         }
         // Closing the held file ends waiting. For reload it remains open until disappearance.
         if !reload {
             drop(held);
         } else {
-            wait(|| Ok(listed(makoctl, &root.0, address)?.filter(Vec::is_empty)))?;
-            wait(|| Ok((capture(grim, &root.0, address, &display)? == baseline).then_some(())))?;
+            wait("reload notification removal", || {
+                Ok(listed(makoctl, &root.0, address)?.filter(Vec::is_empty))
+            })?;
+            wait("reload pixel removal", || {
+                Ok((capture(grim, &root.0, address, &display)? == baseline).then_some(()))
+            })?;
             thread::sleep(Duration::from_millis(1200));
-            ensure(listed(makoctl, &root.0, address)?.is_some_and(|ids| ids.is_empty()))?;
+            ensure(
+                "reload notification remains absent",
+                listed(makoctl, &root.0, address)?.is_some_and(|ids| ids.is_empty()),
+            )?;
             drop(held);
         }
-        wait(|| Ok(listed(makoctl, &root.0, address)?.filter(Vec::is_empty)))?;
-        wait(|| Ok((capture(grim, &root.0, address, &display)? == baseline).then_some(())))?;
+        wait("waiting end notification removal", || {
+            Ok(listed(makoctl, &root.0, address)?.filter(Vec::is_empty))
+        })?;
+        wait("waiting end pixel removal", || {
+            Ok((capture(grim, &root.0, address, &display)? == baseline).then_some(()))
+        })?;
     }
-    ensure(notification_ids[0] != notification_ids[1])?;
-    wait(|| {
+    ensure(
+        "distinct notification IDs",
+        notification_ids[0] != notification_ids[1],
+    )?;
+    wait("notification helper cleanup", || {
         Ok(fs::read_to_string(root.0.join("helper-pids"))
             .ok()
             .filter(|pids| {
@@ -283,13 +305,19 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
     drop(connection);
     drop(bus);
     ensure(
+        "child process cleanup",
         pids.iter()
             .all(|pid| !Path::new(&format!("/proc/{pid}")).exists()),
     )?;
-    wait(|| Ok((root_cwds(&root.0) == 0).then_some(())))?;
+    wait("fixture process cleanup", || {
+        Ok((root_cwds(&root.0) == 0).then_some(()))
+    })?;
     let path = root.0.clone();
     drop(root);
-    ensure(!path.exists() && root_cwds(&path) == 0)?;
+    ensure(
+        "fixture directory cleanup",
+        !path.exists() && root_cwds(&path) == 0,
+    )?;
     println!(
         "real_mako_waiting_visible=true close_removed_pixels=true reload_removed_pixels=true reload_no_resend=true changed_channels={changed:?} children_reaped=true sockets_removed=true"
     );
@@ -298,6 +326,20 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failure_identifies_the_notification_stage() {
+        let error = ensure("reload notification removal", false).unwrap_err();
+        assert!(error.to_string().contains("reload notification removal"));
+    }
+    #[test]
+    fn observation_error_retains_its_kind_and_stage() {
+        let error = wait::<()>("waiting notification listing", || {
+            Err(io::ErrorKind::InvalidData.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("waiting notification listing"));
+    }
     #[test]
     fn only_the_current_fixture_counts_for_cleanup() {
         let root = Path::new("/tmp/keyveil-real-notifications-12");

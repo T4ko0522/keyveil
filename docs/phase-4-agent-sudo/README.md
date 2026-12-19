@@ -38,3 +38,5 @@ app-server の `-c` とユーザー設定を併用する回帰テストを追加
 所有者・グループ変更と削除の表示を追加。[coreutils の誤認 #26](https://github.com/T4ko0522/keyveil/issues/26) を再現し、実行名と実体を照合するよう修正。agent 11 件と CLI 4 件、Clippy が成功した。次はサービス状態の読み取りを検証する。
 
 systemctl の変更予定と取得した現在の状態を区別した。実 system bus でロード済みの dbus.service を読み取り、サービスや認証状態は変更していない。Provider の外部接続は連携元が決まるまで保留する。
+
+[別の仮想端末からの再利用拒否と 5 分の境界](../poc/p06-sudo-cache/implementation.md#呼び出し元の分離)を確認。session の 6 件と Clippy が通過した。

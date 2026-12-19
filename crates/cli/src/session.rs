@@ -29,6 +29,17 @@ fn scope(cache: bool, id: &str, daemon: i32, sid: i32) -> String {
         id.to_owned()
     }
 }
+// Return the validated cache policy. A mismatched peer never reaches the launch handshake.
+fn authorize_scope(key: &str, id: &str, daemon: i32, pid: i32) -> io::Result<bool> {
+    let cache = key.starts_with("cache-");
+    if scope(cache, id, daemon, sid(pid)?) != key {
+        return Err(DENIED.into());
+    }
+    Ok(cache)
+}
+fn accepting(idle: Duration) -> bool {
+    idle < Duration::from_secs(300)
+}
 fn sid(pid: i32) -> io::Result<i32> {
     let sid = unsafe { libc::getsid(pid) };
     if sid < 1 {
@@ -205,10 +216,7 @@ fn execute(
     let mut bytes = [0; 36];
     socket.read_exact(&mut bytes)?;
     let id = std::str::from_utf8(&bytes).map_err(|_| DENIED)?;
-    let cache = key.starts_with("cache-");
-    if scope(cache, id, daemon, sid(pid)?) != key {
-        return Err(DENIED.into());
-    }
+    let cache = authorize_scope(key, id, daemon, pid)?;
     let grant = permit(dir, id)?;
     let (out, err) = streams::receive(&socket)?;
     let inv = invocation(pid)?;
@@ -251,9 +259,7 @@ pub fn serve(dir: &Path, key: &str) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     let cache = key.starts_with("cache-");
     let mut idle = Instant::now();
-    while idle.elapsed() < Duration::from_secs(300)
-        && Path::new(&format!("/proc/{daemon}")).exists()
-    {
+    while accepting(idle.elapsed()) && Path::new(&format!("/proc/{daemon}")).exists() {
         match listener.accept() {
             Ok((socket, _)) => {
                 if peer_pid(&socket).is_err() {
@@ -324,3 +330,6 @@ mod tests {
         assert_ne!(scope(false, "a", 20, 30), scope(false, "b", 20, 30));
     }
 }
+
+#[cfg(test)]
+mod isolation;

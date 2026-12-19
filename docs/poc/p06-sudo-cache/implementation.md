@@ -44,3 +44,7 @@ Niri の一時設定で `agent_sudo.use_auth_cache = true` とし、`keyveil sud
 [P05 の実 sudo](../p05-sudo-lifecycle/implementation.md#専用端末での認証案内) では初回の認証が成立せず、2 件目は起動していない。
 
 2026-12-20 にキャッシュ利用を有効にし、同一の Rust プロセスから別々の `keyveil sudo` で `/run/current-system/sw/bin/sleep 2` を連続実行した。初回だけ YubiKey にタッチした。inotify で pam-u2f 待機ファイルの open を検出したのは初回だけ。sudo の記録で同じ制御端末を使った 2 回の root セッションの開始・終了を確認。履歴はいずれも success、終了コード 0、経過時間は順に 20.897 秒と 7.178 秒だった。
+
+### 呼び出し元の分離
+
+`nix develop -c cargo test --offline -p keyveil-cli --bin keyveil session::isolation` で、非特権の 2 プロセスに setsid と専用 PTY を使わせ、端末番号の違いを確認した。Unix ソケットのピア PID からセッション ID を取得し、一方の再利用キーを他方のピアまたは別の daemon ID で使うと拒否された。未使用時間は 299999 ms で受付可、300000 ms で不可。これは Keyveil の判定で、sudo の認証記録の有効期限は測っていない。

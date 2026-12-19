@@ -264,3 +264,104 @@ mod hold_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn execution(cache: bool) -> Execution {
+        let invocation = Invocation::parse(
+            &["--impact", "test", "--", "/bin/true"].map(String::from),
+            "/tmp".into(),
+        )
+        .unwrap();
+        Execution::new(invocation, cache)
+    }
+
+    #[test]
+    fn polling_without_presentation_never_attempts_startup() {
+        for cache in [false, true] {
+            let mut execution = execution(cache);
+            let mut state = OverlayState::new(Scene::Agent);
+            let permit = state.launch_permit();
+            for elapsed in [0, 500, 5000, 120_000] {
+                assert!(
+                    execution
+                        .poll("presentation-fixture", elapsed, true, &permit)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(!execution.launched());
+                assert!(execution.needs_presentation());
+            }
+            // Polling did not consume the permit or prepare a sudo child.
+            assert!(permit.commit());
+        }
+    }
+
+    #[test]
+    fn holding_on_the_ready_tick_requires_a_new_presentation() {
+        for cache in [false, true] {
+            let mut execution = execution(cache);
+            let origin = Instant::now();
+            let mut state = OverlayState::new(Scene::Countdown);
+            execution.presented(origin, origin).unwrap();
+            // Even at the ready boundary, the visibility check must win.
+            let permit = state.launch_permit();
+            assert!(
+                execution
+                    .poll(
+                        "presentation-fixture",
+                        if cache { 3000 } else { 0 },
+                        false,
+                        &permit
+                    )
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(!execution.launched());
+            assert!(execution.needs_presentation());
+            assert!(permit.commit());
+            // Time passing and becoming expanded cannot replace the missing notification.
+            let permit = state.launch_permit();
+            assert!(
+                execution
+                    .poll("presentation-fixture", 60_000, true, &permit)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(!execution.launched());
+            assert!(execution.needs_presentation());
+            execution
+                .presented(origin + Duration::from_secs(60), origin)
+                .unwrap();
+            assert!(!execution.needs_presentation());
+            assert!(execution.gate.ready(60_000));
+            execution.stop(Reason::User);
+            assert!(
+                execution
+                    .presented(origin + Duration::from_secs(61), origin)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn delayed_first_presentation_starts_a_full_countdown_on_receipt() {
+        let mut execution = execution(true);
+        let origin = Instant::now();
+        execution
+            .presented(origin + Duration::from_secs(60), origin)
+            .unwrap();
+        assert_eq!(execution.gate.remaining_ms(60_000), 3000);
+        assert!(!execution.gate.ready(62_999));
+        assert!(execution.gate.ready(63_000));
+        assert!(
+            execution
+                .presented(origin + Duration::from_secs(61), origin)
+                .is_err()
+        );
+        assert_eq!(execution.gate.remaining_ms(61_000), 2000);
+    }
+}

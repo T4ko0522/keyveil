@@ -1,0 +1,199 @@
+//! One owner serializes presentation, startup, completion and cancellation.
+use crate::sudo::Sudo;
+use keyveil_agent::{ExecutionState, Invocation, LaunchGate};
+use keyveil_core::Outcome;
+use keyveil_history::Reason;
+use keyveil_overlay::{OverlayState, Scene};
+use std::{process::ExitStatus, time::Instant};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Report {
+    pub result: Outcome,
+    pub code: Option<i32>,
+    pub reason: Option<Reason>,
+    pub stopped: bool,
+}
+impl Report {
+    pub fn interrupted(reason: Reason, stopped: bool) -> Self {
+        let result = if !stopped {
+            Outcome::Unknown
+        } else {
+            match reason {
+                Reason::User => Outcome::Cancelled,
+                Reason::Deadline => Outcome::Expired,
+                Reason::LeaseLost => Outcome::Disconnected,
+                _ => Outcome::Failed,
+            }
+        };
+        Self {
+            result,
+            code: None,
+            stopped,
+            reason: Some(reason),
+        }
+    }
+    fn exited(gate: &mut LaunchGate, status: ExitStatus) -> Self {
+        let result = match gate.observe_exit(status).map(|_| gate.execution()) {
+            Ok(ExecutionState::Finished(result)) => result,
+            _ => Outcome::Unknown,
+        };
+        Self {
+            result,
+            code: status.code(),
+            stopped: true,
+            reason: (result == Outcome::Unknown).then_some(Reason::Unverified),
+        }
+    }
+    pub fn status(self) -> u8 {
+        self.code
+            .map(|code| code as u8)
+            .unwrap_or(match self.result {
+                Outcome::Cancelled => 130,
+                Outcome::Expired => 124,
+                _ => 1,
+            })
+    }
+    pub fn display(self, state: &mut OverlayState) {
+        state.scene = match self.result {
+            Outcome::Success => Scene::Success,
+            Outcome::Unknown => Scene::Unknown,
+            _ => Scene::Error,
+        };
+        state.collapsed = self.result == Outcome::Success;
+        if let Some(code) = self.code {
+            let label = if state.japanese {
+                "終了コード"
+            } else {
+                "Exit code"
+            };
+            state.details = format!("{label} {code}\n{}", state.details);
+        }
+    }
+}
+
+pub struct Execution {
+    invocation: Invocation,
+    cache: bool,
+    gate: LaunchGate,
+    child: Option<Sudo>,
+    presented: Option<Instant>,
+}
+impl Execution {
+    pub fn new(invocation: Invocation, cache: bool) -> Self {
+        Self {
+            invocation,
+            cache,
+            gate: LaunchGate::new(cache),
+            child: None,
+            presented: None,
+        }
+    }
+    // Called only on a timestamped presentation for the expanded request.
+    pub fn presented(&mut self, time: Instant, origin: Instant) -> Result<(), Reason> {
+        let ms = time.duration_since(origin).as_millis() as u64;
+        self.gate
+            .presented(Some(ms), ms)
+            .map_err(|_| Reason::Unavailable)?;
+        self.presented = Some(time);
+        Ok(())
+    }
+    pub fn countdown(&self) -> Option<u8> {
+        if !self.cache || self.child.is_some() {
+            return None;
+        }
+        Some(3u8.saturating_sub(self.presented?.elapsed().as_secs() as u8))
+    }
+    pub fn running(&self) -> bool {
+        self.gate.execution() == ExecutionState::Running
+    }
+    pub fn poll(
+        &mut self,
+        id: &str,
+        elapsed: u64,
+        expanded: bool,
+        permit: &keyveil_overlay::LaunchPermit,
+    ) -> Result<Option<Report>, Reason> {
+        if self.gate.ready(elapsed) && (!self.cache || self.countdown() == Some(0)) {
+            if !permit.commit() {
+                return Err(Reason::User);
+            }
+            if !expanded {
+                return Err(Reason::Unavailable);
+            }
+            self.gate
+                .mark_started(elapsed)
+                .map_err(|_| Reason::Unavailable)?;
+            self.child = Some(
+                Sudo::spawn(&self.invocation, self.cache, id).map_err(|_| Reason::Unavailable)?,
+            );
+        }
+        let Some(child) = self.child.as_mut() else {
+            return Ok(None);
+        };
+        if self.gate.execution() == ExecutionState::LaunchRequested && child.started() {
+            self.gate
+                .observe_execution_started()
+                .map_err(|_| Reason::Unavailable)?;
+        }
+        let Some(status) = child.try_wait().map_err(|_| Reason::Unavailable)? else {
+            return Ok(None);
+        };
+        let mut report = Report::exited(&mut self.gate, status);
+        if !child.cancel() {
+            report.stopped = false;
+            report.result = Outcome::Unknown;
+            report.reason = Some(Reason::Unverified);
+        }
+        self.child.take();
+        Ok(Some(report))
+    }
+    pub fn stop(&mut self, reason: Reason) -> Report {
+        self.gate.cancel();
+        let confirmed = self.child.as_mut().is_none_or(Sudo::cancel);
+        if self.child.is_some() {
+            let _ = self.gate.observe_stopped(confirmed);
+        }
+        Report::interrupted(reason, confirmed)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn exit_without_start_keeps_code_and_unknown_result() {
+        for code in [0, 1, 7] {
+            let mut gate = LaunchGate::new(false);
+            gate.presented(Some(5), 5).unwrap();
+            gate.mark_started(5).unwrap();
+            let report = Report::exited(&mut gate, ExitStatus::from_raw(code << 8));
+            assert_eq!(report.result, Outcome::Unknown);
+            assert_eq!(report.code, Some(code));
+            assert_eq!(report.status(), code as u8);
+        }
+    }
+    #[test]
+    fn dismissing_a_result_preserves_the_observation() {
+        let mut gate = LaunchGate::new(false);
+        gate.presented(Some(5), 5).unwrap();
+        gate.mark_started(5).unwrap();
+        gate.observe_execution_started().unwrap();
+        let report = Report::exited(&mut gate, ExitStatus::from_raw(7 << 8));
+        assert_eq!(report.result, Outcome::Failed);
+        assert_eq!(report.status(), 7);
+        assert_eq!(report.reason, None);
+    }
+    #[test]
+    fn unconfirmed_stop_never_claims_cancellation() {
+        assert_eq!(
+            Report::interrupted(Reason::User, false).result,
+            Outcome::Unknown
+        );
+        assert_eq!(Report::interrupted(Reason::User, true).status(), 130);
+        assert_eq!(
+            Report::interrupted(Reason::LeaseLost, true).result,
+            Outcome::Disconnected
+        );
+    }
+}

@@ -1,3 +1,4 @@
+use crate::execution::{Execution, Report};
 use crate::{now_ms, request_id};
 use keyveil_agent::{Identity, IdentityField, Invocation, Source};
 use keyveil_core::{Theme, japanese};
@@ -53,14 +54,12 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
         .map(|a| format!("{a:?}"))
         .collect::<Vec<_>>()
         .join(" ");
-    let disabled = if ja {
-        "特権実行は無効です"
-    } else {
-        "Privileged execution disabled"
-    };
+    if cache {
+        state.scene = Scene::Countdown;
+    }
     state.command = format!("sudo {command}");
     state.sources = Some((harness, provider));
-    state.details = format!("{disabled}\n{}\n{:?}", inv.impact.escape_debug(), inv.cwd);
+    state.details = format!("{}\n{:?}", inv.impact.escape_debug(), inv.cwd);
     state
 }
 pub fn notification(theme: Theme, output: Option<String>) -> u8 {
@@ -72,27 +71,31 @@ pub fn notification(theme: Theme, output: Option<String>) -> u8 {
         let _ = std::io::stdin().read(&mut [0]);
         let _ = tx.send(());
     });
-    match show(request_id(), state, output, Some(rx)) {
-        Reason::User => 0,
+    match show(request_id(), state, output, Request::Notification(rx)).reason {
+        Some(Reason::User) => 0,
         _ => 1,
     }
 }
+pub enum Request {
+    Notification(mpsc::Receiver<()>),
+    Sudo(Box<Execution>),
+}
 pub fn show(
     id: String,
-    state: OverlayState,
+    mut state: OverlayState,
     output: Option<String>,
-    end: Option<mpsc::Receiver<()>>,
-) -> Reason {
+    mut request: Request,
+) -> Report {
     let Some(root) = env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
     else {
-        return Reason::Unavailable;
+        return Report::interrupted(Reason::Unavailable, true);
     };
     let Ok(mut client) = Client::connect(&root.join("keyveil/daemon.sock")) else {
-        return Reason::Unavailable;
+        return Report::interrupted(Reason::Unavailable, true);
     };
-    let kind = if end.is_some() {
+    let kind = if matches!(request, Request::Notification(_)) {
         Kind::Notification
     } else {
         Kind::AgentSudo
@@ -105,10 +108,10 @@ pub fn show(
     };
     loop {
         if now_ms() >= deadline_ms {
-            return Reason::Deadline;
+            return Report::interrupted(Reason::Deadline, true);
         }
-        if end.as_ref().is_some_and(|r| r.try_recv().is_ok()) {
-            return Reason::User;
+        if matches!(&request, Request::Notification(r) if r.try_recv().is_ok()) {
+            return Report::interrupted(Reason::User, true);
         }
         match client.send(&cmd) {
             Ok(Event::Granted { id: owner }) if owner == id => break,
@@ -116,117 +119,173 @@ pub fn show(
                 thread::sleep(Duration::from_millis(50));
                 cmd = Command::Poll
             }
-            Ok(Event::Rejected) => return Reason::Rejected,
-            _ => return Reason::LeaseLost,
+            Ok(Event::Rejected) => return Report::interrupted(Reason::Rejected, true),
+            _ => return Report::interrupted(Reason::LeaseLost, true),
         }
     }
+    let permit = state.launch_permit();
+    let lease_id = id.clone();
     let (done, finished) = mpsc::channel();
+    let (shutdown, disconnected) = mpsc::channel::<()>();
     let result = ui::launch(state, output, move |handle, app| {
         thread::spawn(move || {
-            let (tx, rx) = mpsc::channel();
             let started = Instant::now();
-            let mut feedback = false;
-            let mut flow = DisplayFlow::default();
+            let (feedback, presented) = mpsc::channel();
+            let mut waiting = true;
+            let mut requested = false;
+            let mut completed = None;
+            let mut progress = None;
             let reason = loop {
+                if disconnected
+                    .try_recv()
+                    .is_err_and(|e| e == mpsc::TryRecvError::Disconnected)
+                {
+                    break Reason::Unavailable;
+                }
                 if now_ms() >= deadline_ms {
                     break Reason::Deadline;
-                }
-                if end.as_ref().is_some_and(|r| r.try_recv().is_ok()) {
-                    handle.update(|s, _| s.event(keyveil_overlay::Event::Close));
                 }
                 if !matches!(client.send(&Command::Poll),Ok(Event::Granted{id:ref owner}) if owner==&id)
                 {
                     break Reason::LeaseLost;
                 }
-                let close = tx.clone();
-                handle.update_if(move |s, _| {
-                    if ui::finished(s) {
-                        let _ = close.send(Reason::User);
-                    }
-                    false
-                });
+                if matches!(&request,Request::Notification(r) if r.try_recv().is_ok()) {
+                    handle.update(|s, _| s.event(keyveil_overlay::Event::Close));
+                }
                 if kind == Kind::AgentSudo
-                    && !feedback
+                    && !requested
                     && started.elapsed() >= Duration::from_millis(500)
                 {
-                    feedback = true;
-                    let reply = tx.clone();
+                    requested = true;
+                    let reply = feedback.clone();
                     handle.after_presented(move |s, outcome, _| {
-                        if s.closed {
-                            return;
-                        }
-                        let reason = if !s.collapsed
-                            && matches!(outcome, ui::PresentedOutcome::Presented(Some(_)))
-                        {
-                            Reason::Unverified
-                        } else {
-                            Reason::Unavailable
-                        };
-                        let _ = reply.send(reason);
+                        let valid = ui::command_visible(s)
+                            && matches!(outcome, ui::PresentedOutcome::Presented(Some(_)));
+                        let _ = reply.send(valid.then(Instant::now));
                     });
                 }
-                if let Ok(reason) = rx.recv_timeout(Duration::from_millis(50)) {
-                    if let Some(reason) = flow.observe(reason) {
-                        break reason;
-                    }
-                    handle.update(move |s, _| {
-                        s.scene = Scene::Error;
-                    });
-                }
-                if kind == Kind::AgentSudo
-                    && flow.observed.is_none()
-                    && started.elapsed() > Duration::from_secs(5)
+                // The UI thread orders this snapshot with Esc, close and collapse.
+                let (snapshot, rx) = mpsc::channel();
+                handle.update_if(move |s, _| {
+                    let _ = snapshot.send((s.closed, ui::finished(s), !s.collapsed));
+                    false
+                });
+                let (closed, finished, expanded) = match rx.recv_timeout(Duration::from_millis(350))
                 {
-                    break Reason::Unavailable;
+                    Ok(snapshot) => snapshot,
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                        if waiting && started.elapsed() < Duration::from_secs(5) =>
+                    {
+                        continue;
+                    }
+                    Err(_) => break Reason::Unavailable,
+                };
+                if finished || (closed && kind == Kind::AgentSudo && completed.is_none()) {
+                    break Reason::User;
                 }
+                if let Request::Sudo(exec) = &mut request
+                    && completed.is_none()
+                {
+                    if waiting {
+                        if started.elapsed() > Duration::from_secs(5) {
+                            break Reason::Unavailable;
+                        }
+                        if let Ok(timestamp) = presented.try_recv() {
+                            let Some(time) = timestamp else {
+                                break Reason::Unavailable;
+                            };
+                            if let Err(reason) = exec.presented(time, started) {
+                                break reason;
+                            }
+                            waiting = false;
+                            // Recheck the lease and UI after the presentation callback.
+                            continue;
+                        }
+                    } else {
+                        if now_ms() >= deadline_ms {
+                            break Reason::Deadline;
+                        }
+                        match exec.poll(
+                            &id,
+                            started.elapsed().as_millis() as u64,
+                            expanded,
+                            &permit,
+                        ) {
+                            Err(reason) => break reason,
+                            Ok(Some(report)) => {
+                                completed = Some(report);
+                                handle.update(move |s, _| report.display(s));
+                            }
+                            Ok(None) => {
+                                let active = exec.running();
+                                let seconds = exec.countdown();
+                                if progress != Some((active, seconds)) {
+                                    progress = Some((active, seconds));
+                                    handle.update_if(move |s, _| {
+                                        let scene = if active {
+                                            Scene::Running
+                                        } else if seconds.is_some() {
+                                            Scene::Countdown
+                                        } else {
+                                            Scene::Agent
+                                        };
+                                        let changed = s.scene != scene
+                                            || seconds.is_some_and(|n| s.countdown != n);
+                                        s.scene = scene;
+                                        if active {
+                                            s.collapsed = true;
+                                        }
+                                        if let Some(n) = seconds {
+                                            s.countdown = n
+                                        }
+                                        changed
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                thread::sleep(Duration::from_millis(35));
             };
+            let report = completed.unwrap_or_else(|| match &mut request {
+                Request::Notification(_) => Report::interrupted(reason, true),
+                Request::Sudo(exec) => exec.stop(reason),
+            });
             handle.close();
             app.quit();
-            let _ = done.send((flow.observed.unwrap_or(reason), client, id));
+            let _ = done.send((report, client, id));
         });
     });
-    if result.is_err() {
-        return Reason::Unavailable;
+    drop(shutdown);
+    if kind == Kind::AgentSudo {
+        let _ = std::fs::remove_file(root.join("keyveil").join(format!("{lease_id}.permit")));
     }
-    if let Ok((reason, mut client, id)) = finished.recv_timeout(Duration::from_secs(2)) {
-        let _ = client.send(&Command::Release { id });
-        reason
-    } else {
-        Reason::Unavailable
-    }
-}
-
-#[derive(Default)]
-struct DisplayFlow {
-    observed: Option<Reason>,
-}
-impl DisplayFlow {
-    fn observe(&mut self, event: Reason) -> Option<Reason> {
-        if event == Reason::User {
-            return Some(self.observed.unwrap_or(event));
+    if let Ok((report, mut client, id)) = finished.recv() {
+        if report.stopped {
+            let _ = client.send(&Command::Release { id });
         }
-        self.observed.get_or_insert(event);
-        None
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn dismissing_a_result_preserves_the_observation() {
-        let mut flow = DisplayFlow::default();
-        assert_eq!(flow.observe(Reason::Unavailable), None);
-        assert_eq!(flow.observe(Reason::User), Some(Reason::Unavailable));
-        assert_eq!(
-            DisplayFlow::default().observe(Reason::User),
-            Some(Reason::User)
-        );
+        report
+    } else {
+        Report::interrupted(Reason::Unavailable, result.is_err())
     }
 }
 
 #[cfg(test)]
 mod identity_tests {
     use super::*;
+    #[test]
+    fn cache_countdown_is_visible_on_first_frame() {
+        let inv = Invocation::parse(
+            &["--impact", "test", "--", "/bin/true"].map(String::from),
+            "/tmp".into(),
+        )
+        .unwrap();
+        let identity = keyveil_agent::identify(&[], None, None, None);
+        let state = agent(&inv, &identity, true, Theme::default());
+        assert_eq!(state.scene, Scene::Countdown);
+        assert_eq!(state.details, "test\n\"/tmp\"");
+        assert!(!state.command.contains("-k"));
+    }
     #[test]
     fn inferred_names_are_displayed_without_provenance_labels() {
         let inv = Invocation::parse(

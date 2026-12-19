@@ -1,3 +1,5 @@
+#[path = "keyveild/sudo_guard.rs"]
+mod sudo_guard;
 use keyveil_core::{Config, Diagnostic, Level, diagnose};
 use keyveil_daemon::{Command, Event, Manager, TouchEvent, WaitingFile, read_frame};
 use std::{
@@ -92,11 +94,16 @@ fn serve(
     let mut reader = BufReader::new(stream.try_clone()?);
     let started = Instant::now();
     let mut previous = Event::Idle;
+    let mut sudo_guard = sudo_guard::SudoGuard::default();
     loop {
         let bytes = read_frame(&mut reader)?;
         let command: Command = serde_json::from_slice(&bytes)?;
         let release = matches!(command, Command::Release { .. });
-        let event = manager.lock().unwrap().command(owner, command, now());
+        let event = manager
+            .lock()
+            .unwrap()
+            .command(owner, command.clone(), now());
+        sudo_guard.observe(&command, &event)?;
         if let Some(diagnostic) = transition_log(&previous, &event, release) {
             diagnose(
                 level,

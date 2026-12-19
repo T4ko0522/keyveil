@@ -200,10 +200,19 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     .truncate(),
             ),
         );
-    if model_heading && s.scene == Scene::Error {
+    if model_heading && s.scene != Scene::Agent {
+        let status = match s.scene {
+            Scene::Countdown => format!("{} {}s", s.label(), s.countdown),
+            Scene::Running => format!("{} {:.1}s", s.label(), s.elapsed_seconds),
+            _ => s.label().to_owned(),
+        };
         header = header.child(
-            text(s.label())
-                .key("agent-failure")
+            text(status)
+                .key(if s.scene == Scene::Error {
+                    "agent-failure"
+                } else {
+                    "agent-status"
+                })
                 .color(accent(s))
                 .font(body_font),
         );
@@ -316,14 +325,14 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     .transition_motion(enter, rune::Anim::INSTANT),
             );
         }
-        if s.scene == Scene::Running {
+        if !model_heading && s.scene == Scene::Running {
             body = body.child(
                 text(format!("{:.1}s", s.elapsed_seconds))
                     .font(body_font)
                     .color(fg),
             );
         }
-        if s.scene == Scene::Countdown {
+        if !model_heading && s.scene == Scene::Countdown {
             body = body.child(text(format!("{}", s.countdown)).font(body_font).color(fg));
         }
         if s.scene == Scene::Secret {
@@ -398,7 +407,7 @@ pub fn overlay_spec(scene: Scene, theme: &Theme) -> rune::OverlaySpec<OverlaySta
             // Prepare the surface before show so Rune can apply release_keys before mapping.
             prewarm: true,
             keys: match scene {
-                Scene::Touch | Scene::Agent | Scene::Secret | Scene::Confirm => {
+                Scene::Touch | Scene::Agent | Scene::Countdown | Scene::Secret | Scene::Confirm => {
                     rune::KeyPolicy::OnDemand
                 }
                 _ => rune::KeyPolicy::None,
@@ -435,6 +444,8 @@ pub fn launch(
     output: Option<String>,
     on_ready: impl FnOnce(rune::OverlayHandle<OverlayState>, rune::AppHandle<OverlayState>) + 'static,
 ) -> Result<(), String> {
+    // The CLI must persist the result and return the observed exit status after quit.
+    rune::orderly_exit();
     let mut spec = rune::AppSpec::new(
         "Keyveil",
         overlay_size(&state.theme),
@@ -490,6 +501,13 @@ pub fn fonts() -> Result<&'static [&'static [u8]], String> {
     }
     Ok(fonts.leak())
 }
+pub fn command_visible(s: &OverlayState) -> bool {
+    !s.closed
+        && !s.collapsed
+        && !s.command.is_empty()
+        && (!s.theme.animation || s.last_tick >= ENTER)
+}
+
 pub fn finished(s: &OverlayState) -> bool {
     s.closed
         && (!s.theme.animation
@@ -521,17 +539,37 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
         s.last_tick = now;
     }
     s.tick(now);
-    let timed = matches!(s.scene, Scene::Countdown | Scene::Running | Scene::Success);
-    if !s.closed && (entering || touching || timed) {
-        tx.wake_after(std::time::Duration::ZERO);
+    let clock = s.scene == Scene::Running || (s.scene == Scene::Countdown && s.sources.is_none());
+    if !s.closed {
+        if entering || touching {
+            tx.wake_after(std::time::Duration::ZERO);
+        } else if clock {
+            tx.wake_after(std::time::Duration::from_millis(100));
+        } else if s.scene == Scene::Success {
+            tx.wake_after(std::time::Duration::from_secs_f64(
+                (1.5 - s.elapsed_seconds).max(0.),
+            ));
+        }
     }
-    changed || entering || touching || timed
+    changed || entering || touching || clock || s.closed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn command_requires_complete_reveal_and_expanded_content() {
+        let mut s = OverlayState::new(Scene::Agent);
+        s.theme.animation = true;
+        s.command = "sudo test".into();
+        s.tick(ENTER - 0.001);
+        assert!(!command_visible(&s));
+        s.tick(ENTER);
+        assert!(command_visible(&s));
+        s.event(Event::ToggleCollapse);
+        assert!(!command_visible(&s));
+    }
     #[test]
     fn output_matches_connector_and_falls_back_to_compositor() {
         let id = rune::DisplayId::from_raw(7);

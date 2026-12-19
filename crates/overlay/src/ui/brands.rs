@@ -56,7 +56,6 @@ fn source(
 ) -> El {
     let mark = match logo {
         Some(logo) => icon(logo, 21.).color(Color::WHITE).key(logo.name),
-        None if key == "provider" && label.prefix.is_empty() => text(label.name.clone()).font(font),
         None => el().size(21., 21.).center().child(text("?").font(font)),
     };
     let mut item = row().items_center().gap(4.).child(

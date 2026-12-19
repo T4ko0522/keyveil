@@ -1,8 +1,10 @@
 mod display;
+mod execution;
 mod history;
+mod sudo;
 use keyveil_agent::{Invocation, identify_current};
-use keyveil_core::{Config, Outcome, japanese, xdg_dir};
-use keyveil_history::{History, Observation, Reason, Record};
+use keyveil_core::{Config, japanese, xdg_dir};
+use keyveil_history::{History, Observation, Record};
 use std::{
     env, io,
     process::{Command, ExitCode},
@@ -48,36 +50,29 @@ fn run() -> io::Result<u8> {
             let inv = Invocation::parse(rest, env::current_dir()?)
                 .map_err(|_| io::ErrorKind::InvalidInput)?;
             let identity = identify_current(&inv);
-            let id = request_id();
+            let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?
+                .trim()
+                .to_owned();
             let start = Instant::now();
             let cache = config.agent_sudo.use_auth_cache;
             let mut row = Record::received(&id, now_ms() / 1000, &inv, identity, cache);
             store.record(row.clone())?;
             let state = display::agent(&inv, &row.identity, cache, config.theme);
-            let reason = display::show(id, state, config.overlay.output, None);
-            let result = match reason {
-                Reason::User => Outcome::Cancelled,
-                Reason::LeaseLost => Outcome::Disconnected,
-                Reason::Deadline => Outcome::Expired,
-                _ => Outcome::Failed,
-            };
+            let report = display::show(
+                id,
+                state,
+                config.overlay.output,
+                display::Request::Sudo(Box::new(execution::Execution::new(inv, cache))),
+            );
             row.timestamp = now_ms() / 1000;
             row.event = Observation::Finished {
-                result,
+                result: report.result,
                 elapsed_ms: start.elapsed().as_millis() as u64,
-                exit_code: None,
-                reason: Some(reason),
+                exit_code: report.code,
+                reason: report.reason,
             };
             store.record(row)?;
-            eprintln!(
-                "{}",
-                if japanese() {
-                    "Keyveil はコマンドを起動しませんでした。特権実行は検証完了まで無効です。"
-                } else {
-                    "Command not started. Privileged execution is disabled pending verification."
-                }
-            );
-            Ok(1)
+            Ok(report.status())
         }
         _ => Err(io::ErrorKind::InvalidInput.into()),
     }

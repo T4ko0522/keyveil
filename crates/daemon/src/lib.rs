@@ -13,7 +13,7 @@ pub enum Kind {
     Notification,
     Interaction,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
     Request {
         id: String,

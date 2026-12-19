@@ -41,6 +41,7 @@ impl From<&str> for SourceLabel {
 
 #[derive(Debug)]
 pub struct OverlayState {
+    permit: Option<LaunchPermit>,
     #[cfg(feature = "rune-ui")]
     pub secret: rune::SecretInput,
     pub scene: Scene,
@@ -65,9 +66,27 @@ pub struct OverlayState {
     pub heading: Option<String>,
     pub theme: Theme,
 }
+/// Shared linearization point for user cancellation and a single launch.
+#[derive(Debug, Clone)]
+pub struct LaunchPermit(std::sync::Arc<std::sync::atomic::AtomicBool>);
+impl LaunchPermit {
+    pub fn commit(&self) -> bool {
+        self.0.swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+}
 impl OverlayState {
+    pub fn launch_permit(&mut self) -> LaunchPermit {
+        self.permit
+            .get_or_insert_with(|| {
+                LaunchPermit(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                    !self.closed && !self.collapsed,
+                )))
+            })
+            .clone()
+    }
     pub fn new(scene: Scene) -> Self {
         Self {
+            permit: None,
             scene,
             #[cfg(feature = "rune-ui")]
             secret: rune::SecretInput::empty(),
@@ -93,6 +112,12 @@ impl OverlayState {
         }
     }
     pub fn event(&mut self, event: Event) {
+        if (matches!(event, Event::Close | Event::ToggleCollapse)
+            || (matches!(event, Event::Escape) && self.focused))
+            && let Some(permit) = &self.permit
+        {
+            permit.0.store(false, std::sync::atomic::Ordering::Release);
+        }
         #[cfg(feature = "rune-ui")]
         if matches!(event, Event::ToggleCollapse | Event::Close)
             || (matches!(event, Event::Escape) && self.focused)
@@ -133,7 +158,7 @@ impl OverlayState {
                 1.
             };
         }
-        if self.scene == Scene::Countdown {
+        if self.scene == Scene::Countdown && self.sources.is_none() {
             self.countdown = (3. - self.elapsed_seconds).ceil().max(0.) as u8;
         }
         if self.scene == Scene::Success && self.elapsed_seconds >= 1.5 {
@@ -199,3 +224,25 @@ impl PresentationGate {
 }
 
 pub use keyveil_core::Theme;
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+    #[test]
+    fn close_or_collapse_revokes_pending_launch() {
+        for event in [Event::Close, Event::Escape, Event::ToggleCollapse] {
+            let mut s = OverlayState::new(Scene::Agent);
+            s.focused = true;
+            let permit = s.launch_permit();
+            s.event(event);
+            assert!(!permit.commit());
+        }
+    }
+    #[test]
+    fn launch_can_only_be_committed_once() {
+        let mut state = OverlayState::new(Scene::Countdown);
+        let permit = state.launch_permit();
+        assert!(permit.commit());
+        assert!(!permit.commit());
+    }
+}

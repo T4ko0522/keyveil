@@ -24,3 +24,5 @@ app-server の `-c` とユーザー設定を併用する回帰テストを追加
 専用端末と起動直前の取消確認を実装。CLI の 22 件と Clippy が通過。
 
 2026-12-20 実機検証を再開し、[認証案内の分離](../poc/p05-sudo-lifecycle/implementation.md#専用端末での認証案内)と[同じ端末での認証再利用](../poc/p06-sudo-cache/implementation.md#専用端末の再利用)を確認。両要求とも成功した。
+
+実 sudo 成功時の[標準エラー 161 バイトを再調査](../poc/p05-sudo-lifecycle/implementation.md#標準エラーの再調査)。4 回とも再現せず、出力処理は変更していない。

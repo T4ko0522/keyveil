@@ -192,3 +192,14 @@ fn long_heading_preserves_close_button_in_viewport() {
     assert!(x > 500. && x < 620.);
     assert!(y < 80.);
 }
+
+#[test]
+fn confirmed_touch_no_longer_prompts_for_another_touch() {
+    let mut state = OverlayState::new(Scene::Touch);
+    state.event(Event::TouchConfirmed);
+    assert_eq!(state.label(), "タッチを確認");
+    state.japanese = false;
+    assert_eq!(state.label(), "Touch detected");
+    state.event(Event::WaitEnded);
+    assert_eq!(state.label(), "Touch detected");
+}

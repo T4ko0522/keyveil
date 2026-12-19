@@ -82,7 +82,7 @@ impl OverlayState {
             Event::Escape if self.focused => self.closed = true,
             Event::Close => self.closed = true,
             Event::TouchConfirmed => self.touch = Touch::Confirmed,
-            Event::WaitEnded => self.touch = Touch::Unknown,
+            Event::WaitEnded if self.touch == Touch::Waiting => self.touch = Touch::Unknown,
             _ => (),
         }
     }
@@ -111,6 +111,8 @@ impl OverlayState {
     }
     pub fn label(&self) -> &'static str {
         match (self.scene, self.japanese) {
+            (Scene::Touch, true) if self.touch == Touch::Confirmed => "タッチを確認",
+            (Scene::Touch, false) if self.touch == Touch::Confirmed => "Touch detected",
             (Scene::Touch, true) => "キーにタッチ",
             (Scene::Touch, false) => "Touch your security key",
             (Scene::Agent, true) => "エージェント不明 · モデル不明",

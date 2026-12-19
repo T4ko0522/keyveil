@@ -23,3 +23,9 @@ Niri と YubiKey を使い、一時ディレクトリで同じビルドの `keyv
 - `timeout 2 /run/current-system/sw/bin/sleep 5` は認証が成立せず、開始を観測しなかった。CLI は 1、履歴は unknown。再検証では一時設定でキャッシュ利用を有効にし、YubiKey 認証後に sudo セッションの開始と約 2 秒後の終了を確認。CLI は 124、履歴は failed、終了コード 124。
 
 次は認証拒否とコマンド失敗を区別できる観測方法、別の cgroup に移る子孫の扱いを検証する。
+
+### 専用端末での認証案内
+
+[Issue #14](https://github.com/T4ko0522/keyveil/issues/14) の原因は、[sudo の PAM 会話処理](https://github.com/sudo-project/sudo/blob/v1.9.17p2/plugins/sudoers/auth/pam.c#L753)が優先する制御端末がなく、[情報メッセージの出力先](https://github.com/sudo-project/sudo/blob/v1.9.17p2/src/conversation.c#L83)が標準出力になっていたこと。
+
+修正後の Keyveil でキャッシュ利用を有効にし、Rust から `sleep 2` を要求。sudo の制御端末と pam-u2f 待機ファイルの open を観測した。標準出力は 0 バイト、標準エラーは 92 バイト。認証は成立せず、終了コードは 1、履歴は unknown。認証成功時の確認は残る。

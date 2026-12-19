@@ -1,7 +1,10 @@
 mod display;
 mod execution;
 mod history;
+mod session;
+mod streams;
 mod sudo;
+mod terminal;
 use keyveil_agent::{Invocation, identify_current};
 use keyveil_core::{Config, japanese, xdg_dir};
 use keyveil_history::{History, Observation, Record};
@@ -25,6 +28,12 @@ fn run() -> io::Result<u8> {
         .map(|s| s.into_string().map_err(|_| io::ErrorKind::InvalidInput))
         .collect::<Result<Vec<_>, _>>()?;
     let (cmd, rest) = args.split_first().ok_or(io::ErrorKind::InvalidInput)?;
+    if cmd == "sudo-session"
+        && let [dir, key] = rest
+    {
+        session::serve(std::path::Path::new(dir), key)?;
+        return Ok(0);
+    }
     if cmd == "claude-hook" && rest.is_empty() {
         keyveil_agent::claude_hook::run();
         return Ok(0);

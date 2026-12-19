@@ -155,6 +155,8 @@ dependencies = [
  "keyveil-daemon",
  "keyveil-history",
  "keyveil-overlay",
+ "libc",
+ "rustix",
  "serde_json",
  "tempfile",
 ]

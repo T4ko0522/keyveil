@@ -114,18 +114,19 @@ impl Execution {
         permit: &keyveil_overlay::LaunchPermit,
     ) -> Result<Option<Report>, Reason> {
         if self.gate.ready(elapsed) && (!self.cache || self.countdown() == Some(0)) {
-            if !permit.commit() {
-                return Err(Reason::User);
-            }
             if !expanded {
                 return Err(Reason::Unavailable);
+            }
+            let child = self.child.insert(
+                Sudo::prepare(&self.invocation, self.cache, id).map_err(|_| Reason::Unavailable)?,
+            );
+            if !permit.commit() {
+                return Err(Reason::User);
             }
             self.gate
                 .mark_started(elapsed)
                 .map_err(|_| Reason::Unavailable)?;
-            self.child = Some(
-                Sudo::spawn(&self.invocation, self.cache, id).map_err(|_| Reason::Unavailable)?,
-            );
+            child.launch().map_err(|_| Reason::Unavailable)?;
         }
         let Some(child) = self.child.as_mut() else {
             return Ok(None);

@@ -18,3 +18,7 @@ app-server の `-c` とユーザー設定を併用する回帰テストを追加
 [長い接続先名の表示崩れ](https://github.com/T4ko0522/keyveil/issues/13)も修正。CLI ・ daemon ・ overlay の対象テスト 84 件と Clippy が通過。
 
 認証後のコマンド失敗と終了コードの返却を確認。連続実行での[再認証](https://github.com/T4ko0522/keyveil/issues/15)と[タッチ案内の標準出力への混入](https://github.com/T4ko0522/keyveil/issues/14)を記録した。
+
+[#14](https://github.com/T4ko0522/keyveil/issues/14) と [#15](https://github.com/T4ko0522/keyveil/issues/15) の原因調査に着手。sudo の認証範囲とコマンド出力の境界を確認する。
+
+専用端末と起動直前の取消確認を実装。CLI の 22 件と Clippy が通過。実機では初回の認証が成立せず、連続成功の確認を保留。

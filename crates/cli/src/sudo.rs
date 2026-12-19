@@ -1,23 +1,26 @@
-//! Per-request transient service. No command is launched before the caller's display gate.
+//! Track the active request within its terminal service.
 use keyveil_agent::Invocation;
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
+    os::unix::{net::UnixStream, process::ExitStatusExt},
     path::Path,
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-const RUN: &str = "/run/current-system/sw/bin/systemd-run";
 const CTL: &str = "/run/current-system/sw/bin/systemctl";
 
 pub struct Sudo {
-    child: Child,
+    socket: UnixStream,
+    status: [u8; 4],
+    received: usize,
     unit: String,
     command: Vec<u8>,
     observed: bool,
     stopped: bool,
-    pids: Option<std::path::PathBuf>,
+    pids: std::path::PathBuf,
     permit: std::path::PathBuf,
 }
 
@@ -49,119 +52,33 @@ fn matches_process(
         })
         && cmdline == expected
 }
-fn arguments(inv: &Invocation, cache: bool, unit: &str, permit: &str) -> Vec<String> {
-    let mut args = [
-        "--user",
-        "--quiet",
-        "--collect",
-        "--wait",
-        "--pipe",
-        "--service-type=exec",
-        "--same-dir",
-        "--expand-environment=no",
-        "--description=Keyveil",
-        "--property=RuntimeMaxSec=120s",
-        "--property=TimeoutStopSec=2s",
-        "--property=KillMode=control-group",
-        "--setenv=SUDO_ASKPASS=/run/current-system/sw/bin/false",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    args.push(format!("--unit={unit}"));
-    args.push(format!("--property=ConditionPathExists={permit}"));
-    args.push(format!(
-        "--property=ConditionPathExists=/proc/{}",
-        std::process::id()
-    ));
-    args.extend(["--".into(), "/run/wrappers/bin/sudo".into()]);
-    args.extend(inv.sudo_arguments(cache));
-    args
-}
 
 impl Sudo {
-    pub fn spawn(inv: &Invocation, cache: bool, id: &str) -> io::Result<Self> {
-        if id.len() != 36
-            || !id.bytes().enumerate().all(|(i, b)| {
-                if [8, 13, 18, 23].contains(&i) {
-                    b == b'-'
-                } else {
-                    b.is_ascii_hexdigit()
-                }
-            })
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid request id",
-            ));
-        }
-        let status = fs::read_to_string("/proc/self/status")?;
-        if status
-            .lines()
-            .find(|s| s.starts_with("Uid:"))
-            .and_then(|s| s.split_whitespace().nth(2))
-            == Some("0")
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Keyveil must run as a regular user",
-            ));
-        }
-        let unit = format!("keyveil-sudo-{id}.service");
+    pub fn prepare(inv: &Invocation, cache: bool, id: &str) -> io::Result<Self> {
         let root = std::env::var("XDG_RUNTIME_DIR").map_err(|_| io::ErrorKind::InvalidInput)?;
-        let permit = format!("{root}/keyveil/{id}.permit");
-        if !Path::new(&permit).is_file() || permit.contains(['%', '\n', '\r', '\\']) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        let child = Command::new(RUN)
-            .args(arguments(inv, cache, &unit, &permit))
-            .current_dir(&inv.cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .spawn()?;
+        let dir = Path::new(&root).join("keyveil");
+        let permit = crate::session::permit(&dir, id)?;
+        let (socket, unit, pids) = crate::session::connect(cache, id, &dir)?;
         Ok(Self {
-            child,
+            socket,
+            status: [0; 4],
+            received: 0,
             unit,
             command: command_bytes(inv),
             observed: false,
             stopped: false,
-            pids: None,
-            permit: permit.into(),
+            pids,
+            permit,
         })
+    }
+    pub fn launch(&mut self) -> io::Result<()> {
+        crate::session::launch(&mut self.socket)
     }
     pub fn started(&mut self) -> bool {
         if self.observed {
             return true;
         }
-        if self.pids.is_none() {
-            let Ok(output) = Command::new(CTL)
-                .args([
-                    "--user",
-                    "show",
-                    "--value",
-                    "--property=ControlGroup",
-                    &self.unit,
-                ])
-                .stderr(Stdio::null())
-                .output()
-            else {
-                return false;
-            };
-            if !output.status.success() {
-                return false;
-            }
-            let group = String::from_utf8_lossy(&output.stdout);
-            let group = group.trim();
-            if !group.starts_with('/') || group.split('/').any(|s| s == "..") {
-                return false;
-            }
-            self.pids = Some(
-                Path::new("/sys/fs/cgroup")
-                    .join(group.trim_start_matches('/'))
-                    .join("cgroup.procs"),
-            );
-        }
-        let Ok(pids) = fs::read_to_string(self.pids.as_ref().unwrap()) else {
+        let Ok(pids) = fs::read_to_string(&self.pids) else {
             return false;
         };
         for pid in pids.lines().filter_map(|s| s.parse::<u32>().ok()) {
@@ -184,8 +101,19 @@ impl Sudo {
         false
     }
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        let status = self.child.try_wait()?;
-        Ok(status)
+        match self.socket.read(&mut self.status[self.received..]) {
+            Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => {
+                self.received += n;
+                if self.received < 4 {
+                    return Ok(None);
+                }
+                self.stopped = true;
+                Ok(Some(ExitStatus::from_raw(i32::from_ne_bytes(self.status))))
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(e),
+        }
     }
     fn empty(&self) -> bool {
         let Ok(output) = Command::new(CTL)
@@ -237,10 +165,7 @@ impl Sudo {
             return true;
         }
         let _ = fs::remove_file(&self.permit);
-        if self.try_wait().ok().flatten().is_some() && self.empty() {
-            self.stopped = true;
-            return true;
-        }
+        let _ = self.socket.shutdown(std::net::Shutdown::Both);
         let until = Instant::now() + Duration::from_secs(4);
         loop {
             let _ = Command::new(CTL)
@@ -249,9 +174,7 @@ impl Sudo {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
-            // The runner must have finished registering its unit before absence is conclusive.
-            let exited = self.try_wait().ok().flatten().is_some();
-            if exited && self.empty() {
+            if self.empty() {
                 self.stopped = true;
                 return true;
             }
@@ -260,15 +183,6 @@ impl Sudo {
             }
             thread::sleep(Duration::from_millis(25));
         }
-        // Reap a stuck systemd-run and repeat stop to cover registration in flight.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = Command::new(CTL)
-            .args(["--user", "stop", &self.unit])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
         false
     }
 }
@@ -288,27 +202,6 @@ mod tests {
             "/tmp".into(),
         )
         .unwrap()
-    }
-    #[test]
-    fn literal_arguments_and_cache_policy_reach_sudo() {
-        let inv = invocation();
-        for cache in [false, true] {
-            let args = arguments(&inv, cache, "keyveil-test.service", "/tmp/test.permit");
-            assert!(
-                args.iter()
-                    .any(|s| s == "--property=ConditionPathExists=/tmp/test.permit")
-            );
-            let target = args
-                .iter()
-                .position(|a| a == "/run/wrappers/bin/sudo")
-                .unwrap();
-            assert_eq!(&args[target + 1..], inv.sudo_arguments(cache));
-            assert!(args.iter().any(|a| a == "--expand-environment=no"));
-            assert!(
-                args.iter()
-                    .any(|a| a == "--property=KillMode=control-group")
-            );
-        }
     }
     #[test]
     fn start_requires_root_exact_request_cgroup_and_literal_command() {

@@ -36,3 +36,9 @@ Niri の一時設定で `agent_sudo.use_auth_cache = true` とし、`keyveil sud
 同じ一時設定で [P05 の timeout](../p05-sudo-lifecycle/implementation.md) の終了直後に Rust から別の `keyveil sudo` で `/run/current-system/sw/bin/sleep 2` を起動した。両方の履歴でキャッシュ利用が有効。両方で FIDO のタッチ案内が標準出力に出た。2 件目は成功し、CLI と履歴の終了コードは 0。
 
 非特権の一時サービスを同じ起動条件で 2 回作ると、制御端末はなく、親 PID は同じでセッション ID が異なった。[sudo 1.9.17p2 の判定](https://github.com/sudo-project/sudo/blob/v1.9.17p2/plugins/sudoers/timestamp.c#L887-L892)は global 以外でセッションが異なる記録を無効とする。実際の認証記録は読み取っておらず、再認証の原因は未確定。
+
+### 専用端末の再利用
+
+[Issue #15](https://github.com/T4ko0522/keyveil/issues/15) に対し、専用端末を保持する user service を導入。実装と同じ端末取得処理を使った非特権の Rust 検証で、同じサービスから順に起動した 2 プロセスの親 PID、セッション ID、制御端末番号の一致を確認した。
+
+[P05 の実 sudo](../p05-sudo-lifecycle/implementation.md#専用端末での認証案内) では初回の認証が成立せず、2 件目は起動していない。次は初回だけタッチし、2 件目の待機ファイルの open と実行結果を確認する。

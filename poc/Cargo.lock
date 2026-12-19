@@ -125,6 +125,8 @@ name = "keyveil-agent-poc"
 version = "0.1.0"
 dependencies = [
  "keyveil-agent",
+ "keyveil-daemon",
+ "keyveil-overlay",
 ]
 
 [[package]]

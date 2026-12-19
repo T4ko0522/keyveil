@@ -1,8 +1,7 @@
 # P04　表示完了と起動順序の検証
 
-1. 要求 ID と表示世代を記録し、after_presented とダミー起動の順を比較する。
-2. フレーム置換、古い通知、取消、出力切断、時刻なし、破棄、期限切れ、表示権喪失を再現する。
+`cargo test --manifest-path poc/Cargo.toml -p keyveil-poc-overlay` の `presentation_has_one_owner_and_requires_timestamp` で別要求、古い世代、時刻なし、重複承認を拒否することを確認した。本実装の state テストでは revoke 後の通知も拒否した。
 
-## 環境と実測
+Rune の OverlayHandle::after_presented を launcher の呼び出し元へ提供する。CLI は表示権を poll し、ハンドル取得から 500 ms 後に通知を要求する。この待ち時間ではアニメーションの終了を保証できない。ヘッドレス描画を実表示の承認には使わず、特権起動を無効に保つ。
 
-未計測。 [合格条件](summary.md)
+`nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test presentation` で 2 件成功。表示権、模擬提示通知、非特権の Rust 子プロセスを組み合わせ、一度だけ起動できることを確認した。カウントダウン中の取消・切断・ロック・期限切れを模擬し、遅れて起動できないことも確認した。

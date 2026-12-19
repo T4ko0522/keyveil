@@ -5,3 +5,7 @@ edition = "2024"
 
 [dependencies]
 keyveil-agent = { path = "../../crates/agent" }
+
+[dev-dependencies]
+keyveil-overlay = { path = "../../crates/overlay" }
+keyveil-daemon = { path = "../../crates/daemon" }

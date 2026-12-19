@@ -2,13 +2,14 @@ use keyveil_overlay::*;
 
 #[cfg(feature = "rune-ui")]
 #[test]
-fn passive_overlays_leave_the_keyboard_with_the_current_window() {
-    for scene in [Scene::Touch, Scene::Agent] {
+fn interactive_overlays_prepare_the_layer_before_enabling_keyboard_input() {
+    for scene in [Scene::Running, Scene::Success] {
         let options = ui::overlay_spec(scene).options;
         assert_eq!(options.keys, rune::KeyPolicy::None);
         assert_eq!(options.input, rune::OverlayInput::Regions);
     }
-    for scene in [Scene::Secret, Scene::Confirm] {
+    for scene in [Scene::Touch, Scene::Agent, Scene::Secret, Scene::Confirm] {
+        assert!(ui::overlay_spec(scene).options.prewarm);
         assert_eq!(
             ui::overlay_spec(scene).options.keys,
             rune::KeyPolicy::OnDemand
@@ -61,6 +62,28 @@ fn secret_is_erased_on_collapse_and_close() {
     state.secret = rune::SecretInput::new("another-dummy");
     state.event(Event::Close);
     assert!(state.secret.is_empty());
+}
+#[cfg(feature = "rune-ui")]
+#[test]
+fn escape_delivered_to_the_surface_closes_without_a_focused_field() {
+    let mut rt = rune::Runtime::new(
+        OverlayState::new(Scene::Touch),
+        ui::view,
+        ui::OVERLAY_SIZE,
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    assert!(!rt.state.focused);
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(1. / 60.);
+    assert!(!rt.state.closed);
+    assert_eq!(rt.state.touch, Touch::Waiting);
+    rt.key(rune::KeyEvent::from(rune::Key::Escape));
+    rt.frame(1. / 60.);
+    assert!(rt.state.closed);
 }
 #[cfg(feature = "rune-ui")]
 #[test]

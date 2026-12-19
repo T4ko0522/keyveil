@@ -209,7 +209,8 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .color(fg)
         .child(header)
         .on_focus_within_change(|s: &mut OverlayState, within, _| s.focused = within)
-        .on_escape(|s: &mut OverlayState, _| s.event(Event::Escape));
+        // Wayland delivers Escape to the focused surface even if no field has focus.
+        .on_escape(|s: &mut OverlayState, _| s.event(Event::Close));
     if !s.collapsed {
         if !s.details.is_empty() {
             let content = text(s.details.clone())
@@ -309,15 +310,30 @@ pub fn overlay_spec(scene: Scene) -> rune::OverlaySpec<OverlayState> {
         .exclusive_zone(rune::ExclusiveZone::Ignore)
         .options(rune::OverlayOptions {
             input: rune::OverlayInput::Regions,
-            // Niri may focus an OnDemand layer as soon as it maps.
+            // Prepare the surface before show so Rune can apply release_keys before mapping.
+            prewarm: true,
             keys: match scene {
-                Scene::Secret | Scene::Confirm => rune::KeyPolicy::OnDemand,
+                Scene::Touch | Scene::Agent | Scene::Secret | Scene::Confirm => {
+                    rune::KeyPolicy::OnDemand
+                }
                 _ => rune::KeyPolicy::None,
             },
             follow_pointer: false,
             ..Default::default()
         })
 }
+fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
+    overlay.show();
+    // Niri may focus an OnDemand layer at map time. Enable it only after mapping.
+    overlay.release_keys();
+    let handle = overlay.clone();
+    overlay.after_presented(move |state, outcome, _| {
+        if outcome.is_presented() && !state.closed {
+            handle.request_keys();
+        }
+    });
+}
+
 /// The caller owns the lease and must close the handle on revocation.
 pub fn launch(
     state: OverlayState,
@@ -335,7 +351,7 @@ pub fn launch(
     let mut app = rune::App::new(spec).args(Vec::<String>::new()).windowless();
     let overlay = app.overlay(overlay_spec(state.scene), state);
     on_ready(overlay.clone(), app.handle());
-    overlay.show();
+    show_unfocused(&overlay);
     app.try_run()
 }
 static LEFT_LIP: rune::Icon = rune::Icon {

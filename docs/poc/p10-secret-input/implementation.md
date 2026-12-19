@@ -5,4 +5,6 @@
 
 ## 環境と実測
 
-未計測。 [合格条件](summary.md)
+2026-12-19、固定した Rune の SecretInput で貼り付け時の改行除去、マスク、Debug、コピー・切り取り・ Undo ・ IME の拒否を確認した。take_secret 後と折りたたみ・取消・切断・ロックを模した破棄後に再送できなかった。
+
+`nix develop -c cargo test --manifest-path poc/Cargo.toml -p poc-credentials --lib` で再現できる。 [合格条件](summary.md)

@@ -5,4 +5,4 @@
 
 ## 環境と実測
 
-未計測。 [合格条件](summary.md)
+2026-12-19、`nix develop -c cargo test --manifest-path poc/Cargo.toml -p poc-credentials --lib --test transport` で 7 件成功。日英 2 種、PIN 3 種、回数 5 条件を模擬した。Rust 子プロセスのパイプで D の %25、OK、最後の 1 回と確認拒否の ERR を確認。SSH は模擬入力・確認拒否・通知の標準出力と終了状態を分離した。 [合格条件](summary.md)

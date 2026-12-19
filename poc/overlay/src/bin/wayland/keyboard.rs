@@ -94,24 +94,23 @@ pub(super) fn exercise(
     mut askpass: Command,
     client: impl Fn(&Path) -> Command,
     msg: impl Fn(&str),
+    trace: click::Trace,
 ) {
     if env::args().nth(3).as_deref() == Some("--clipboard") {
         return clipboard::exercise(root, socket, askpass, client, msg);
     }
     let (conn, kb) = keyboard(socket, root);
-    let owner = match env::args().nth(3).as_deref() {
-        None => {
-            let (tx, server) = lease(root);
-            Lease::Mock(tx, server)
-        }
-        Some(mode @ ("--focus" | "--sleep")) => Lease::Daemon(focus::Fixture::start(
-            root,
-            &askpass,
-            &client,
-            mode == "--sleep",
-        )),
-        _ => panic!("expected --focus or --sleep"),
-    };
+    let owner =
+        match env::args().nth(3).as_deref() {
+            None => {
+                let (tx, server) = lease(root);
+                Lease::Mock(tx, server)
+            }
+            Some(mode @ ("--focus" | "--sleep" | "--crash")) => Lease::Daemon(
+                focus::Fixture::start(root, &askpass, &client, mode == "--sleep"),
+            ),
+            _ => panic!("expected --focus, --sleep or --crash"),
+        };
     let mut dialog = Process(
         askpass
             .arg("Fixture")
@@ -127,6 +126,8 @@ pub(super) fn exercise(
         for line in BufReader::new(err).lines().map_while(Result::ok) {
             if line.contains("set_keyboard_interactivity(2)") {
                 let _ = event.send("on-demand");
+            } else if line.contains("set_keyboard_interactivity(1)") {
+                let _ = event.send("exclusive");
             } else if line.contains("wl_keyboard") && line.contains(".enter(") {
                 let _ = event.send("enter");
             }
@@ -182,24 +183,51 @@ pub(super) fn exercise(
         (n.1 > 30).then_some(n)
     });
     let initial_layout = layout();
+    let check_background = || {
+        let before = trace.background_keys();
+        kb.key(100, 42, 1);
+        kb.key(101, 42, 0);
+        conn.roundtrip().unwrap();
+        await_value(|| (trace.background_keys() >= before + 2).then_some(()));
+    };
     if let Lease::Daemon(live) = &owner {
         // Wait for the initial surface creation and post-presentation key policy.
         let next = || events.recv_timeout(Duration::from_secs(3)).unwrap();
         assert_eq!(next(), "on-demand");
         assert_eq!(next(), "on-demand");
+        check_background();
         live.focus(&client);
-        assert_eq!(next(), "on-demand");
-        assert_eq!(
-            events.recv_timeout(Duration::from_millis(850)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        );
-        println!("focus_requested=true keyboard_enter_before_click=false");
+        assert_eq!(next(), "exclusive");
+        assert_eq!(next(), "enter");
+        println!("focus_requested=true keyboard_enter_before_click=true");
+        if env::args().nth(3).as_deref() == Some("--crash") {
+            dialog.0.kill().unwrap();
+            dialog.0.wait().unwrap();
+            live.verify_return(&client);
+            check_background();
+            println!("background_after_crash=true");
+            return;
+        }
+        if env::args().nth(3).as_deref() == Some("--focus") {
+            let x = output_x(&client) + 862;
+            msg(&format!("seat seat0 cursor set {x} 20"));
+            thread::sleep(Duration::from_millis(120));
+            msg("seat seat0 cursor press button1");
+            msg("seat seat0 cursor release button1");
+            msg("seat seat0 cursor set 50 500");
+            await_value(|| (frame().1 < 10).then_some(()));
+            check_background();
+            live.focus(&client);
+            await_value(|| events.try_iter().any(|e| e == "enter").then_some(()));
+            println!("background_after_collapse=true refocus=true");
+        }
+    } else {
+        let x = output_x(&client) + 460;
+        msg(&format!("seat seat0 cursor set {x} 188"));
+        msg("seat seat0 cursor press button1");
+        msg("seat seat0 cursor release button1");
+        await_value(|| events.try_iter().any(|e| e == "enter").then_some(()));
     }
-    let x = output_x(&client) + 460;
-    msg(&format!("seat seat0 cursor set {x} 188"));
-    msg("seat seat0 cursor press button1");
-    msg("seat seat0 cursor release button1");
-    await_value(|| events.try_iter().any(|e| e == "enter").then_some(()));
     thread::sleep(Duration::from_millis(200));
     for i in 0..5 {
         kb.key(10 * i, 30, 1);
@@ -235,6 +263,7 @@ pub(super) fn exercise(
         .read_to_end(&mut bytes)
         .unwrap();
     assert!(bytes.is_empty());
+    check_background();
     match owner {
         Lease::Mock(_, server) => server.join().unwrap(),
         Lease::Daemon(live) => live.verify_return(&client),

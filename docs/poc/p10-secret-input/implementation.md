@@ -25,16 +25,18 @@ nix shell nixpkgs#sway nixpkgs#foot nixpkgs#grim nixpkgs#libxkbcommon -c poc/tar
 
 ## 実 CLI からのフォーカス要求と失効
 
-開発シェルで `cargo build --offline -p keyveil-cli --bin keyveil -p keyveil-daemon --bin keyveild` を実行し、上記の AskPass と同じディレクトリに置く。検証コマンドの `--askpass` の後に `--focus` または `--sleep` を追加する。現在の両モードは専用 D-Bus の模擬 logind と開発版 keyveild を使う。
+開発シェルで `cargo build --offline -p keyveil-cli --bin keyveil -p keyveil-daemon --bin keyveild` を実行し、上記の AskPass と同じディレクトリに置く。検証コマンドの `--askpass` の後に `--focus`、`--sleep`、`--crash` のいずれかを追加する。各モードは専用 D-Bus の模擬 logind と開発版 keyveild を使う。
 
-Sway 1.12 では実 CLI の `keyveil focus` でも上記と同じ結果になった。クリック後にダミー入力と配列切替を確認し、次の通知を送った。
+Sway 1.12 で通常表示中に背面端末がキーを受け取ることを確認。実 CLI の `keyveil focus` で排他的入力を要求すると、クリック前に `wl_keyboard.enter` が届いた。
 
-- `--focus` はロック状態の照会が常に解除済みでも、Lock 通知で daemon が Locked を経て Idle に戻った。
+- `--focus` は折りたたみで背面端末へのキー配送が戻り、再度の明示操作で入力できた。ロック状態の照会が常に解除済みでも、Lock 通知で daemon が Locked を経て Idle に戻った。
 - `--sleep` は PrepareForSleep の開始で Locked になり、AskPass の終了後も復帰通知までロック状態を維持した。
 
-どちらも AskPass の終了コードは 1、標準出力は空。表示要求のない開始前・終了後とスリープ中は `keyveil focus` が終了コード 1 で拒否された。ホストのセッションは変更していない。
+両モードでクリックせずにダミー文字を入力し、配列を切り替えた。失効後は背面端末へキーが届き、AskPass の終了コードは 1、標準出力は空。表示要求のない開始前・終了後とスリープ中は `keyveil focus` が終了コード 1 で拒否された。ホストのセッションは変更していない。
 
-上記の成功時は作業ツリーに [描画応答待ちの変更 #23](https://github.com/T4ko0522/keyveil/issues/23) がある。空の HOME とデバッグ情報なしの dev ビルドで比較すると、f92e19f 単体では入力前に AskPass が終了した。`crates/credentials/src/display.rs` だけを作業ツリーの内容に替えると、模擬ロックとスリープの両方で入力と失効を確認できた。
+`--crash` は排他的入力中に専用 AskPass を強制終了し、表示権の返却と背面端末へのキー配送を確認した。
+
+[描画応答待ちの変更 #23](https://github.com/T4ko0522/keyveil/issues/23) について、空の HOME とデバッグ情報なしの dev ビルドで比較すると、f92e19f 単体では入力前に AskPass が終了した。`crates/credentials/src/display.rs` だけを作業ツリーの内容に替えると、模擬ロックとスリープの両方で入力と失効を確認できた。
 
 ## 専用クリップボードと要求間の分離
 

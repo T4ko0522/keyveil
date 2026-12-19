@@ -10,6 +10,7 @@ pub(super) struct Data {
     background_serials: std::collections::BTreeSet<u32>,
     panel: Vec<f64>,
     background: Vec<f64>,
+    background_keys: usize,
 }
 #[derive(Clone, Default)]
 pub(super) struct Trace(Arc<Mutex<Data>>);
@@ -51,10 +52,16 @@ fn serial(line: &str) -> Option<u32> {
         .ok()
 }
 impl Trace {
+    pub fn background_keys(&self) -> usize {
+        self.0.lock().unwrap().background_keys
+    }
     pub fn background(&self, stderr: impl std::io::Read + Send + 'static) {
         let data = self.0.clone();
         thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if line.contains("wl_keyboard") && line.contains(".key(") {
+                    data.lock().unwrap().background_keys += 1;
+                }
                 if press(&line)
                     && let Some(time) = timestamp(&line)
                 {

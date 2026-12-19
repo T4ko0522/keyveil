@@ -230,7 +230,7 @@ fn main() {
         }
     }
     if env::args().nth(2).as_deref() == Some("--askpass") {
-        return keyboard::exercise(&root, &wayland, c, client, msg);
+        return keyboard::exercise(&root, &wayland, c, client, msg, trace);
     }
     let mut panel = Process(
         c.env("WAYLAND_DEBUG", "client")

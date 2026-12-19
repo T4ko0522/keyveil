@@ -1,5 +1,5 @@
-use super::{OverlayState, show_unfocused};
-use rune::{Display, DisplayEvent, DisplayTarget, OverlayHandle};
+use super::Panel;
+use rune::{Display, DisplayEvent, DisplayTarget};
 
 fn needs_show(previous: Option<&DisplayTarget>, next: &DisplayTarget, removed: bool) -> bool {
     // With compositor placement Rune cannot tell us which output hosted the layer.
@@ -7,7 +7,7 @@ fn needs_show(previous: Option<&DisplayTarget>, next: &DisplayTarget, removed: b
 }
 
 pub(super) fn watch(
-    overlay: OverlayHandle<OverlayState>,
+    overlay: Panel,
     initial: DisplayTarget,
     monitored: bool,
     resolve: impl Fn(&[Display]) -> DisplayTarget,
@@ -42,7 +42,7 @@ pub(super) fn watch(
                 handle.set_display(next);
                 // Output removal hides the layer. Retargeting alone does not restore it.
                 if !state.hidden {
-                    show_unfocused(&handle);
+                    handle.remap(state);
                 }
             }
             false

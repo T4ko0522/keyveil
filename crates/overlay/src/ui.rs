@@ -527,34 +527,17 @@ pub fn overlay_spec(scene: Scene, theme: &Theme) -> rune::OverlaySpec<OverlaySta
             input: rune::OverlayInput::Regions,
             // Prepare the surface before show so Rune can apply release_keys before mapping.
             prewarm: true,
-            keys: match scene {
-                Scene::Touch | Scene::Agent | Scene::Countdown | Scene::Secret | Scene::Confirm => {
-                    rune::KeyPolicy::OnDemand
-                }
-                _ => rune::KeyPolicy::None,
+            keys: if panel::interactive(scene) {
+                rune::KeyPolicy::OnDemand
+            } else {
+                rune::KeyPolicy::None
             },
             follow_pointer: false,
             ..Default::default()
         })
 }
-pub fn focus(overlay: &rune::OverlayHandle<OverlayState>) {
-    let handle = overlay.clone();
-    overlay.update(move |state, tx| {
-        if state.closed || state.hidden {
-            return;
-        }
-        state.event(Event::Focus);
-        handle.request_keys();
-        tx.focus(
-            if state.scene == Scene::Secret {
-                "secret"
-            } else {
-                "collapse-toggle"
-            },
-            true,
-        );
-    });
-}
+mod panel;
+pub use panel::{Panel, focus};
 fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
     overlay.show();
     // Niri may focus an OnDemand layer at map time. Enable it only after mapping.
@@ -595,7 +578,7 @@ fn output_target(output: Option<&str>, displays: &[rune::Display]) -> rune::Disp
 pub fn launch(
     mut state: OverlayState,
     policy: keyveil_core::Overlay,
-    on_ready: impl FnOnce(rune::OverlayHandle<OverlayState>, rune::AppHandle<OverlayState>) + 'static,
+    on_ready: impl FnOnce(Panel, rune::AppHandle<OverlayState>) + 'static,
 ) -> Result<(), String> {
     // The CLI must persist the result and return the observed exit status after quit.
     rune::orderly_exit();
@@ -615,10 +598,8 @@ pub fn launch(
     spec.families = FONT_FAMILIES;
     rune::try_run_windows_with_args(Default::default(), [], move |displays| {
         let mut app = rune::App::new(spec).windowless();
-        let mut panel = overlay_spec(state.scene, &state.theme);
-        panel.options.display = output_target(output.as_deref(), displays);
-        let target = panel.options.display.clone();
-        let overlay = app.overlay(panel, state);
+        let target = output_target(output.as_deref(), displays);
+        let overlay = Panel::new(&mut app, state, target.clone());
         app = app.on_displays(outputs::watch(
             overlay.clone(),
             target,
@@ -628,7 +609,7 @@ pub fn launch(
         placement.monitor(overlay.clone(), stopped, secret);
         on_ready(overlay.clone(), app.handle());
         if !hidden {
-            show_unfocused(&overlay);
+            overlay.show();
         }
         [rune::WindowSpec::from_app("keyveil", app)]
     })

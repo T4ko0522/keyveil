@@ -46,12 +46,7 @@ impl Placement {
     pub fn monitored(&self) -> bool {
         self.policy.hide_on_fullscreen || !self.policy.monitors.is_empty()
     }
-    pub fn monitor(
-        self,
-        overlay: rune::OverlayHandle<super::OverlayState>,
-        stop: std::sync::mpsc::Receiver<()>,
-        secret: bool,
-    ) {
+    pub fn monitor(self, overlay: super::Panel, stop: std::sync::mpsc::Receiver<()>, secret: bool) {
         if !self.monitored() && !secret {
             return;
         }
@@ -93,10 +88,9 @@ impl Placement {
                     }
                     state.event(super::Event::Hidden(result.hidden));
                     if result.hidden {
-                        handle.release_keys();
                         handle.hide();
                     } else {
-                        super::show_unfocused(&handle);
+                        handle.show();
                     }
                     true
                 });

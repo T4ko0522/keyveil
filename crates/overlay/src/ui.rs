@@ -335,9 +335,20 @@ fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
     });
 }
 
+mod outputs;
+
+fn output_target(output: Option<&str>, displays: &[rune::Display]) -> rune::DisplayTarget {
+    output
+        .and_then(|name| displays.iter().find(|d| d.name.as_deref() == Some(name)))
+        .and_then(|d| d.id.clone())
+        .map(rune::DisplayTarget::Id)
+        .unwrap_or_default()
+}
+
 /// The caller owns the lease and must close the handle on revocation.
 pub fn launch(
     state: OverlayState,
+    output: Option<String>,
     on_ready: impl FnOnce(rune::OverlayHandle<OverlayState>, rune::AppHandle<OverlayState>) + 'static,
 ) -> Result<(), String> {
     let mut spec = rune::AppSpec::new(
@@ -349,11 +360,19 @@ pub fn launch(
     spec.poll = Some(poll);
     spec.fonts = fonts()?;
     spec.families = FONT_FAMILIES;
-    let mut app = rune::App::new(spec).args(Vec::<String>::new()).windowless();
-    let overlay = app.overlay(overlay_spec(state.scene), state);
-    on_ready(overlay.clone(), app.handle());
-    show_unfocused(&overlay);
-    app.try_run()
+    rune::try_run_windows_with_args(Default::default(), [], move |displays| {
+        let mut app = rune::App::new(spec).windowless();
+        let mut panel = overlay_spec(state.scene);
+        panel.options.display = output_target(output.as_deref(), displays);
+        let target = panel.options.display.clone();
+        let overlay = app.overlay(panel, state);
+        app = app.on_displays(outputs::watch(overlay.clone(), target, move |displays| {
+            output_target(output.as_deref(), displays)
+        }));
+        on_ready(overlay.clone(), app.handle());
+        show_unfocused(&overlay);
+        [rune::WindowSpec::from_app("keyveil", app)]
+    })
 }
 static LEFT_LIP: rune::Icon = rune::Icon {
     name: "keyveil-left-lip",
@@ -412,6 +431,30 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_matches_connector_and_falls_back_to_compositor() {
+        let id = rune::DisplayId::from_raw(7);
+        let displays = [rune::Display {
+            id: Some(id.clone()),
+            name: Some("DP-1".into()),
+            primary: false,
+            position: (0, 0),
+            size: (1920, 1080),
+            scale: 1.,
+        }];
+        assert_eq!(
+            output_target(Some("DP-1"), &displays),
+            rune::DisplayTarget::Id(id)
+        );
+        for name in [None, Some("DP-10")] {
+            assert_eq!(output_target(name, &displays), rune::DisplayTarget::Primary);
+        }
+        assert_eq!(
+            output_target(Some("DP-1"), &[]),
+            rune::DisplayTarget::Primary
+        );
+    }
 
     #[test]
     fn shell_colors_are_valid_for_full_and_abbreviated_utf8_commands() {

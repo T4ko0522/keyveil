@@ -32,7 +32,7 @@ fn run() -> io::Result<u8> {
     }
     let config = Config::load()?;
     if cmd == "notify" && rest.is_empty() {
-        return Ok(display::notification(config.theme));
+        return Ok(display::notification(config.theme, config.overlay.output));
     }
     let store = History::new(xdg_dir("XDG_STATE_HOME", ".local/state")?, config.audit);
     match cmd.as_str() {
@@ -50,7 +50,7 @@ fn run() -> io::Result<u8> {
             let mut row = Record::received(&id, now_ms() / 1000, &inv, identity, cache);
             store.record(row.clone())?;
             let state = display::agent(&inv, &row.identity, cache, config.theme);
-            let reason = display::show(id, state, None);
+            let reason = display::show(id, state, config.overlay.output, None);
             let result = match reason {
                 Reason::User => Outcome::Cancelled,
                 Reason::LeaseLost => Outcome::Disconnected,

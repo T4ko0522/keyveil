@@ -69,7 +69,7 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
     state.details = format!("{disabled}\n{}\n{:?}", inv.impact.escape_debug(), inv.cwd);
     state
 }
-pub fn notification(theme: Theme) -> u8 {
+pub fn notification(theme: Theme, output: Option<String>) -> u8 {
     let mut state = OverlayState::new(Scene::Touch);
     state.theme = theme;
     state.japanese = japanese();
@@ -78,12 +78,17 @@ pub fn notification(theme: Theme) -> u8 {
         let _ = std::io::stdin().read(&mut [0]);
         let _ = tx.send(());
     });
-    match show(request_id(), state, Some(rx)) {
+    match show(request_id(), state, output, Some(rx)) {
         Reason::User => 0,
         _ => 1,
     }
 }
-pub fn show(id: String, state: OverlayState, end: Option<mpsc::Receiver<()>>) -> Reason {
+pub fn show(
+    id: String,
+    state: OverlayState,
+    output: Option<String>,
+    end: Option<mpsc::Receiver<()>>,
+) -> Reason {
     let Some(root) = env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -122,7 +127,7 @@ pub fn show(id: String, state: OverlayState, end: Option<mpsc::Receiver<()>>) ->
         }
     }
     let (done, finished) = mpsc::channel();
-    let result = ui::launch(state, move |handle, app| {
+    let result = ui::launch(state, output, move |handle, app| {
         thread::spawn(move || {
             let (tx, rx) = mpsc::channel();
             let started = Instant::now();

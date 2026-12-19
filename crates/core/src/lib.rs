@@ -2,6 +2,19 @@
 mod tests {
     use super::*;
     #[test]
+    fn overlay_output_is_optional() {
+        assert!(
+            toml::from_str::<Config>("")
+                .unwrap()
+                .overlay
+                .output
+                .is_none()
+        );
+        let config: Config = toml::from_str("[overlay]\noutput = 'DP-1'").unwrap();
+        assert_eq!(config.overlay.output.as_deref(), Some("DP-1"));
+        assert!(toml::from_str::<Config>("[overlay]\nmonitor = 'DP-1'").is_err());
+    }
+    #[test]
     fn defaults_are_private() {
         let c: Config = toml::from_str("").unwrap();
         assert!(
@@ -26,11 +39,17 @@ use std::{env, fs, io, path::PathBuf};
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub overlay: Overlay,
     pub touch: Touch,
     pub theme: Theme,
     pub logging: Logging,
     pub audit: Audit,
     pub agent_sudo: AgentSudo,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Overlay {
+    pub output: Option<String>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

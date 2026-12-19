@@ -26,9 +26,8 @@ fn reply(peer: &mut Peer, event: Event) {
     writeln!(peer.get_mut(), "{}", serde_json::to_string(&event).unwrap()).unwrap();
 }
 
-#[test]
-fn queued_input_waits_for_grant_and_finishes_on_the_same_connection() {
-    let (dir, server) = peer(|mut p| {
+fn queued_interaction() -> (tempfile::TempDir, thread::JoinHandle<()>) {
+    peer(|mut p| {
         let Command::Request {
             id,
             kind: Kind::Interaction,
@@ -48,7 +47,12 @@ fn queued_input_waits_for_grant_and_finishes_on_the_same_connection() {
             }
         }
         reply(&mut p, Event::Idle);
-    });
+    })
+}
+
+#[test]
+fn queued_input_waits_for_grant_and_finishes_on_the_same_connection() {
+    let (dir, server) = queued_interaction();
     let mut ui = RuneUi::new(
         dir.path().join("daemon.sock"),
         Theme::default(),
@@ -165,26 +169,101 @@ fn submitted_answer_waits_for_exit_and_is_taken_once() {
     let mut state = OverlayState::new(Scene::Secret);
     state.secret.insert("dummy");
     state.submit_credential();
-    assert!(completion(&mut state, false).is_none());
+    assert!(matches!(
+        completion(&mut state, false),
+        DialogStatus::Pending
+    ));
     state.theme.animation = false;
     assert!(matches!(
         completion(&mut state, false),
-        Some(Some(CredentialAnswer::Secret(_)))
+        DialogStatus::Finished(Some(CredentialAnswer::Secret(_)))
     ));
-    assert!(matches!(completion(&mut state, false), Some(None)));
+    assert!(matches!(
+        completion(&mut state, false),
+        DialogStatus::Finished(None)
+    ));
 }
 
 #[test]
 fn cancellation_waits_for_exit_but_revocation_discards_answer_immediately() {
     let mut state = OverlayState::new(Scene::Confirm);
     state.event(keyveil_overlay::Event::Close);
-    assert!(completion(&mut state, false).is_none());
+    assert!(matches!(
+        completion(&mut state, false),
+        DialogStatus::Pending
+    ));
     state.theme.animation = false;
-    assert!(matches!(completion(&mut state, false), Some(None)));
+    assert!(matches!(
+        completion(&mut state, false),
+        DialogStatus::Finished(None)
+    ));
 
     let mut state = OverlayState::new(Scene::Secret);
     state.secret.insert("dummy");
     state.submit_credential();
-    assert!(matches!(completion(&mut state, true), Some(None)));
+    assert!(matches!(
+        completion(&mut state, true),
+        DialogStatus::Finished(None)
+    ));
     assert!(state.take_answer().is_none());
+}
+
+#[test]
+fn pinentry_returns_the_secret_after_a_slow_frame_instead_of_canceling_getpin() {
+    let (dir, server) = queued_interaction();
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |mut state, _, revoked| {
+        let (_shutdown, stopped) = mpsc::channel();
+        state.theme.animation = false;
+        let mut first = true;
+        monitor(&revoked.revoked, &stopped, |snapshot| {
+            if first {
+                first = false;
+                snapshot.send(completion(&mut state, false)).unwrap();
+                return;
+            }
+            state.secret.insert("dummy");
+            state.submit_credential();
+            let submitted = completion(&mut state, false);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(450));
+                let _ = snapshot.send(submitted);
+            });
+        })
+    };
+    let mut output = Vec::new();
+    pinentry::run(&b"GETPIN\nBYE\n"[..], &mut output, &mut ui, || None).unwrap();
+    server.join().unwrap();
+    assert_eq!(output, b"OK ready\nD dummy\nOK\nOK\n");
+}
+
+#[test]
+fn revocation_or_window_shutdown_stops_waiting_for_a_busy_renderer() {
+    for revoke in [true, false] {
+        let (done, result) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let (shutdown, stopped) = mpsc::channel();
+            let mut shutdown = Some(shutdown);
+            let revoked = std::sync::atomic::AtomicBool::new(false);
+            let mut pending = None;
+            let answer = monitor(&revoked, &stopped, |snapshot| {
+                assert!(pending.replace(snapshot).is_none());
+                if revoke {
+                    revoked.store(true, Ordering::Release);
+                } else {
+                    drop(shutdown.take());
+                }
+            });
+            assert!(answer.is_none());
+            let late = DialogStatus::Finished(Some(CredentialAnswer::Confirmed));
+            assert!(pending.unwrap().send(late).is_err());
+            done.send(()).unwrap();
+        });
+        result.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+    }
 }

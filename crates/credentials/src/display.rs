@@ -93,12 +93,47 @@ impl RuneUi {
     }
 }
 
-fn completion(state: &mut OverlayState, invalid: bool) -> Option<Option<CredentialAnswer>> {
+enum DialogStatus {
+    Pending,
+    Finished(Option<CredentialAnswer>),
+}
+
+fn completion(state: &mut OverlayState, invalid: bool) -> DialogStatus {
     if invalid {
         state.event(keyveil_overlay::Event::Close);
-        return Some(None);
+        DialogStatus::Finished(None)
+    } else if ui::finished(state) {
+        DialogStatus::Finished(state.take_answer())
+    } else {
+        DialogStatus::Pending
     }
-    ui::finished(state).then(|| state.take_answer())
+}
+
+fn monitor(
+    revoked: &std::sync::atomic::AtomicBool,
+    stopped: &mpsc::Receiver<()>,
+    mut request: impl FnMut(mpsc::Sender<DialogStatus>),
+) -> Option<CredentialAnswer> {
+    const POLL: Duration = Duration::from_millis(20);
+    let active = || {
+        !revoked.load(Ordering::Acquire)
+            && matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty))
+    };
+    while active() {
+        let (snapshot, status) = mpsc::channel();
+        request(snapshot);
+        // Keep one snapshot in flight. A slow frame does not end the lease.
+        loop {
+            match status.recv_timeout(POLL) {
+                Ok(DialogStatus::Pending) => break,
+                Ok(DialogStatus::Finished(answer)) if active() => return answer,
+                Err(mpsc::RecvTimeoutError::Timeout) if active() => continue,
+                _ => return None,
+            }
+        }
+        thread::sleep(POLL);
+    }
+    None
 }
 
 fn launch(
@@ -109,16 +144,8 @@ fn launch(
     let (worker, started) = mpsc::channel();
     let (shutdown, stopped) = mpsc::channel::<()>();
     let result = ui::launch(state, output, move |handle, app| {
-        let monitor = thread::spawn(move || {
-            let mut ready = false;
-            let answer = loop {
-                if stopped
-                    .try_recv()
-                    .is_err_and(|err| err == mpsc::TryRecvError::Disconnected)
-                {
-                    return None;
-                }
-                let (snapshot, status) = mpsc::channel();
+        let worker_thread = thread::spawn(move || {
+            let answer = monitor(&revoked.revoked, &stopped, |snapshot| {
                 if revoked.take_focus() {
                     ui::focus(&handle);
                 }
@@ -128,25 +155,12 @@ fn launch(
                     let _ = snapshot.send(completion(state, invalid));
                     invalid
                 });
-                let timeout = if ready {
-                    Duration::from_millis(350)
-                } else {
-                    Duration::from_secs(5)
-                };
-                match status.recv_timeout(timeout) {
-                    Ok(None) => {
-                        ready = true;
-                        thread::sleep(Duration::from_millis(20));
-                    }
-                    Ok(Some(answer)) => break answer,
-                    Err(_) => break None,
-                }
-            };
+            });
             handle.close();
             app.quit();
             answer
         });
-        let _ = worker.send(monitor);
+        let _ = worker.send(worker_thread);
     });
     drop(shutdown);
     let answer = started.try_recv().ok()?.join().ok()?;

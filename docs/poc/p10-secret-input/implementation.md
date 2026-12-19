@@ -33,3 +33,5 @@ Sway 1.12 では実 CLI の `keyveil focus` でも上記と同じ結果になっ
 - `--sleep` は PrepareForSleep の開始で Locked になり、AskPass の終了後も復帰通知までロック状態を維持した。
 
 どちらも AskPass の終了コードは 1、標準出力は空。表示要求のない開始前・終了後とスリープ中は `keyveil focus` が終了コード 1 で拒否された。ホストのセッションは変更していない。
+
+上記の成功時は作業ツリーに [描画応答待ちの変更 #23](https://github.com/T4ko0522/keyveil/issues/23) がある。空の HOME とデバッグ情報なしの dev ビルドで比較すると、f92e19f 単体では入力前に AskPass が終了した。`crates/credentials/src/display.rs` だけを作業ツリーの内容に替えると、模擬ロックとスリープの両方で入力と失効を確認できた。

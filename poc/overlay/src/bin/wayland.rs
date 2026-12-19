@@ -1,6 +1,8 @@
 //! Dedicated headless compositors only. Never inherit display or IPC sockets.
 #[path = "wayland/click.rs"]
 mod click;
+#[path = "wayland/edit.rs"]
+mod edit;
 #[path = "wayland/keyboard.rs"]
 mod keyboard;
 #[path = "wayland/niri.rs"]
@@ -22,6 +24,27 @@ impl Drop for Process {
     }
 }
 struct Root(PathBuf);
+struct Sway {
+    launcher: Process,
+    exit: Command,
+}
+impl Drop for Sway {
+    fn drop(&mut self) {
+        // Nix can wrap Sway in another process. Shut down the compositor
+        // through its own socket before the launcher and runtime dir disappear.
+        let _ = self.exit.status();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(3) {
+            if let Ok(Some(_)) = self.launcher.0.try_wait() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !thread::panicking() {
+            panic!("private Sway did not exit");
+        }
+    }
+}
 impl Drop for Root {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -100,7 +123,7 @@ fn main() {
     }
     fs::write(
         root.join("config"),
-        "output * mode 1280x720\nfocus_follows_mouse no\ndefault_border none\n",
+        "xwayland disable\noutput * mode 1280x720\nfocus_follows_mouse no\ndefault_border none\n",
     )
     .unwrap();
     fs::write(
@@ -111,7 +134,7 @@ fn main() {
         ),
     )
     .unwrap();
-    let _sway = Process(
+    let launcher = Process(
         run(Path::new("sway"))
             .env("WLR_BACKENDS", "headless")
             .env("WLR_HEADLESS_OUTPUTS", "2")
@@ -120,10 +143,13 @@ fn main() {
             .spawn()
             .unwrap(),
     );
+    let ipc = socket(&root, "sway-ipc.");
+    let mut exit = run(Path::new("swaymsg"));
+    exit.arg("-s").arg(&ipc).arg("exit").stderr(Stdio::null());
+    let _sway = Sway { launcher, exit };
     let wayland = socket(&root, "wayland-");
     // Headless Sway needs a virtual pointer before it dispatches seat cursor events.
     let (_connection, _device) = pointer(&wayland);
-    let ipc = socket(&root, "sway-ipc.");
     let client = |name: &Path| {
         let mut c = run(name);
         c.env("WAYLAND_DISPLAY", &wayland).env("SWAYSOCK", &ipc);
@@ -232,6 +258,9 @@ fn main() {
         focused("probe1");
     }
     let offset = output_x(&client);
+    if env::args().nth(2).as_deref() == Some("--edit") {
+        return edit::exercise(&root, &wayland, &client, frame);
+    }
     let cursor = |x: i64, y: i64| msg(&format!("seat seat0 cursor set {} {y}", offset + x));
     // With a 644px surface centered on the 1280px output the collapse control is at (862,20).
     cursor(862, 20);

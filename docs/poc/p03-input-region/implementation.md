@@ -19,3 +19,9 @@ Xvfb 内の Niri 26.04 で wev を全画面にし、各プレビューを重ね�
 `nix shell nixpkgs#sway nixpkgs#foot nixpkgs#grim -c poc/target/debug/wayland "$(nix build --no-link --print-out-paths .#preview)/bin/keyveil-preview" --basic` で Agent の表示先を第 1 出力に固定し、出力間を往復した。両方の端末で Sway の focused が切替先と一致し、パネルは第 1 出力に残った。
 
 `--basic` を外し、[全画面判定の修正](https://github.com/T4ko0522/keyveil/issues/24)後の debug 版でも確認。通常の workspace 自体に fullscreen_mode が設定されるため、コンテナだけを判定する。全画面の開始でパネルが消え、解除で戻った。端末はフォーカスを維持した。
+
+## テキスト選択とドラッグ
+
+開発シェルで上記の検証バイナリと開発版プレビューをビルドし、`nix shell nixpkgs#sway nixpkgs#foot nixpkgs#grim nixpkgs#libxkbcommon nixpkgs#wl-clipboard -c poc/target/debug/wayland target/debug/keyveil-preview --edit` を実行した。
+
+Sway 1.12 の専用出力（1280 × 720、等倍）で、コピーボタンによるコマンド全文、ダブルクリックと Ctrl+C による先頭の単語、ドラッグと Ctrl+C によるコマンドと日本語本文の一部を `wl-paste` で照合した。ヘッダーを 26 px 上へドラッグして離すと折りたたまれた。仮想入力とクリップボードは検証用ソケットだけを使用した。

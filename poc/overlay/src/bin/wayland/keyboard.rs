@@ -15,7 +15,7 @@ wayland_client::delegate_noop!(Seat: ignore WlSeat);
 wayland_client::delegate_noop!(Seat: ignore Manager);
 wayland_client::delegate_noop!(Seat: ignore Keyboard);
 
-fn keyboard(socket: &Path, root: &Path) -> (Connection, Keyboard) {
+pub(super) fn keyboard(socket: &Path, root: &Path) -> (Connection, Keyboard) {
     let conn =
         Connection::from_socket(std::os::unix::net::UnixStream::connect(socket).unwrap()).unwrap();
     let (globals, queue) = registry_queue_init::<Seat>(&conn).unwrap();
@@ -169,6 +169,10 @@ pub(super) fn exercise(
         })
     };
     let first = await_value(|| {
+        assert!(
+            dialog.0.try_wait().unwrap().is_none(),
+            "AskPass exited before input"
+        );
         let n = frame();
         (n.1 > 30).then_some(n)
     });

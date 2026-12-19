@@ -162,9 +162,10 @@ pub fn show(
                 if now_ms() >= deadline_ms {
                     break Reason::Deadline;
                 }
-                if !matches!(client.send(&Command::Poll),Ok(Event::Granted{id:ref owner}) if owner==&id)
-                {
-                    break Reason::LeaseLost;
+                match client.send(&Command::Poll) {
+                    Ok(Event::Granted { id: owner }) if owner == id => (),
+                    Ok(Event::Focus { id: owner }) if owner == id => ui::focus(&handle),
+                    _ => break Reason::LeaseLost,
                 }
                 if matches!(&request,Request::Notification(r) if r.try_recv().is_ok()) {
                     handle.update(|s, _| s.event(keyveil_overlay::Event::Close));

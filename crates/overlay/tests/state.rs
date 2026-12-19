@@ -568,7 +568,11 @@ fn native_regions_follow_visible_controls() {
             "{key} at {pos:?} outside {:?}",
             rt.hit_regions()
         );
-        assert_eq!(inside(rt.hit_regions(), (322., 20.)), !rt.state.collapsed);
+        // The compact header is the hover target. Outside the capsule, clicks pass through.
+        assert!(inside(rt.hit_regions(), (322., 20.)));
+        if rt.state.collapsed {
+            assert!(!inside(rt.hit_regions(), (42., 20.)));
+        }
         assert!(!inside(rt.hit_regions(), (1., 300.)));
         for area in ["details-text", "command-text", "command-copy"] {
             if let Some(center) = rt.find(area) {

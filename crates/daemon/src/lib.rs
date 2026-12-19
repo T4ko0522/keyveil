@@ -37,6 +37,7 @@ pub enum Command {
         watch: bool,
     },
     Reload,
+    Focus,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
@@ -46,6 +47,8 @@ pub enum Event {
     Idle,
     Rejected,
     Reloaded,
+    Focused,
+    Focus { id: String },
 }
 #[derive(Debug, Clone)]
 struct Lease {
@@ -55,6 +58,8 @@ struct Lease {
     deadline: u64,
     started: u64,
     revoked: bool,
+    focus: bool,
+    announced: bool,
 }
 #[derive(Default)]
 pub struct Manager {
@@ -75,6 +80,18 @@ impl Manager {
     }
     fn apply(&mut self, owner: u64, command: Command, now: u64) -> Event {
         match command {
+            Command::Focus => {
+                if let Some(lease) = self
+                    .active
+                    .as_mut()
+                    .filter(|lease| !lease.revoked && !self.locked)
+                {
+                    lease.focus = true;
+                    Event::Focused
+                } else {
+                    Event::Rejected
+                }
+            }
             Command::Status { .. } | Command::Reload => Event::Rejected,
             Command::Request {
                 id,
@@ -100,6 +117,8 @@ impl Manager {
                     deadline: deadline_ms,
                     started: now,
                     revoked: false,
+                    focus: false,
+                    announced: self.active.is_none(),
                 };
                 if self.active.is_none() {
                     self.active = Some(lease);
@@ -150,9 +169,18 @@ impl Manager {
                     Event::Idle
                 }
             }
-            Command::Poll => match self.active.as_ref().filter(|l| l.owner == owner) {
+            Command::Poll => match self.active.as_mut().filter(|l| l.owner == owner) {
                 Some(l) if l.revoked => Event::Revoked { id: l.id.clone() },
-                Some(l) => Event::Granted { id: l.id.clone() },
+                Some(l) => {
+                    if !l.announced {
+                        l.announced = true;
+                        Event::Granted { id: l.id.clone() }
+                    } else if std::mem::take(&mut l.focus) {
+                        Event::Focus { id: l.id.clone() }
+                    } else {
+                        Event::Granted { id: l.id.clone() }
+                    }
+                }
                 None if self.queue.iter().any(|l| l.owner == owner) => Event::Queued,
                 None => Event::Idle,
             },
@@ -468,5 +496,78 @@ mod tests {
     #[test]
     fn reject_oversized_frame() {
         assert!(read_frame(&mut &vec![b'x'; MAX_FRAME + 1][..]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+    fn request(manager: &mut Manager, owner: u64, id: &str) {
+        manager.command(
+            owner,
+            Command::Request {
+                id: id.into(),
+                kind: Kind::Notification,
+                deadline_ms: 1000,
+            },
+            0,
+        );
+    }
+    #[test]
+    fn focus_is_delivered_once_to_the_current_owner() {
+        let mut manager = Manager::default();
+        assert_eq!(manager.command(9, Command::Focus, 0), Event::Rejected);
+        request(&mut manager, 1, "first");
+        request(&mut manager, 2, "second");
+        assert_eq!(manager.command(9, Command::Focus, 0), Event::Focused);
+        assert_eq!(manager.command(2, Command::Poll, 0), Event::Queued);
+        assert_eq!(
+            manager.command(1, Command::Poll, 0),
+            Event::Focus { id: "first".into() }
+        );
+        assert_eq!(
+            manager.command(1, Command::Poll, 0),
+            Event::Granted { id: "first".into() }
+        );
+    }
+    #[test]
+    fn promoted_owner_receives_grant_before_focus() {
+        let mut manager = Manager::default();
+        request(&mut manager, 1, "first");
+        request(&mut manager, 2, "next");
+        manager.disconnect(1);
+        assert_eq!(manager.command(9, Command::Focus, 0), Event::Focused);
+        assert_eq!(
+            manager.command(2, Command::Poll, 0),
+            Event::Granted { id: "next".into() }
+        );
+        assert_eq!(
+            manager.command(2, Command::Poll, 0),
+            Event::Focus { id: "next".into() }
+        );
+    }
+    #[test]
+    fn pending_focus_is_discarded_on_expiry_lock_or_replacement() {
+        for transition in 0..3 {
+            let mut manager = Manager::default();
+            request(&mut manager, 1, "first");
+            manager.command(9, Command::Focus, 0);
+            match transition {
+                0 => manager.expire(1001),
+                1 => manager.set_locked(true),
+                _ => {
+                    manager.disconnect(1);
+                    request(&mut manager, 2, "next");
+                }
+            }
+            assert!(!matches!(
+                manager.command(1, Command::Poll, 0),
+                Event::Focus { .. }
+            ));
+            assert!(!matches!(
+                manager.command(2, Command::Poll, 0),
+                Event::Focus { .. }
+            ));
+        }
     }
 }

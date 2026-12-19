@@ -100,7 +100,7 @@ fn disconnect_and_lock_discard_pending_pin() {
             assert_eq!(state.scene, Scene::Secret);
             assert_eq!(state.details, "Sign\nPIN");
             let start = std::time::Instant::now();
-            while !revoked.load(Ordering::Acquire) {
+            while !revoked.revoked.load(Ordering::Acquire) {
                 assert!(start.elapsed() < Duration::from_secs(3));
                 thread::sleep(Duration::from_millis(5));
             }

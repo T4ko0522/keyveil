@@ -13,10 +13,21 @@ use std::{
 const POLL: Duration = Duration::from_millis(35);
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Default)]
+pub(super) struct LeaseSignals {
+    pub revoked: AtomicBool,
+    focus: AtomicBool,
+}
+impl LeaseSignals {
+    pub fn take_focus(&self) -> bool {
+        self.focus.swap(false, Ordering::AcqRel)
+    }
+}
+
 pub(super) fn interact<T>(
     path: &Path,
     timeout: Duration,
-    render: impl FnOnce(Arc<AtomicBool>) -> Option<T>,
+    render: impl FnOnce(Arc<LeaseSignals>) -> Option<T>,
 ) -> Option<T> {
     let deadline = Instant::now().checked_add(timeout)?;
     let end = SystemTime::now()
@@ -31,6 +42,7 @@ pub(super) fn interact<T>(
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     );
     let mut client = Client::connect(path).ok()?;
+    let revoked = Arc::new(LeaseSignals::default());
     let mut request = Command::Request {
         id: id.clone(),
         kind: Kind::Interaction,
@@ -51,7 +63,6 @@ pub(super) fn interact<T>(
     }
 
     // Keep the same connection alive even while Rune starts up and tears down.
-    let revoked = Arc::new(AtomicBool::new(false));
     let answer = thread::scope(|scope| {
         let (stop, stopped) = mpsc::channel::<()>();
         let flag = revoked.clone();
@@ -59,11 +70,19 @@ pub(super) fn interact<T>(
         let owner = &id;
         scope.spawn(move || {
             while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(POLL) {
-                if Instant::now() >= deadline ||
-                    !matches!(client.send(&Command::Poll), Ok(Event::Granted{id}) if id == *owner)
-                {
-                    flag.store(true, Ordering::Release);
+                if Instant::now() >= deadline {
+                    flag.revoked.store(true, Ordering::Release);
                     break;
+                }
+                match client.send(&Command::Poll) {
+                    Ok(Event::Granted { id }) if id == *owner => (),
+                    Ok(Event::Focus { id }) if id == *owner => {
+                        flag.focus.store(true, Ordering::Release);
+                    }
+                    _ => {
+                        flag.revoked.store(true, Ordering::Release);
+                        break;
+                    }
                 }
             }
         });
@@ -71,7 +90,7 @@ pub(super) fn interact<T>(
         drop(stop);
         result
     });
-    if answer.is_none() || revoked.load(Ordering::Acquire) || Instant::now() >= deadline {
+    if answer.is_none() || revoked.revoked.load(Ordering::Acquire) || Instant::now() >= deadline {
         drop(answer);
         let _ = client.send(&Command::Release { id });
         return None;
@@ -79,5 +98,64 @@ pub(super) fn interact<T>(
     match client.send(&Command::FinishInteraction { id }) {
         Ok(Event::Idle) if Instant::now() < deadline => answer,
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufReader, Write},
+        os::unix::net::UnixListener,
+    };
+    #[test]
+    fn focus_request_keeps_the_dialog_lease_and_is_consumed_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let request: Command =
+                serde_json::from_slice(&keyveil_daemon::read_frame(&mut reader).unwrap()).unwrap();
+            let Command::Request { id, .. } = request else {
+                panic!("expected request");
+            };
+            serde_json::to_writer(&mut stream, &Event::Granted { id: id.clone() }).unwrap();
+            stream.write_all(b"\n").unwrap();
+            let mut focused = false;
+            loop {
+                let command: Command =
+                    serde_json::from_slice(&keyveil_daemon::read_frame(&mut reader).unwrap())
+                        .unwrap();
+                let finish = matches!(command, Command::FinishInteraction { .. });
+                let event = match command {
+                    Command::Poll if !focused => {
+                        focused = true;
+                        Event::Focus { id: id.clone() }
+                    }
+                    Command::Poll => Event::Granted { id: id.clone() },
+                    Command::FinishInteraction { .. } => Event::Idle,
+                    _ => panic!("unexpected command"),
+                };
+                serde_json::to_writer(&mut stream, &event).unwrap();
+                stream.write_all(b"\n").unwrap();
+                if finish {
+                    break;
+                }
+            }
+        });
+        let result = interact(&path, Duration::from_secs(2), |signals| {
+            let started = Instant::now();
+            while !signals.take_focus() {
+                assert!(started.elapsed() < Duration::from_secs(1));
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!signals.take_focus());
+            assert!(!signals.revoked.load(Ordering::Acquire));
+            Some(())
+        });
+        assert_eq!(result, Some(()));
+        worker.join().unwrap();
     }
 }

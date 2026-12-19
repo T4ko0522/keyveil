@@ -12,16 +12,13 @@ use keyveil_overlay::{CredentialAnswer, OverlayState, Scene, ui};
 use rune_edit::SecretString;
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, atomic::Ordering, mpsc},
     thread,
     time::Duration,
 };
 
-type Render = fn(OverlayState, Option<String>, Arc<AtomicBool>) -> Option<CredentialAnswer>;
+type Render =
+    fn(OverlayState, Option<String>, Arc<lease::LeaseSignals>) -> Option<CredentialAnswer>;
 
 pub struct RuneUi {
     socket: PathBuf,
@@ -107,7 +104,7 @@ fn completion(state: &mut OverlayState, invalid: bool) -> Option<Option<Credenti
 fn launch(
     state: OverlayState,
     output: Option<String>,
-    revoked: Arc<AtomicBool>,
+    revoked: Arc<lease::LeaseSignals>,
 ) -> Option<CredentialAnswer> {
     let (worker, started) = mpsc::channel();
     let (shutdown, stopped) = mpsc::channel::<()>();
@@ -122,9 +119,12 @@ fn launch(
                     return None;
                 }
                 let (snapshot, status) = mpsc::channel();
+                if revoked.take_focus() {
+                    ui::focus(&handle);
+                }
                 let flag = revoked.clone();
                 handle.update_if(move |state, _| {
-                    let invalid = flag.load(Ordering::Acquire);
+                    let invalid = flag.revoked.load(Ordering::Acquire);
                     let _ = snapshot.send(completion(state, invalid));
                     invalid
                 });

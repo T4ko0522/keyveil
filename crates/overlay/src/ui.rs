@@ -162,7 +162,8 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             .on_press(action);
         control(button, animate)
     };
-    let compact = s.collapsed || matches!(s.scene, Scene::Touch | Scene::Success | Scene::Running);
+    let compact =
+        !s.expanded() || matches!(s.scene, Scene::Touch | Scene::Success | Scene::Running);
     let width = if compact {
         (s.theme.width * 380. / Theme::DEFAULT_WIDTH).max(320.)
     } else {
@@ -244,14 +245,17 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .child(control(toggle, animate))
         .child(button("×", |s| s.event(Event::Close)));
     header = drag::collapsible(header, s);
-    let code = (!s.collapsed && !s.command.is_empty())
+    if s.collapsed {
+        header = header.hit();
+    }
+    let code = (s.expanded() && !s.command.is_empty())
         .then(|| command_block(s, animate, body_font, width));
     let details_height = if code.is_some() {
         3. * line_height
     } else {
         104.
     };
-    let height = if s.collapsed {
+    let height = if !s.expanded() {
         44.
     } else if let Some((_, height)) = &code {
         68. + height
@@ -300,7 +304,13 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .on_focus_within_change(|s: &mut OverlayState, within, _| s.focused = within)
         // Wayland delivers Escape to the focused surface even if no field has focus.
         .on_escape(|s: &mut OverlayState, _| s.event(Event::Close));
-    if !s.collapsed {
+    if s.collapsed {
+        body = body.on_hover_change(|s: &mut OverlayState, inside, tx| {
+            s.event(Event::Hover(inside));
+            tx.animated();
+        });
+    }
+    if s.expanded() {
         if !s.details.is_empty() {
             let details_width = width - 40.;
             let overflow = rune::text::measure(&s.details, &[], body_font, Some(details_width)).1
@@ -428,6 +438,24 @@ pub fn overlay_spec(scene: Scene, theme: &Theme) -> rune::OverlaySpec<OverlaySta
             follow_pointer: false,
             ..Default::default()
         })
+}
+pub fn focus(overlay: &rune::OverlayHandle<OverlayState>) {
+    let handle = overlay.clone();
+    overlay.update(move |state, tx| {
+        if state.closed {
+            return;
+        }
+        state.event(Event::Focus);
+        handle.request_keys();
+        tx.focus(
+            if state.scene == Scene::Secret {
+                "secret"
+            } else {
+                "collapse-toggle"
+            },
+            true,
+        );
+    });
 }
 fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
     overlay.show();

@@ -50,6 +50,16 @@ fn run() -> io::Result<u8> {
         Config::load()?;
         return Ok(0);
     }
+    if cmd == "focus" && rest.is_empty() {
+        let root = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
+        let mut client = keyveil_daemon::Client::connect(
+            &std::path::PathBuf::from(root).join("keyveil/daemon.sock"),
+        )?;
+        return match client.send(&keyveil_daemon::Command::Focus)? {
+            keyveil_daemon::Event::Focused => Ok(0),
+            _ => Ok(1),
+        };
+    }
     if cmd == "reload" && rest.is_empty() {
         let root = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
         status::reload(&std::path::PathBuf::from(root).join("keyveil/daemon.sock"))?;
@@ -111,10 +121,10 @@ fn main() -> ExitCode {
         Err(e) => {
             let msg = match (japanese(), e.kind()) {
                 (true, io::ErrorKind::InvalidInput) => {
-                    "引数を確認してください。keyveil sudo --impact 説明 -- /絶対パス [引数…] | history | config check | reload | status [--watch] [--json] | logs [--follow]"
+                    "引数を確認してください。keyveil sudo --impact 説明 -- /絶対パス [引数…] | history | focus | config check | reload | status [--watch] [--json] | logs [--follow]"
                 }
                 (false, io::ErrorKind::InvalidInput) => {
-                    "Usage: keyveil sudo --impact TEXT -- /absolute/path [args…] | history | config check | reload | status [--watch] [--json] | logs [--follow]"
+                    "Usage: keyveil sudo --impact TEXT -- /absolute/path [args…] | history | focus | config check | reload | status [--watch] [--json] | logs [--follow]"
                 }
                 (true, _) => "Keyveil の設定または入出力を確認してください。",
                 _ => "Check Keyveil configuration and I/O.",

@@ -24,6 +24,8 @@ pub enum Touch {
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
     ToggleCollapse,
+    Hover(bool),
+    Focus,
     Escape,
     Close,
     TouchConfirmed,
@@ -62,6 +64,7 @@ pub struct OverlayState {
     pub waiting: Option<Waiting>,
     pub touch_progress: f32,
     pub collapsed: bool,
+    peeking: bool,
     pub focused: bool,
     pub closed: bool,
     pub japanese: bool,
@@ -133,6 +136,7 @@ impl OverlayState {
             waiting: None,
             touch_progress: 0.,
             collapsed: false,
+            peeking: false,
             focused: false,
             closed: false,
             japanese: true,
@@ -155,6 +159,9 @@ impl OverlayState {
             theme: Theme::default(),
         }
     }
+    pub fn expanded(&self) -> bool {
+        !self.collapsed || self.peeking
+    }
     pub fn event(&mut self, event: Event) {
         if (matches!(event, Event::Close | Event::ToggleCollapse)
             || (matches!(event, Event::Escape) && self.focused))
@@ -171,9 +178,23 @@ impl OverlayState {
         }
         match event {
             Event::ToggleCollapse => {
+                self.peeking = false;
                 self.collapsed = !self.collapsed;
                 self.command_open = false;
                 self.focused = false;
+            }
+            Event::Hover(inside) if self.collapsed && !self.closed => {
+                self.peeking = inside;
+                if !inside {
+                    self.command_open = false;
+                    self.focused = false;
+                    #[cfg(feature = "rune-ui")]
+                    self.secret.clear_and_hide();
+                }
+            }
+            Event::Focus if !self.closed => {
+                self.peeking = false;
+                self.collapsed = false;
             }
             Event::Escape if self.focused => self.closed = true,
             Event::Close => self.closed = true,

@@ -111,6 +111,14 @@ fn serve(
                 Command::Status { watch } => {
                     return control::status(stream, &manager, owner, watch);
                 }
+                Command::Focus => {
+                    let event = manager
+                        .lock()
+                        .unwrap()
+                        .command(owner, Command::Focus, now());
+                    serde_json::to_writer(&mut stream, &event)?;
+                    return stream.write_all(b"\n");
+                }
                 Command::Reload => {
                     let result =
                         Config::load().and_then(|config| runtime.lock().unwrap().apply(config));
@@ -220,6 +228,7 @@ fn transition_log(previous: &Event, event: &Event, release: bool) -> Option<Diag
         return None;
     }
     match event {
+        Event::Granted { id } if matches!(previous, Event::Focus { id: old } if old == id) => None,
         Event::Granted { .. } => Some(Diagnostic::Granted),
         Event::Rejected => Some(Diagnostic::Rejected),
         Event::Revoked { .. } => Some(Diagnostic::Cancelled),
@@ -270,7 +279,49 @@ mod tests {
     use super::*;
     use keyveil_daemon::{Client, Event, Kind};
     #[test]
+    fn status_connection_cannot_request_focus() {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let manager = Arc::new(Mutex::new(Manager::default()));
+        manager.lock().unwrap().command(
+            1,
+            Command::Request {
+                id: "active".into(),
+                kind: Kind::Notification,
+                deadline_ms: now() + 10000,
+            },
+            now(),
+        );
+        let shared = manager.clone();
+        let worker = std::thread::spawn(move || {
+            let _ = serve(server, shared, 2, Arc::default());
+        });
+        serde_json::to_writer(&mut client, &Command::Status { watch: true }).unwrap();
+        client.write_all(b"\n").unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        read_frame(&mut reader).unwrap();
+        serde_json::to_writer(&mut client, &Command::Focus).unwrap();
+        client.write_all(b"\n").unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            manager.lock().unwrap().command(1, Command::Poll, now()),
+            Event::Granted {
+                id: "active".into()
+            }
+        );
+    }
+    #[test]
     fn polling_does_not_duplicate_diagnostics_or_release_queued_requests() {
+        assert!(
+            transition_log(
+                &Event::Focus { id: "a".into() },
+                &Event::Granted { id: "a".into() },
+                false
+            )
+            .is_none()
+        );
         assert!(
             transition_log(
                 &Event::Granted { id: "a".into() },

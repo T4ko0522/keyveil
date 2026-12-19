@@ -148,3 +148,34 @@ fn config_check_validates_without_daemon_or_history() {
     assert_eq!(check().status.code(), Some(2));
     assert!(!tmp.path().join(".local/state").exists());
 }
+
+#[test]
+fn focus_uses_a_dedicated_request_without_context() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixListener,
+    };
+    for (reply, expected) in [("Focused", 0), ("Rejected", 1)] {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("keyveil")).unwrap();
+        let listener = UnixListener::bind(tmp.path().join("keyveil/daemon.sock")).unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut packet = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut packet)
+                .unwrap();
+            assert_eq!(packet, "\"Focus\"\n");
+            writeln!(stream, "\"{reply}\"").unwrap();
+        });
+        let result = Command::new(env!("CARGO_BIN_EXE_keyveil"))
+            .env_clear()
+            .env("HOME", tmp.path())
+            .env("XDG_RUNTIME_DIR", tmp.path())
+            .arg("focus")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(expected));
+        worker.join().unwrap();
+    }
+}

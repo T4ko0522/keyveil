@@ -829,7 +829,7 @@ fn agent_exit_clears_the_surface_on_the_first_finished_frame() {
     let scene = cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (w, h), [0.; 4]);
     let mut buf = vec![0; (w * h * 4) as usize];
     cpu_boot::paint(&scene, &mut cpu_boot::Target::new(&mut buf, w, h), 1).unwrap();
-    assert!(buf.chunks_exact(4).all(|pixel| pixel[3] == 0));
+    assert!(buf.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0));
 }
 
 #[cfg(feature = "rune-ui")]

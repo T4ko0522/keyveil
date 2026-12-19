@@ -259,7 +259,7 @@ mod tests {
                 .chunks_exact(frame.width as usize * 4)
                 .skip(105 * 2)
                 .take(10 * 2)
-                .flat_map(|row| row[36 * 2 * 4..76 * 2 * 4].chunks_exact(4))
+                .flat_map(|row| row[36 * 2 * 4..76 * 2 * 4].as_chunks::<4>().0)
                 .flat_map(|p| p[..3].iter().copied())
                 .max()
                 .unwrap();

@@ -1,3 +1,7 @@
+#[path = "keyveild/control.rs"]
+mod control;
+#[path = "keyveild/reminders.rs"]
+mod reminders;
 #[path = "keyveild/session.rs"]
 mod session;
 #[path = "keyveild/sudo_guard.rs"]
@@ -89,7 +93,7 @@ fn serve(
     mut stream: UnixStream,
     manager: Arc<Mutex<Manager>>,
     owner: u64,
-    level: Level,
+    runtime: Arc<Mutex<control::Runtime>>,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -97,9 +101,30 @@ fn serve(
     let started = Instant::now();
     let mut previous = Event::Idle;
     let mut sudo_guard = sudo_guard::SudoGuard::default();
+    let mut first = true;
     loop {
         let bytes = read_frame(&mut reader)?;
         let command: Command = serde_json::from_slice(&bytes)?;
+        if first {
+            first = false;
+            match command {
+                Command::Status { watch } => {
+                    return control::status(stream, &manager, owner, watch);
+                }
+                Command::Reload => {
+                    let result =
+                        Config::load().and_then(|config| runtime.lock().unwrap().apply(config));
+                    let event = if result.is_ok() {
+                        Event::Reloaded
+                    } else {
+                        Event::Rejected
+                    };
+                    serde_json::to_writer(&mut stream, &event)?;
+                    return stream.write_all(b"\n");
+                }
+                _ => (),
+            }
+        }
         let release = matches!(
             command,
             Command::Release { .. } | Command::FinishInteraction { .. }
@@ -111,7 +136,7 @@ fn serve(
         sudo_guard.observe(&command, &event)?;
         if let Some(diagnostic) = transition_log(&previous, &event, release) {
             diagnose(
-                level,
+                runtime.lock().unwrap().level,
                 owner,
                 diagnostic,
                 started.elapsed().as_millis() as u64,
@@ -151,7 +176,8 @@ impl Drop for SocketGuard {
 }
 fn main() -> io::Result<()> {
     let config = Config::load()?;
-    let level = config.logging.level;
+    let runtime = Arc::new(Mutex::new(control::Runtime::default()));
+    runtime.lock().unwrap().apply(config)?;
     let socket = runtime_dir()?.join("daemon.sock");
     // An existing socket is never removed automatically. This prevents stealing a live endpoint.
     let listener = UnixListener::bind(&socket)?;
@@ -159,13 +185,11 @@ fn main() -> io::Result<()> {
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
     let manager = Arc::new(Mutex::new(Manager::default()));
     session::start(manager.clone());
-    if let Some(path) = config.touch.waiting_file {
-        let watch = WaitingFile::watch(&path)?;
+    {
+        let runtime = runtime.clone();
         let manager = manager.clone();
         let executable = std::env::current_exe()?.with_file_name("keyveil");
-        std::thread::spawn(move || {
-            let _ = touch_notifications(watch, manager, executable);
-        });
+        std::thread::spawn(move || control::notifications(runtime, manager, executable));
     }
     let sequence = AtomicU64::new(1);
     for incoming in listener.incoming() {
@@ -174,13 +198,14 @@ fn main() -> io::Result<()> {
             continue;
         }
         let owner = sequence.fetch_add(1, Ordering::Relaxed);
+        let runtime = runtime.clone();
         let manager = manager.clone();
         std::thread::spawn(move || {
             let started = Instant::now();
-            let _ = serve(stream, manager.clone(), owner, level);
+            let _ = serve(stream, manager.clone(), owner, runtime.clone());
             manager.lock().unwrap().disconnect(owner);
             diagnose(
-                level,
+                runtime.lock().unwrap().level,
                 owner,
                 Diagnostic::Disconnected,
                 started.elapsed().as_millis() as u64,
@@ -239,34 +264,6 @@ impl Drop for Notification {
         self.stop();
     }
 }
-fn touch_notifications(
-    watch: WaitingFile,
-    manager: Arc<Mutex<Manager>>,
-    executable: PathBuf,
-) -> io::Result<()> {
-    let mut notification = Notification(None);
-    let mut waiting = false;
-    let mut generation = manager.lock().unwrap().lock_generation();
-    loop {
-        for event in watch.drain()? {
-            match event {
-                TouchEvent::Waiting => waiting = true,
-                TouchEvent::Ended => waiting = false,
-                _ => (),
-            }
-        }
-        let (locked, current) = {
-            let m = manager.lock().unwrap();
-            (m.is_locked(), m.lock_generation())
-        };
-        if locked || current != generation {
-            waiting = false;
-            generation = current;
-        }
-        notification.update(waiting, &executable)?;
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -312,7 +309,7 @@ mod tests {
         let thread = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             assert_eq!(peer_uid(&stream).unwrap(), unsafe { libc::geteuid() });
-            let _ = serve(stream, server_manager.clone(), 1, Level::Off);
+            let _ = serve(stream, server_manager.clone(), 1, Arc::default());
             server_manager.lock().unwrap().disconnect(1);
         });
         let mut client = Client::connect(&path).unwrap();

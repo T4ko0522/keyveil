@@ -1,5 +1,7 @@
 //! Public display-lease protocol. No secret input or execution command is accepted.
+mod status;
 use serde::{Deserialize, Serialize};
+pub use status::*;
 use std::{
     collections::VecDeque,
     io::{self, BufRead, BufReader, Write},
@@ -31,6 +33,10 @@ pub enum Command {
         id: String,
     },
     Poll,
+    Status {
+        watch: bool,
+    },
+    Reload,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
@@ -39,6 +45,7 @@ pub enum Event {
     Revoked { id: String },
     Idle,
     Rejected,
+    Reloaded,
 }
 #[derive(Debug, Clone)]
 struct Lease {
@@ -46,6 +53,7 @@ struct Lease {
     id: String,
     kind: Kind,
     deadline: u64,
+    started: u64,
     revoked: bool,
 }
 #[derive(Default)]
@@ -54,11 +62,20 @@ pub struct Manager {
     queue: VecDeque<Lease>,
     locked: bool,
     lock_generation: u64,
+    subscribers: std::collections::HashMap<u64, std::sync::mpsc::SyncSender<Status>>,
+    last_status: Option<Status>,
+    observed_ms: u64,
 }
 impl Manager {
     pub fn command(&mut self, owner: u64, command: Command, now: u64) -> Event {
         self.expire(now);
+        let event = self.apply(owner, command, now);
+        self.publish();
+        event
+    }
+    fn apply(&mut self, owner: u64, command: Command, now: u64) -> Event {
         match command {
+            Command::Status { .. } | Command::Reload => Event::Rejected,
             Command::Request {
                 id,
                 kind,
@@ -81,6 +98,7 @@ impl Manager {
                     id: id.clone(),
                     kind,
                     deadline: deadline_ms,
+                    started: now,
                     revoked: false,
                 };
                 if self.active.is_none() {
@@ -149,17 +167,21 @@ impl Manager {
         }
     }
     pub fn expire(&mut self, now: u64) {
+        self.observed_ms = now;
         self.queue.retain(|l| l.deadline > now);
         if let Some(l) = self.active.as_mut().filter(|l| l.deadline <= now) {
             l.revoked = true;
         }
+        self.publish();
     }
     pub fn disconnect(&mut self, owner: u64) {
+        self.subscribers.remove(&owner);
         self.queue.retain(|l| l.owner != owner);
         if self.active.as_ref().is_some_and(|l| l.owner == owner) {
             self.active = None;
             self.promote();
         }
+        self.publish();
     }
     pub fn lock_generation(&self) -> u64 {
         self.lock_generation
@@ -175,6 +197,7 @@ impl Manager {
                 l.revoked = true;
             }
         }
+        self.publish();
     }
 }
 

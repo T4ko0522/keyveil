@@ -1,0 +1,156 @@
+use super::*;
+use keyveil_core::Notifications;
+use std::path::Path;
+
+#[derive(Default)]
+pub(super) struct Runtime {
+    pub level: Level,
+    path: Option<PathBuf>,
+    watch: Option<WaitingFile>,
+    revision: u64,
+    notifications: Notifications,
+}
+
+impl Runtime {
+    pub fn apply(&mut self, config: Config) -> io::Result<()> {
+        let path = config.touch.waiting_file;
+        if path != self.path || (path.is_some() && self.watch.is_none()) {
+            self.watch = path.as_deref().map(WaitingFile::watch).transpose()?;
+            self.path = path;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        self.level = config.logging.level;
+        self.notifications = config.notifications;
+        Ok(())
+    }
+}
+
+pub(super) fn status(
+    mut stream: UnixStream,
+    manager: &Mutex<Manager>,
+    owner: u64,
+    watch: bool,
+) -> io::Result<()> {
+    let rx = manager.lock().unwrap().subscribe(owner, now());
+    loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(value) => {
+                serde_json::to_writer(&mut stream, &value)?;
+                stream.write_all(b"\n")?;
+                if !watch {
+                    return Ok(());
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                // No requests are accepted on this read-only connection.
+                let mut fd = libc::pollfd {
+                    fd: stream.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                if unsafe { libc::poll(&mut fd, 1, 0) } != 0 {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn notifications(
+    runtime: Arc<Mutex<Runtime>>,
+    manager: Arc<Mutex<Manager>>,
+    executable: PathBuf,
+) {
+    use reminders::{Inputs, Output, Policy, ReminderTracker};
+    let mut notification = Notification(None);
+    let output = Output::default();
+    let mut settings = Notifications::default();
+    let mut tracker = ReminderTracker::new(Policy::default());
+    let mut waiting = false;
+    let mut generation = manager.lock().unwrap().lock_generation();
+    let mut revision = runtime.lock().unwrap().revision;
+    let mut next_scan = Instant::now();
+    let mut connected = false;
+    loop {
+        let config = {
+            let mut r = runtime.lock().unwrap();
+            if r.revision != revision {
+                revision = r.revision;
+                waiting = false;
+            }
+            if let Some(watch) = &r.watch {
+                match watch.drain() {
+                    Ok(events) => {
+                        for event in events {
+                            match event {
+                                TouchEvent::Waiting => waiting = true,
+                                TouchEvent::Ended => waiting = false,
+                                _ => (),
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        waiting = false;
+                        r.watch = None;
+                    }
+                }
+            }
+            r.notifications
+        };
+        if config != settings {
+            settings = config;
+            let seconds = |n: std::num::NonZeroU32| Duration::from_secs(n.get().into());
+            tracker = ReminderTracker::new(Policy {
+                waiting_after: config.waiting_after_seconds.map(seconds),
+                key_left_after: config.key_left_after_seconds.map(seconds),
+            });
+            next_scan = Instant::now();
+        }
+        if config.key_left_after_seconds.is_some() && Instant::now() >= next_scan {
+            connected = reminders::connected_yubikeys(Path::new("/sys/bus/usb/devices"))
+                .is_ok_and(|n| n > 0);
+            next_scan = Instant::now() + Duration::from_secs(1);
+        }
+        let (locked, current) = {
+            let m = manager.lock().unwrap();
+            (
+                m.is_locked() || generation != m.lock_generation(),
+                m.lock_generation(),
+            )
+        };
+        generation = current;
+        if locked {
+            waiting = false;
+        }
+        output.update(tracker.update(
+            Inputs {
+                waiting,
+                locked,
+                key_connected: connected,
+            },
+            Instant::now(),
+        ));
+        if notification.update(waiting, &executable).is_err() {
+            waiting = false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn failed_watch_replacement_preserves_settings() {
+        let mut runtime = Runtime::default();
+        let mut config = Config::default();
+        config.logging.level = Level::Off;
+        runtime.apply(config).unwrap();
+        let mut invalid = Config::default();
+        invalid.touch.waiting_file = Some("/".into());
+        assert!(runtime.apply(invalid).is_err());
+        assert_eq!(runtime.level, Level::Off);
+        assert_eq!(runtime.revision, 0);
+    }
+}

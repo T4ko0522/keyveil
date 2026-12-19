@@ -15,6 +15,16 @@ mod tests {
         assert!(toml::from_str::<Config>("[overlay]\nmonitor = 'DP-1'").is_err());
     }
     #[test]
+    fn notification_delays_must_be_positive() {
+        assert!(
+            toml::from_str::<Config>(
+                "[notifications]\nwaiting_after_seconds=15\nkey_left_after_seconds=120"
+            )
+            .is_ok()
+        );
+        assert!(toml::from_str::<Config>("[notifications]\nwaiting_after_seconds=0").is_err());
+    }
+    #[test]
     fn defaults_are_private() {
         let c: Config = toml::from_str("").unwrap();
         assert!(
@@ -41,6 +51,7 @@ use std::{env, fs, io, path::PathBuf};
 pub struct Config {
     pub overlay: Overlay,
     pub touch: Touch,
+    pub notifications: Notifications,
     pub theme: Theme,
     pub logging: Logging,
     pub audit: Audit,
@@ -263,4 +274,11 @@ mod theme_tests {
         assert_eq!(config.theme.font_size, 14.);
         assert_eq!(config.theme.width, 800.);
     }
+}
+
+#[derive(Default, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notifications {
+    pub waiting_after_seconds: Option<std::num::NonZeroU32>,
+    pub key_left_after_seconds: Option<std::num::NonZeroU32>,
 }

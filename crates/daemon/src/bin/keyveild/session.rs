@@ -27,39 +27,6 @@ fn supervise(
     manager.lock().unwrap().set_locked(true);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn short_lock_revokes_even_when_every_snapshot_is_unlocked() {
-        let mut m = Manager::default();
-        let request = Command::Request {
-            id: "test".into(),
-            kind: keyveil_daemon::Kind::Interaction,
-            deadline_ms: u64::MAX,
-        };
-        assert!(matches!(m.command(1, request, 0), Event::Granted { .. }));
-        let manager = Mutex::new(m);
-        let (tx, rx) = mpsc::channel();
-        tx.send(Change::Ready(false)).unwrap();
-        tx.send(Change::Invalidate).unwrap();
-        tx.send(Change::Sleep(false)).unwrap();
-        drop(tx);
-        let samples = std::cell::Cell::new(0);
-        supervise(&manager, rx, || {
-            samples.set(samples.get() + 1);
-            if samples.get() == 3 {
-                assert!(matches!(
-                    manager.lock().unwrap().command(1, Command::Poll, 1),
-                    Event::Revoked { .. }
-                ));
-            }
-            true
-        });
-        assert_eq!(samples.get(), 3);
-    }
-}
-
 pub(super) fn start(manager: Arc<Mutex<Manager>>) {
     manager.lock().unwrap().set_locked(true);
     std::thread::spawn(move || {
@@ -133,4 +100,36 @@ fn monitor(tx: mpsc::Sender<Change>) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn short_lock_revokes_even_when_every_snapshot_is_unlocked() {
+        let mut m = Manager::default();
+        let request = Command::Request {
+            id: "test".into(),
+            kind: keyveil_daemon::Kind::Interaction,
+            deadline_ms: u64::MAX,
+        };
+        assert!(matches!(m.command(1, request, 0), Event::Granted { .. }));
+        let manager = Mutex::new(m);
+        let (tx, rx) = mpsc::channel();
+        tx.send(Change::Ready(false)).unwrap();
+        tx.send(Change::Invalidate).unwrap();
+        tx.send(Change::Sleep(false)).unwrap();
+        drop(tx);
+        let samples = std::cell::Cell::new(0);
+        supervise(&manager, rx, || {
+            samples.set(samples.get() + 1);
+            if samples.get() == 3 {
+                assert!(matches!(
+                    manager.lock().unwrap().command(1, Command::Poll, 1),
+                    Event::Revoked { .. }
+                ));
+            }
+            true
+        });
+        assert_eq!(samples.get(), 3);
+    }
 }

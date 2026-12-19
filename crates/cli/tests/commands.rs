@@ -129,3 +129,22 @@ fn theme_dimension_boundaries_are_accepted() {
         assert!(result.status.success(), "{:?}", result.stderr);
     }
 }
+
+#[test]
+fn config_check_validates_without_daemon_or_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(".config/keyveil");
+    fs::create_dir_all(&dir).unwrap();
+    let check = || {
+        Command::new(env!("CARGO_BIN_EXE_keyveil"))
+            .env_clear()
+            .env("HOME", tmp.path())
+            .args(["config", "check"])
+            .output()
+            .unwrap()
+    };
+    assert!(check().status.success());
+    fs::write(dir.join("config.toml"), "unknown_key=true").unwrap();
+    assert_eq!(check().status.code(), Some(2));
+    assert!(!tmp.path().join(".local/state").exists());
+}

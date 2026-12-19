@@ -247,8 +247,49 @@ fn probe(daemon: &Path, cli: &Path) -> io::Result<()> {
         }
         thread::sleep(Duration::from_millis(50));
     }
+    let mut subscriber = keyveil_daemon::StatusClient::connect(&socket, true)?;
+    assert_eq!(subscriber.read()?.state, keyveil_daemon::State::Active);
+    let config_path = root.join("keyveil/config.toml");
+    let original = fs::read_to_string(&config_path)?;
+    fs::write(
+        &config_path,
+        format!("{original}\n[agent_sudo]\nuse_auth_cache=true\n"),
+    )?;
+    assert_eq!(
+        Client::connect(&socket)?.send(&Request::Reload)?,
+        Event::Reloaded
+    );
+    assert_eq!(
+        client.send(&Request::Poll)?,
+        Event::Granted {
+            id: "fixture".into()
+        }
+    );
+    fs::write(&config_path, "[logging]\nlevel=\"invalid\"")?;
+    assert_eq!(
+        Client::connect(&socket)?.send(&Request::Reload)?,
+        Event::Rejected
+    );
+    fs::write(&config_path, original)?;
     bus.locked(true)?;
     bus.locked(false)?;
+    subscriber
+        .shutdown_handle()?
+        .set_read_timeout(Some(Duration::from_secs(3)))?;
+    let mut locked = false;
+    let mut revoked = false;
+    for _ in 0..8 {
+        match subscriber.read()?.state {
+            keyveil_daemon::State::Locked => locked = true,
+            keyveil_daemon::State::Revoked if locked => {
+                revoked = true;
+                break;
+            }
+            _ => continue,
+        }
+    }
+    assert!(locked && revoked);
+    drop(subscriber);
     wait_for(
         &mut client,
         Event::Revoked {

@@ -4,7 +4,7 @@
 | --- | --- |
 | [Phase 0　技術検証](phase-0-validation/README.md) | 部分検証 |
 | [Phase 1　プロジェクト基盤](phase-1-foundation/README.md) | 基盤実装済み・ CI 未実行 |
-| [Phase 2　Rune UI](phase-2-overlay/README.md) | ヘッドレス検証済み |
+| [Phase 2　Rune UI](phase-2-overlay/README.md) | ヘッドレス検証済み・実機配置確認待ち |
 | [Phase 3　常駐処理とタッチ通知](phase-3-daemon/README.md) | 実機確認待ち |
 | [Phase 4　AI Sudo と実行履歴](phase-4-agent-sudo/README.md) | 非特権検証済み・特権起動無効 |
 | [Phase 5　Pinentry と SSH](phase-5-credentials/README.md) | 技術検証のみ実施 |

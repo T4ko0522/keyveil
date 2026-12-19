@@ -247,3 +247,18 @@ fn default_notch_blocks_underlying_bar_content() {
         [0., 0., 0., 1.]
     );
 }
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn loads_ui_and_code_fonts_in_order() {
+    let fonts = ui::fonts().unwrap();
+    let expected: Vec<_> = ["KEYVEIL_FONT", "KEYVEIL_CODE_FONT"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|path| std::fs::read(path).unwrap())
+        .collect();
+    assert_eq!(fonts.len(), expected.len());
+    for (font, expected) in fonts.iter().zip(expected) {
+        assert!(*font == expected);
+    }
+}

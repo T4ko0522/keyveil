@@ -6,6 +6,26 @@
   outputs =
     { nixpkgs, ... }:
     let
+      fonts =
+        pkgs:
+        let
+          archive = pkgs.fetchurl {
+            url = "https://seed.line.me/src/images/fonts/LINE_Seed_JP.zip";
+            hash = "sha256-dcAUTLEHbqH+XJvwgTljM9QLbUtmxfgSYE6sLAh/T0g=";
+          };
+          bundle = pkgs.runCommand "keyveil-fonts" { } ''
+            mkdir -p "$out/licenses"
+            cp ${./nix/font-licenses}/* "$out/licenses/"
+            ${pkgs.unzip}/bin/unzip -p ${archive} '*/Desktop/OTF/LINESeedJP_OTF_Rg.otf' > "$out/LINESeedJP_OTF_Rg.otf"
+            ${pkgs.unzip}/bin/unzip -p ${archive} '*/OFL.txt' > "$out/licenses/LINE-Seed-JP"
+            cp ${pkgs.plemoljp}/share/fonts/truetype/PlemolJP-Regular.ttf "$out/"
+          '';
+        in
+        {
+          KEYVEIL_FONT = "${bundle}/LINESeedJP_OTF_Rg.otf";
+          KEYVEIL_CODE_FONT = "${bundle}/PlemolJP-Regular.ttf";
+          licenses = "${bundle}/licenses";
+        };
       forLinux = nixpkgs.lib.genAttrs [
         "x86_64-linux"
         "aarch64-linux"
@@ -32,8 +52,11 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
-          default = pkgs.callPackage ./nix/package.nix { };
-          preview = pkgs.callPackage ./nix/package.nix { preview = true; };
+          default = pkgs.callPackage ./nix/package.nix { fontPaths = fonts pkgs; };
+          preview = pkgs.callPackage ./nix/package.nix {
+            preview = true;
+            fontPaths = fonts pkgs;
+          };
         }
       );
       formatter = forLinux (system: formatter nixpkgs.legacyPackages.${system});
@@ -44,6 +67,7 @@
         in
         {
           default = pkgs.mkShell {
+            inherit (fonts pkgs) KEYVEIL_FONT KEYVEIL_CODE_FONT;
             packages = with pkgs; [
               cargo
               rustc

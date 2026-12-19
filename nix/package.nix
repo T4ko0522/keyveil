@@ -6,7 +6,7 @@
   libxkbcommon,
   vulkan-loader,
   fontconfig,
-  noto-fonts-cjk-sans,
+  fontPaths,
   systemd,
   preview ? false,
 }:
@@ -47,15 +47,19 @@ rustPlatform.buildRustPackage {
       ];
   doCheck = false;
   postInstall = ''
+    ln -s ${fontPaths.licenses} "$out/share/licenses/keyveil/fonts"
     for bin in "$out/bin/"*; do
-      wrapProgram "$bin" --set-default KEYVEIL_FONT ${noto-fonts-cjk-sans}/share/fonts/opentype/noto-cjk/NotoSansCJK-VF.otf.ttc --prefix LD_LIBRARY_PATH : ${
-        lib.makeLibraryPath [
-          wayland
-          libxkbcommon
-          vulkan-loader
-          fontconfig
-        ]
-      } --prefix PATH : ${lib.makeBinPath [ systemd ]}
+      wrapProgram "$bin" \
+        --set-default KEYVEIL_FONT ${fontPaths.KEYVEIL_FONT} \
+        --set-default KEYVEIL_CODE_FONT ${fontPaths.KEYVEIL_CODE_FONT} \
+        --prefix LD_LIBRARY_PATH : ${
+          lib.makeLibraryPath [
+            wayland
+            libxkbcommon
+            vulkan-loader
+            fontconfig
+          ]
+        } --prefix PATH : ${lib.makeBinPath [ systemd ]}
     done
   ''
   + lib.optionalString (!preview) ''

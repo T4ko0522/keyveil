@@ -195,7 +195,7 @@ pub fn launch(
     );
     spec.poll = Some(poll);
     spec.fonts = fonts()?;
-    spec.families = ("Noto Sans CJK JP", "monospace");
+    spec.families = FONT_FAMILIES;
     let mut app = rune::App::new(spec).args(Vec::<String>::new()).windowless();
     let overlay = app.overlay(overlay_spec(), state);
     on_ready(overlay.clone(), app.handle());
@@ -222,15 +222,17 @@ static CHECK: rune::Icon = rune::Icon {
     view: 24.,
     body: r#"<path d="M4 12L9 17L20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
+pub const FONT_FAMILIES: (&str, &str) = ("LINE Seed JP_OTF", "PlemolJP");
+
 pub fn fonts() -> Result<&'static [&'static [u8]], String> {
-    if let Some(path) = std::env::var_os("KEYVEIL_FONT") {
-        let bytes = std::fs::read(path).map_err(|_| "cannot read configured font".to_string())?;
-        Ok(Box::leak(
-            vec![Box::leak(bytes.into_boxed_slice()) as &'static [u8]].into_boxed_slice(),
-        ))
-    } else {
-        Ok(&[])
+    let mut fonts = Vec::new();
+    for key in ["KEYVEIL_FONT", "KEYVEIL_CODE_FONT"] {
+        if let Some(path) = std::env::var_os(key) {
+            let bytes = std::fs::read(path).map_err(|_| format!("cannot read {key}"))?;
+            fonts.push(bytes.leak() as &'static [u8]);
+        }
     }
+    Ok(fonts.leak())
 }
 pub fn poll(s: &mut OverlayState, now: f64, _: &mut rune::Tx) -> bool {
     let was_closed = s.closed;

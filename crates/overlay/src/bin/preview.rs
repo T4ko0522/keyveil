@@ -35,7 +35,7 @@ fn main() {
     let bar = args.next_if(|arg| arg == "--bar").is_some();
     let fonts = keyveil_overlay::ui::fonts().expect("configured font must be readable");
     rune::App::new(AppSpec::<OverlayState> {
-        families: ("Noto Sans CJK JP", "monospace"),
+        families: keyveil_overlay::ui::FONT_FAMILIES,
         fonts,
         poll: Some(keyveil_overlay::ui::poll),
         scenes: &[

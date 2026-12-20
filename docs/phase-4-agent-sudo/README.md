@@ -42,3 +42,5 @@ systemctl の変更予定と取得した現在の状態を区別した。実 sys
 [別の仮想端末からの再利用拒否と 5 分の境界](../poc/p06-sudo-cache/implementation.md#呼び出し元の分離)を確認。session の 6 件と Clippy が通過した。
 
 [文字選択中の起動保留 #30](https://github.com/T4ko0522/keyveil/issues/30) を修正。Rune のヘッドレステストで、変更計画を閉じた後や折りたたみから戻った後も選択が残る間は起動できず、選択解除後は新しい許可だけが有効になることを確認した。
+
+[認証拒否 #36](https://github.com/T4ko0522/keyveil/issues/36) を修正。模擬 journal で別 PID ・別 unit ・期間外の拒否を除外し、認証拒否とコマンド失敗を区別した。実機の拒否は未検証。

@@ -1,4 +1,5 @@
 //! Track the active request within its terminal service.
+mod auth;
 use keyveil_agent::Invocation;
 use std::{
     fs,
@@ -19,6 +20,7 @@ pub struct Sudo {
     unit: String,
     command: Vec<u8>,
     observed: bool,
+    launched: Option<(u32, u64)>,
     stopped: bool,
     pids: std::path::PathBuf,
     permit: std::path::PathBuf,
@@ -66,13 +68,24 @@ impl Sudo {
             unit,
             command: command_bytes(inv),
             observed: false,
+            launched: None,
             stopped: false,
             pids,
             permit,
         })
     }
     pub fn launch(&mut self) -> io::Result<()> {
-        crate::session::launch(&mut self.socket)
+        let since = crate::now_ms();
+        self.launched = Some((crate::session::launch(&mut self.socket)?, since));
+        Ok(())
+    }
+    pub fn authentication_rejected(&self) -> bool {
+        self.launched.is_some_and(|(pid, since)| {
+            auth::query(pid, &self.unit, since, crate::now_ms() + 1)
+                .arg("--boot")
+                .status()
+                .is_ok_and(|s| s.success())
+        })
     }
     pub fn started(&mut self) -> bool {
         if self.observed {

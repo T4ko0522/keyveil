@@ -494,6 +494,11 @@ impl LaunchGate {
         let outcome = match self.execution {
             ExecutionState::Running if status.success() => Outcome::Success,
             ExecutionState::Running => Outcome::Failed,
+            ExecutionState::LaunchRequested
+                if self.authentication == AuthenticationState::Rejected && !status.success() =>
+            {
+                Outcome::Failed
+            }
             ExecutionState::LaunchRequested | ExecutionState::CancellationRequested => {
                 Outcome::Unknown
             }

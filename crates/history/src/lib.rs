@@ -49,6 +49,7 @@ pub enum Reason {
     LeaseLost,
     Unavailable,
     Rejected,
+    AuthenticationRejected,
     Unverified,
 }
 impl Record {

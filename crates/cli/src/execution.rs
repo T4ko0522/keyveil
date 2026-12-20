@@ -41,7 +41,15 @@ impl Report {
             result,
             code: status.code(),
             stopped: true,
-            reason: (result == Outcome::Unknown).then_some(Reason::Unverified),
+            reason: match result {
+                Outcome::Unknown => Some(Reason::Unverified),
+                Outcome::Failed
+                    if gate.authentication() == keyveil_agent::AuthenticationState::Rejected =>
+                {
+                    Some(Reason::AuthenticationRejected)
+                }
+                _ => None,
+            },
         }
     }
     pub fn status(self) -> u8 {
@@ -67,6 +75,14 @@ impl Report {
                 "Exit code"
             };
             state.details = format!("{label} {code}\n{}", state.details);
+            if self.reason == Some(Reason::AuthenticationRejected) {
+                let message = if state.japanese {
+                    "認証拒否"
+                } else {
+                    "Authentication rejected"
+                };
+                state.details.insert_str(0, &format!("{message} · "));
+            }
         }
     }
 }
@@ -153,6 +169,14 @@ impl Execution {
         let Some(status) = child.try_wait().map_err(|_| Reason::Unavailable)? else {
             return Ok(None);
         };
+        if self.gate.execution() == ExecutionState::LaunchRequested
+            && status.code() == Some(1)
+            && child.authentication_rejected()
+        {
+            self.gate
+                .observe_authentication(false)
+                .map_err(|_| Reason::Unavailable)?;
+        }
         let mut report = Report::exited(&mut self.gate, status);
         if !child.cancel() {
             report.stopped = false;
@@ -176,6 +200,19 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
 
+    #[test]
+    fn explicit_authentication_rejection_is_not_an_unknown_exit() {
+        let mut gate = LaunchGate::new(false);
+        gate.presented(Some(5), 5).unwrap();
+        gate.mark_started(5).unwrap();
+        gate.observe_authentication(false).unwrap();
+        let report = Report::exited(&mut gate, ExitStatus::from_raw(1 << 8));
+        assert_eq!(report.result, Outcome::Failed);
+        let mut state = OverlayState::new(Scene::Agent);
+        state.japanese = true;
+        report.display(&mut state);
+        assert!(state.details.contains("認証拒否"));
+    }
     #[test]
     fn exit_without_start_keeps_code_and_unknown_result() {
         for code in [0, 1, 7] {

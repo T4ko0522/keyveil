@@ -171,10 +171,13 @@ fn wait_commit(socket: &mut UnixStream) -> io::Result<()> {
     socket.write_all(b"R")?;
     expect(socket, b'L')
 }
-pub fn launch(socket: &mut UnixStream) -> io::Result<()> {
+pub fn launch(socket: &mut UnixStream) -> io::Result<u32> {
     socket.write_all(b"L")?;
     expect(socket, b'S')?;
-    socket.set_nonblocking(true)
+    let mut pid = [0; 4];
+    socket.read_exact(&mut pid)?;
+    socket.set_nonblocking(true)?;
+    Ok(u32::from_ne_bytes(pid))
 }
 
 // No executable or arguments are accepted over the socket. Recover the literal invocation
@@ -231,6 +234,7 @@ fn execute(
     let start = Instant::now();
     let mut child = sudo_command(&inv, cache).stdout(out).stderr(err).spawn()?;
     socket.write_all(b"S")?;
+    socket.write_all(&child.id().to_ne_bytes())?;
     loop {
         if !active(&mut socket, &grant) || start.elapsed() >= LIMIT {
             // Exiting the main process stops the entire service, including descendants.

@@ -183,6 +183,13 @@ fn authentication_observation_requires_launch_and_rejection_blocks_start() {
     assert!(gate.observe_execution_started().is_err());
     assert!(!gate.ready(1));
     assert!(gate.mark_started(1).is_err());
+    use std::os::unix::process::ExitStatusExt;
+    gate.observe_exit(std::process::ExitStatus::from_raw(256))
+        .unwrap();
+    assert_eq!(
+        gate.execution(),
+        keyveil_agent::ExecutionState::Finished(keyveil_agent::Outcome::Failed)
+    );
 }
 
 #[test]

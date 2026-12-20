@@ -17,8 +17,14 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 pub(super) struct LeaseSignals {
     pub revoked: AtomicBool,
     focus: AtomicBool,
+    transfer: std::sync::Mutex<Option<mpsc::Sender<()>>>,
 }
 impl LeaseSignals {
+    pub fn continue_notification(&self) -> bool {
+        let (tx, rx) = mpsc::channel();
+        *self.transfer.lock().unwrap() = Some(tx);
+        rx.recv_timeout(Duration::from_secs(1)).is_ok() && !self.revoked.load(Ordering::Acquire)
+    }
     pub fn take_focus(&self) -> bool {
         self.focus.swap(false, Ordering::AcqRel)
     }
@@ -26,6 +32,27 @@ impl LeaseSignals {
 
 pub(super) fn interact<T>(
     path: &Path,
+    timeout: Duration,
+    render: impl FnOnce(Arc<LeaseSignals>) -> Option<T>,
+) -> Option<T> {
+    with_lease(path, Kind::Interaction, timeout, render)
+}
+
+pub(super) fn notify(path: &Path, render: impl FnOnce(Arc<LeaseSignals>)) {
+    with_lease(
+        path,
+        Kind::Notification,
+        Duration::from_secs(5),
+        |signals| {
+            render(signals);
+            None::<()>
+        },
+    );
+}
+
+fn with_lease<T>(
+    path: &Path,
+    kind: Kind,
     timeout: Duration,
     render: impl FnOnce(Arc<LeaseSignals>) -> Option<T>,
 ) -> Option<T> {
@@ -45,7 +72,7 @@ pub(super) fn interact<T>(
     let revoked = Arc::new(LeaseSignals::default());
     let mut request = Command::Request {
         id: id.clone(),
-        kind: Kind::Interaction,
+        kind,
         deadline_ms,
     };
     loop {
@@ -74,8 +101,18 @@ pub(super) fn interact<T>(
                     flag.revoked.store(true, Ordering::Release);
                     break;
                 }
-                match client.send(&Command::Poll) {
-                    Ok(Event::Granted { id }) if id == *owner => (),
+                let transfer = flag.transfer.lock().unwrap().take();
+                let command = if transfer.is_some() {
+                    Command::ContinueNotification { id: owner.clone() }
+                } else {
+                    Command::Poll
+                };
+                match client.send(&command) {
+                    Ok(Event::Granted { id }) if id == *owner => {
+                        if let Some(sender) = transfer {
+                            let _ = sender.send(());
+                        }
+                    }
                     Ok(Event::Focus { id }) if id == *owner => {
                         flag.focus.store(true, Ordering::Release);
                     }

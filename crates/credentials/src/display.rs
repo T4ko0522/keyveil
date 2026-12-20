@@ -6,11 +6,13 @@ mod tests;
 use crate::{
     askpass,
     pinentry::{self, Attempts, Prompt},
+    signing::{Status, status},
 };
 use keyveil_core::{Theme, japanese};
-use keyveil_overlay::{CredentialAnswer, OverlayState, Scene, ui};
+use keyveil_overlay::{CredentialAnswer, CredentialOperation, OverlayState, Scene, ui};
 use rune_edit::SecretString;
 use std::{
+    os::unix::net::UnixStream,
     path::PathBuf,
     sync::{Arc, atomic::Ordering, mpsc},
     thread,
@@ -19,6 +21,28 @@ use std::{
 
 type Render =
     fn(OverlayState, keyveil_core::Overlay, Arc<lease::LeaseSignals>) -> Option<CredentialAnswer>;
+
+pub struct SigningPanel {
+    cancel: mpsc::Sender<()>,
+    worker: thread::JoinHandle<()>,
+}
+
+impl SigningPanel {
+    pub fn cancel(self) {
+        let _ = self.cancel.send(());
+        self.wait();
+    }
+
+    pub fn wait(self) {
+        let _ = self.worker.join();
+    }
+}
+
+struct Signing {
+    reply: mpsc::Sender<SecretString>,
+    stream: Arc<UnixStream>,
+    canceled: mpsc::Receiver<()>,
+}
 
 pub struct RuneUi {
     socket: PathBuf,
@@ -49,7 +73,25 @@ impl RuneUi {
             render: launch,
         }
     }
-    fn show(&self, scene: Scene, source: &str, prompt: Prompt) -> Option<CredentialAnswer> {
+    pub fn signature_created(&self) {
+        let state = OverlayState::signature_created(self.theme.clone(), japanese());
+        lease::notify(&self.socket, |revoked| {
+            (self.render)(state, self.output.clone(), revoked);
+        });
+    }
+
+    pub fn ssh_connected(&self) {
+        let mut state = OverlayState::new(Scene::Success);
+        state.theme = self.theme.clone();
+        state.japanese = japanese();
+        state.operation = Some(CredentialOperation::Ssh);
+        state.finish_operation();
+        lease::notify(&self.socket, |revoked| {
+            (self.render)(state, self.output.clone(), revoked);
+        });
+    }
+
+    fn prepare(&self, scene: Scene, source: &str, prompt: Prompt) -> OverlayState {
         let mut state = OverlayState::new(scene);
         state.theme = self.theme.clone();
         state.japanese = japanese();
@@ -74,19 +116,68 @@ impl RuneUi {
             .into(),
         };
         state.heading = Some(format!("{source} · {title}"));
-        let mut details = vec![prompt.error, prompt.description, prompt.label];
+        let mut details = vec![prompt.error, prompt.description];
+        if scene == Scene::Secret {
+            state.secret_label = prompt.label;
+        } else {
+            details.push(prompt.label);
+        }
         if scene == Scene::Confirm {
-            for (button, action) in [("OK", prompt.ok), ("×", prompt.cancel)] {
-                if !action.is_empty() && action != button {
-                    details.push(format!("{button}  {action}"));
-                }
-            }
+            state.confirm_label = prompt.ok;
+            state.cancel_label = prompt.cancel;
         }
         state.details = details
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
+        state
+    }
+
+    pub fn signing_input(
+        &self,
+        prompt: Prompt,
+        stream: Arc<UnixStream>,
+    ) -> (Option<SecretString>, SigningPanel) {
+        self.operation_input(prompt, stream, CredentialOperation::Gpg)
+    }
+
+    pub fn operation_input(
+        &self,
+        prompt: Prompt,
+        stream: Arc<UnixStream>,
+        operation: CredentialOperation,
+    ) -> (Option<SecretString>, SigningPanel) {
+        let source = match operation {
+            CredentialOperation::Gpg => "GnuPG",
+            CredentialOperation::Ssh => "SSH",
+        };
+        let mut state = self.prepare(Scene::Secret, source, prompt);
+        state.operation = Some(operation);
+        let socket = self.socket.clone();
+        let output = self.output.clone();
+        let (reply, rx) = mpsc::channel();
+        let (cancel, canceled) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            lease::interact(&socket, Duration::from_secs(120), |signals| {
+                launch_panel(
+                    state,
+                    output,
+                    signals,
+                    Some(Signing {
+                        reply,
+                        stream,
+                        canceled,
+                    }),
+                );
+                None::<()>
+            });
+        });
+        (rx.recv().ok(), SigningPanel { cancel, worker })
+    }
+
+    fn show(&self, scene: Scene, source: &str, prompt: Prompt) -> Option<CredentialAnswer> {
+        let state = self.prepare(scene, source, prompt);
         lease::interact(&self.socket, Duration::from_secs(120), |revoked| {
             (self.render)(state, self.output.clone(), revoked)
         })
@@ -102,6 +193,12 @@ fn completion(state: &mut OverlayState, invalid: bool) -> DialogStatus {
     if invalid {
         state.event(keyveil_overlay::Event::Close);
         DialogStatus::Finished(None)
+    } else if state.operation.is_some()
+        && state.scene == Scene::Running
+        && !state.closed
+        && let Some(answer) = state.take_answer()
+    {
+        DialogStatus::Finished(Some(answer))
     } else if ui::finished(state) {
         DialogStatus::Finished(state.take_answer())
     } else {
@@ -141,11 +238,27 @@ fn launch(
     output: keyveil_core::Overlay,
     revoked: Arc<lease::LeaseSignals>,
 ) -> Option<CredentialAnswer> {
+    launch_panel(state, output, revoked, None)
+}
+
+fn launch_panel(
+    state: OverlayState,
+    output: keyveil_core::Overlay,
+    revoked: Arc<lease::LeaseSignals>,
+    signing: Option<Signing>,
+) -> Option<CredentialAnswer> {
     let (worker, started) = mpsc::channel();
     let (shutdown, stopped) = mpsc::channel::<()>();
     let result = ui::launch(state, output, move |handle, app| {
         let worker_thread = thread::spawn(move || {
             let answer = monitor(&revoked.revoked, &stopped, |snapshot| {
+                if signing
+                    .as_ref()
+                    .is_some_and(|s| status(&s.stream) != Status::Waiting)
+                {
+                    let _ = snapshot.send(DialogStatus::Finished(None));
+                    return;
+                }
                 if revoked.take_focus() {
                     ui::focus(&handle);
                 }
@@ -156,6 +269,25 @@ fn launch(
                     invalid
                 });
             });
+            let answer = if let Some(signing) = signing {
+                handle.release_keys();
+                if let Some(CredentialAnswer::Secret(pin)) = answer
+                    && revoked.continue_notification()
+                    && signing.reply.send(pin).is_ok()
+                {
+                    drop(signing.reply);
+                    wait_for_signature(
+                        &handle,
+                        &revoked,
+                        &stopped,
+                        &signing.stream,
+                        &signing.canceled,
+                    );
+                }
+                None
+            } else {
+                answer
+            };
             handle.close();
             app.quit();
             answer
@@ -166,6 +298,43 @@ fn launch(
     let answer = started.try_recv().ok()?.join().ok()?;
     result.ok()?;
     answer
+}
+
+fn wait_for_signature(
+    handle: &ui::Panel,
+    signals: &lease::LeaseSignals,
+    stopped: &mpsc::Receiver<()>,
+    stream: &UnixStream,
+    canceled: &mpsc::Receiver<()>,
+) {
+    // A fast signature should still show Running without delaying the caller.
+    let start = std::time::Instant::now();
+    let mut signed = false;
+    monitor(&signals.revoked, stopped, |snapshot| {
+        if !signed {
+            match status(stream) {
+                Status::Waiting => {}
+                Status::Signed => signed = true,
+                Status::Stopped => {
+                    let _ = snapshot.send(DialogStatus::Finished(None));
+                    return;
+                }
+            }
+        }
+        if canceled.try_recv().is_ok() {
+            let _ = snapshot.send(DialogStatus::Finished(None));
+            return;
+        }
+        let ready = signed && start.elapsed() >= Duration::from_millis(300);
+        handle.update_if(move |state, _| {
+            let show = ready && state.scene == Scene::Running && !state.closed;
+            if show {
+                state.finish_operation();
+            }
+            let _ = snapshot.send(completion(state, false));
+            show
+        });
+    });
 }
 
 impl askpass::Ui for RuneUi {

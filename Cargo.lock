@@ -454,7 +454,9 @@ dependencies = [
  "keyveil-core",
  "keyveil-daemon",
  "keyveil-overlay",
+ "libc",
  "rune-edit",
+ "rustix",
  "serde_json",
  "tempfile",
 ]

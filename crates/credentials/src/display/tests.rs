@@ -114,7 +114,8 @@ fn disconnect_and_lock_discard_pending_pin() {
         );
         ui.render = |state, _, revoked| {
             assert_eq!(state.scene, Scene::Secret);
-            assert_eq!(state.details, "Sign\nPIN");
+            assert_eq!(state.details, "Sign");
+            assert_eq!(state.secret_label, "PIN");
             let start = std::time::Instant::now();
             while !revoked.revoked.load(Ordering::Acquire) {
                 assert!(start.elapsed() < Duration::from_secs(3));
@@ -266,4 +267,116 @@ fn revocation_or_window_shutdown_stops_waiting_for_a_busy_renderer() {
         result.recv_timeout(Duration::from_secs(2)).unwrap();
         worker.join().unwrap();
     }
+}
+
+#[test]
+fn signature_completion_auto_dismisses_without_secrets() {
+    let (dir, server) = peer(|mut p| {
+        let Command::Request {
+            id,
+            kind: Kind::Notification,
+            ..
+        } = command(&mut p)
+        else {
+            panic!("expected a noninteractive notification");
+        };
+        reply(&mut p, Event::Granted { id: id.clone() });
+        loop {
+            match command(&mut p) {
+                Command::Release { id: owner } if owner == id => break,
+                Command::Poll => reply(&mut p, Event::Granted { id: id.clone() }),
+                _ => panic!(),
+            }
+        }
+        reply(&mut p, Event::Idle);
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |mut state, _, _| {
+        assert_eq!(state.scene, Scene::Success);
+        assert!(state.heading.as_deref().unwrap().starts_with("GnuPG"));
+        assert!(state.details.is_empty() && state.secret.is_empty());
+        state.tick(0.);
+        state.tick(1.5);
+        assert!(ui::finished(&state));
+        None
+    };
+    ui.signature_created();
+    server.join().unwrap();
+}
+
+#[test]
+fn signing_is_granted_before_the_pin_can_leave_the_dialog() {
+    for grant in [true, false] {
+        let (dir, server) = peer(move |mut p| {
+            let Command::Request {
+                id,
+                kind: Kind::Interaction,
+                ..
+            } = command(&mut p)
+            else {
+                panic!()
+            };
+            reply(&mut p, Event::Granted { id: id.clone() });
+            let mut changed = false;
+            loop {
+                let event = match command(&mut p) {
+                    Command::Poll => Event::Granted { id: id.clone() },
+                    Command::ContinueNotification { id: owner } if owner == id && !changed => {
+                        changed = true;
+                        if grant {
+                            Event::Granted { id: id.clone() }
+                        } else {
+                            Event::Rejected
+                        }
+                    }
+                    Command::Release { id: owner } if changed && owner == id => {
+                        reply(&mut p, Event::Idle);
+                        break;
+                    }
+                    _ => panic!(),
+                };
+                reply(&mut p, event);
+            }
+        });
+        lease::interact(
+            &dir.path().join("daemon.sock"),
+            Duration::from_secs(2),
+            |signals| {
+                assert_eq!(signals.continue_notification(), grant);
+                None::<()>
+            },
+        );
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn confirmation_uses_originating_button_labels_without_adding_them_to_details() {
+    let ui = RuneUi::new(PathBuf::new(), Theme::default(), Default::default());
+    let state = ui.prepare(
+        Scene::Confirm,
+        "GnuPG",
+        Prompt {
+            description: "Allow use of this key?".into(),
+            error: "Public warning".into(),
+            label: "Test key".into(),
+            ok: "Proceed".into(),
+            cancel: "Stop".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(state.confirm_label, "Proceed");
+    assert_eq!(state.cancel_label, "Stop");
+    assert_eq!(
+        state.details,
+        "Public warning\nAllow use of this key?\nTest key"
+    );
+
+    let state = ui.prepare(Scene::Confirm, "SSH", ssh("Allow use of test key?"));
+    assert!(state.confirm_label.is_empty() && state.cancel_label.is_empty());
+    assert_eq!(state.details, "Allow use of test key?");
 }

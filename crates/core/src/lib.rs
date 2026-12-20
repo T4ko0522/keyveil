@@ -132,6 +132,7 @@ impl Config {
                 let config: Self = toml::from_str(&data).map_err(|_| io::ErrorKind::InvalidData)?;
                 let theme = &config.theme;
                 if config.overlay.monitors.values().any(|m| !m.valid())
+                    || !Theme::SCALE_RANGE.contains(&theme.scale)
                     || !theme.radius.is_finite()
                     || theme.radius < 0.
                     || !(8.0..=20.0).contains(&theme.font_size)
@@ -200,6 +201,7 @@ pub enum Outcome {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Theme {
+    pub scale: f32,
     pub font_size: f32,
     pub width: f32,
     pub background: [f32; 4],
@@ -208,11 +210,13 @@ pub struct Theme {
     pub animation: bool,
 }
 impl Theme {
+    const SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.5..=2.;
     pub const DEFAULT_WIDTH: f32 = 604.;
 }
 impl Default for Theme {
     fn default() -> Self {
         Self {
+            scale: 1.,
             font_size: 11.,
             width: Self::DEFAULT_WIDTH,
             background: [0., 0., 0., 1.],
@@ -275,6 +279,7 @@ mod theme_tests {
     #[test]
     fn theme_dimensions_load_defaults_and_configured_values() {
         let defaults = Theme::default();
+        assert_eq!(defaults.scale, 1.);
         assert_eq!(defaults.font_size, 11.);
         assert_eq!(defaults.width, Theme::DEFAULT_WIDTH);
         let config: Config = toml::from_str("[theme]\nfont_size=14.0\nwidth=800.0").unwrap();

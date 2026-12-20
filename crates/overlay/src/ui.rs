@@ -11,7 +11,10 @@ use style::*;
 const EXPANDED_LIP: f32 = 20.;
 pub const OVERLAY_SIZE: (f32, f32) = (Theme::DEFAULT_WIDTH + 2. * EXPANDED_LIP, 328.);
 pub fn overlay_size(theme: &Theme) -> (f32, f32) {
-    (theme.width + 2. * EXPANDED_LIP, OVERLAY_SIZE.1)
+    (
+        ((theme.width + 2. * EXPANDED_LIP) * theme.scale).ceil(),
+        (OVERLAY_SIZE.1 * theme.scale).ceil(),
+    )
 }
 
 static COPY: rune::Icon = rune::Icon {
@@ -170,6 +173,7 @@ fn command_block(
 }
 
 pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
+    cx.zoom(s.theme.scale);
     if finished(s) || (s.closed && cx.system_reduced_motion()) {
         return el();
     }

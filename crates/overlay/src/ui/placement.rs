@@ -37,6 +37,7 @@ impl Placement {
         };
         let placement = Self::new(policy, state.theme.clone(), &snapshot);
         let resolved = placement.resolve(&snapshot);
+        state.theme.scale = resolved.scale;
         state.theme.width = resolved.width;
         state.theme.font_size = resolved.font_size;
         state.event(super::Event::Hidden(resolved.hidden));
@@ -75,10 +76,12 @@ impl Placement {
                         state.keyboard.layout = layout;
                     }
                     let Some(result) = result else { return changed };
-                    let resized = state.theme.width != result.width
+                    let resized = state.theme.scale != result.scale
+                        || state.theme.width != result.width
                         || state.theme.font_size != result.font_size;
                     if resized {
                         state.invalidate_presentation();
+                        state.theme.scale = result.scale;
                         state.theme.width = result.width;
                         state.theme.font_size = result.font_size;
                         handle.resize(super::overlay_size(&state.theme));

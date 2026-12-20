@@ -17,7 +17,9 @@
 - [x] 秘密入力中の Caps Lock 警告とキーボード配列を実装し、入力途中の切替と状態を取得できない場合を確認する。
 - [x] 既存の模擬画面を `keyveil preview` から選択できるようにし、認証元や sudo を起動せずに追加状態を再現する。
 
-`[overlay]` の `follow_active_output = true` で要求開始時の作業出力を選ぶ。`output` の固定指定を優先する。`hide_on_fullscreen = true` は全画面または判定不能の間、表示を保留する。`[overlay.monitors."DP-1"]` で出力ごとに `width`、`font_size`、`hide_on_fullscreen` を上書きできる。
+`[theme]` の `scale` は UI 全体の倍率（0.5〜2.0、既定 1.0）。`width` と `font_size` を基準に、余白やアイコン、入力欄も同じ倍率で表示する。
+
+`[overlay]` の `follow_active_output = true` で要求開始時の作業出力を選ぶ。`output` の固定指定を優先する。`hide_on_fullscreen = true` は全画面または判定不能の間、表示を保留する。`[overlay.monitors."DP-1"]` で出力ごとに `scale`、`width`、`font_size`、`hide_on_fullscreen` を上書きできる。
 
 ## 検証とプレビュー
 

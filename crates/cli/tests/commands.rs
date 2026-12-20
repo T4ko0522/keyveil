@@ -90,6 +90,10 @@ fn invalid_theme_rejected_before_ipc() {
     fs::create_dir_all(&dir).unwrap();
     for config in [
         "[theme]\nradius=nan",
+        "[theme]\nscale=nan",
+        "[theme]\nscale=0.49",
+        "[theme]\nscale=2.01",
+        "[overlay.monitors.DP-1]\nscale=0",
         "[theme]\nfont_size=nan",
         "[theme]\nfont_size=7.9",
         "[theme]\nfont_size=20.1",
@@ -116,8 +120,8 @@ fn theme_dimension_boundaries_are_accepted() {
     let dir = tmp.path().join(".config/keyveil");
     fs::create_dir_all(&dir).unwrap();
     for config in [
-        "[theme]\nfont_size=8.0\nwidth=380.0",
-        "[theme]\nfont_size=20.0\nwidth=1200.0",
+        "[theme]\nscale=0.5\nfont_size=8.0\nwidth=380.0",
+        "[theme]\nscale=2.0\nfont_size=20.0\nwidth=1200.0",
     ] {
         fs::write(dir.join("config.toml"), config).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_keyveil"))

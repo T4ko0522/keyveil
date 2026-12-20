@@ -15,13 +15,15 @@ use std::{
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MonitorSettings {
+    pub scale: Option<f32>,
     pub width: Option<f32>,
     pub font_size: Option<f32>,
     pub hide_on_fullscreen: Option<bool>,
 }
 impl MonitorSettings {
     pub(crate) fn valid(&self) -> bool {
-        self.width.is_none_or(|v| (380.0..=1200.0).contains(&v))
+        self.scale.is_none_or(|v| Theme::SCALE_RANGE.contains(&v))
+            && self.width.is_none_or(|v| (380.0..=1200.0).contains(&v))
             && self.font_size.is_none_or(|v| (8.0..=20.0).contains(&v))
     }
 }
@@ -33,6 +35,7 @@ pub struct Snapshot {
 }
 #[derive(Clone, Debug)]
 pub struct ResolvedOverlay {
+    pub scale: f32,
     pub output: Option<String>,
     pub width: f32,
     pub font_size: f32,
@@ -62,6 +65,7 @@ impl Overlay {
             .copied()
             .flatten();
         ResolvedOverlay {
+            scale: settings.and_then(|s| s.scale).unwrap_or(theme.scale),
             output,
             width: settings.and_then(|s| s.width).unwrap_or(theme.width),
             font_size: settings
@@ -209,6 +213,18 @@ impl Snapshot {
 mod tests {
     use super::*;
     use crate::{Config, Theme};
+    #[test]
+    fn monitor_scale_replaces_the_theme_scale_only_on_that_output() {
+        let config: Config = toml::from_str(
+            "[theme]\nscale=1.25\n[overlay]\noutput='DP-1'\n[overlay.monitors.DP-1]\nscale=0.75",
+        )
+        .unwrap();
+        let mut snapshot = Snapshot::default();
+        let resolve = |snapshot: &Snapshot| config.overlay.resolve(snapshot, &config.theme).scale;
+        assert_eq!(resolve(&snapshot), 1.25);
+        snapshot.outputs.insert("DP-1".into(), Some(false));
+        assert_eq!(resolve(&snapshot), 0.75);
+    }
     #[test]
     fn fixed_output_and_per_output_settings_override_the_active_monitor() {
         let config: Config = toml::from_str("[overlay]\noutput='DP-1'\nfollow_active_output=true\n[overlay.monitors.DP-1]\nwidth=800\nfont_size=14\nhide_on_fullscreen=true").unwrap();

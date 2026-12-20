@@ -3,6 +3,7 @@
 pub(crate) struct State {
     pub caps_lock: Option<bool>,
     pub layout: Option<String>,
+    pub method: Option<InputMethod>,
 }
 impl State {
     pub fn label(&self) -> Option<String> {
@@ -10,7 +11,10 @@ impl State {
             .layout
             .as_ref()
             .filter(|s| !s.chars().any(char::is_control))
-            .map(|s| s.chars().take(24).collect::<String>());
+            .map(|s| match s.as_str() {
+                "Japanese" if self.method.is_some() => "JP".to_owned(),
+                _ => s.chars().take(24).collect::<String>(),
+            });
         match (self.caps_lock, layout) {
             (Some(true), Some(name)) => Some(format!("Caps Lock · {name}")),
             (Some(true), None) => Some("Caps Lock".into()),
@@ -26,10 +30,69 @@ impl State {
         }
     }
     pub fn clear(&mut self) {
-        self.caps_lock = None;
-        self.layout = None;
+        *self = Self::default();
     }
 }
+// Fcitx reports the desktop input method, not the conversion mode of this secure field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InputMethod {
+    Direct,
+    Mozc,
+}
+
+impl InputMethod {
+    fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "mozc" => Some(Self::Mozc),
+            id if id.starts_with("keyboard-") => Some(Self::Direct),
+            _ => None,
+        }
+    }
+
+    pub fn badge(self, japanese: bool) -> (&'static str, &'static str) {
+        match self {
+            Self::Mozc => ("あ", "Mozc"),
+            Self::Direct => ("A", if japanese { "直接入力" } else { "Direct" }),
+        }
+    }
+}
+
+pub(super) struct Fcitx(zbus::blocking::Proxy<'static>);
+
+impl Fcitx {
+    pub fn connect() -> zbus::Result<Self> {
+        let bus = zbus::blocking::connection::Builder::session()?
+            .method_timeout(std::time::Duration::from_millis(150))
+            .build()?;
+        zbus::blocking::Proxy::new_owned(
+            bus,
+            "org.fcitx.Fcitx5",
+            "/controller",
+            "org.fcitx.Fcitx.Controller1",
+        )
+        .map(Self)
+    }
+
+    pub fn current(&self) -> Option<InputMethod> {
+        let id: String = self
+            .0
+            .call_with_flags(
+                "CurrentInputMethod",
+                zbus::proxy::MethodFlags::NoAutoStart.into(),
+                &(),
+            )
+            .ok()??;
+        InputMethod::from_id(&id)
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a running Fcitx5 with Mozc or keyboard input"]
+fn desktop_input_method_is_available() {
+    assert!(Fcitx::connect().unwrap().current().is_some());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +121,7 @@ mod tests {
         let mut state = State {
             caps_lock: Some(true),
             layout: Some("Japanese".into()),
+            method: Some(InputMethod::Mozc),
         };
         state.clear();
         assert_eq!(state, State::default());
@@ -101,4 +165,46 @@ fn modifier_changes_reach_the_focused_secret_input() {
         assert_eq!(rt.find("keyboard").is_some(), enabled);
         assert!(!rt.state.secret.is_empty());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn layout_sits_above_the_field_and_short_descriptions_shrink() {
+    use crate::{OverlayState, Scene, ui};
+    let mut state = OverlayState::new(Scene::Secret);
+    state.theme.animation = false;
+    state.keyboard.layout = Some("Japanese".into());
+    state.keyboard.method = Some(InputMethod::Mozc);
+    state.secret_label = "PIN".into();
+    state.details = "Unlock card".into();
+    let mut rt = rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+    rt.frame(0.);
+    let (x, y) = rt.find("secret").unwrap();
+    let (kx, ky) = rt.find("keyboard").unwrap();
+    assert!(
+        kx > x && (24.0..=46.).contains(&(y - ky)),
+        "{kx} {ky} {x} {y}"
+    );
+    let (icon, _) = rt.find("input-method-icon").unwrap();
+    let (method, _) = rt.find("input-method").unwrap();
+    assert!(kx < icon && icon < method);
+    assert!(y < 140., "{y}");
+}
+
+#[cfg(test)]
+#[test]
+fn input_method_changes_independently_of_the_japanese_layout() {
+    let mut state = State {
+        layout: Some("Japanese".into()),
+        ..Default::default()
+    };
+    state.method = InputMethod::from_id("keyboard-jp");
+    assert_eq!(state.method.unwrap().badge(true), ("A", "直接入力"));
+    state.method = InputMethod::from_id("mozc");
+    assert_eq!(state.method.unwrap().badge(true), ("あ", "Mozc"));
+    assert_eq!(state.label().as_deref(), Some("JP"));
+    assert_eq!(InputMethod::from_id("unknown"), None);
+    assert_eq!(state.layout.as_deref(), Some("Japanese"));
+    state.clear();
+    assert_eq!(state.method, None);
 }

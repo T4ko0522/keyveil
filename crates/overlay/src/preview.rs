@@ -87,12 +87,69 @@ fn preview_sources(s: &mut OverlayState, harness: &str, provider: &str) {
     s.heading = Some(provider.into());
 }
 
-fn waiting_overlay(name: &str) -> Result<OverlayState, String> {
+pub(crate) fn key_confirmation(state: &mut OverlayState, source: &str, japanese: bool) {
+    state.scene = Scene::Confirm;
+    state.japanese = japanese;
+    state.heading = Some(format!(
+        "{source} · {}",
+        if japanese { "確認" } else { "Confirm" }
+    ));
+    let question = if japanese {
+        "この鍵の使用を許可しますか？"
+    } else {
+        "Allow use of this key?"
+    };
+    state.details = format!("{question}\nTest User <demo@example.org>");
+    state.confirm_label.clear();
+    state.cancel_label.clear();
+}
+
+fn ssh_preview(state: &mut OverlayState) {
+    state.scene = Scene::Secret;
+    state.operation = Some(crate::CredentialOperation::Ssh);
+    state.japanese = false;
+    state.heading = Some("SSH · Secret input".into());
+    state.details = "Enter passphrase for key '/run/user/1000/kv-ssh.example/test_key':".into();
+    state.keyboard.layout = Some("Japanese".into());
+    state.keyboard.method = Some(crate::ui::keyboard::InputMethod::Direct);
+}
+
+fn ssh_demo(state: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
+    let now = crate::ui::live_time(state, now);
+    if state.closed {
+        return crate::ui::poll(state, now, tx);
+    }
+    if state.scene == Scene::Secret {
+        state.focused = now >= 0.45;
+        state.secret.set_focused(state.focused);
+        let count = (((now - 0.5) * 8.) as usize).min(8);
+        while state.secret.len() < count {
+            state.secret.insert("x");
+        }
+        if now >= 1.8 {
+            state.submit_credential();
+            drop(state.take_answer());
+        }
+    }
+    if state.scene == Scene::Running && now >= 2.6 {
+        state.finish_operation();
+    }
+    tx.wake_after(std::time::Duration::ZERO);
+    crate::ui::poll(state, now, tx);
+    true
+}
+
+fn signed(state: &mut OverlayState) {
+    *state = OverlayState::signature_created(state.theme.clone(), true);
+}
+
+fn overlay_state(name: &str) -> Result<OverlayState, String> {
     let mut state = OverlayState::new(Scene::Touch);
     match name {
         "agent" => agent_preview(&mut state),
         "touch" => (),
-        _ => return Err("Usage: keyveil-preview --overlay agent|touch".into()),
+        "signed" => signed(&mut state),
+        _ => return Err("Usage: keyveil-preview --overlay agent|touch|signed".into()),
     }
     Ok(state)
 }
@@ -105,7 +162,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             .next()
             .filter(|_| args.next().is_none())
             .unwrap_or_default();
-        let mut state = waiting_overlay(&name)?;
+        let mut state = overlay_state(&name)?;
         state.theme = config.theme;
         return crate::ui::launch(state, config.overlay, |overlay, app| {
             // The preview has no daemon lease loop to end the windowless app.
@@ -127,6 +184,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
     state.theme = config.theme;
     let size = crate::ui::overlay_size(&state.theme);
     let bar = args.next_if(|arg| arg == "--bar").is_some();
+    let ssh_mode = args.next_if(|arg| arg == "--ssh-demo").is_some();
+    if ssh_mode {
+        ssh_preview(&mut state);
+    }
     let demo_mode = args.next_if(|arg| arg == "--demo").is_some();
     let args = args.collect::<Vec<_>>();
     let scripted = args
@@ -136,7 +197,9 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
     rune::App::new(AppSpec::<OverlayState> {
         families: crate::ui::FONT_FAMILIES,
         fonts,
-        poll: Some(if demo_mode {
+        poll: Some(if ssh_mode {
+            ssh_demo
+        } else if demo_mode {
             demo
         } else if scripted {
             crate::ui::poll
@@ -192,6 +255,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
                 s.secret = rune::SecretInput::new("preview-only");
             }),
             ("confirm", |s| s.scene = Scene::Confirm),
+            ("ssh-confirm-ja", |s| key_confirmation(s, "SSH", true)),
+            ("ssh-confirm-en", |s| key_confirmation(s, "SSH", false)),
+            ("gpg-confirm-ja", |s| key_confirmation(s, "GnuPG", true)),
+            ("gpg-confirm-en", |s| key_confirmation(s, "GnuPG", false)),
             ("collapsed", |s| {
                 s.sources = Some(("Codex".into(), "OpenAI".into()));
                 s.heading = Some("GPT-5.5".into());
@@ -201,6 +268,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             ("countdown", |s| s.scene = Scene::Countdown),
             ("running", |s| s.scene = Scene::Running),
             ("success", |s| s.scene = Scene::Success),
+            ("signed", signed),
             ("error", |s| s.scene = Scene::Error),
             ("unknown", |s| s.scene = Scene::Unknown),
             ("long", long_command),
@@ -236,6 +304,52 @@ mod tests {
     use crate::{Event, Touch};
 
     #[test]
+    fn key_confirmation_preserves_identity_in_both_languages() {
+        for source in ["SSH", "GnuPG"] {
+            for (japanese, question, title) in [
+                (true, "この鍵の使用を許可しますか？", "確認"),
+                (false, "Allow use of this key?", "Confirm"),
+            ] {
+                let mut state = OverlayState::new(Scene::Touch);
+                key_confirmation(&mut state, source, japanese);
+                assert_eq!(state.scene, Scene::Confirm);
+                assert_eq!(state.japanese, japanese);
+                assert_eq!(
+                    state.heading.as_deref(),
+                    Some(format!("{source} · {title}").as_str())
+                );
+                assert_eq!(
+                    state.details,
+                    format!("{question}\nTest User <demo@example.org>")
+                );
+                assert!(state.confirm_label.is_empty() && state.cancel_label.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn ssh_preview_covers_each_configured_integer_size() {
+        for size in 8..=20 {
+            let mut state = OverlayState::new(Scene::Touch);
+            state.theme.font_size = size as f32;
+            ssh_preview(&mut state);
+            let mut tx = rune::Tx::default();
+            ssh_demo(&mut state, 0., &mut tx);
+            ssh_demo(&mut state, 1.4, &mut tx);
+            assert_eq!(state.scene, Scene::Secret);
+            assert!(!state.secret.is_empty() && !state.secret.is_revealed());
+            ssh_demo(&mut state, 1.9, &mut tx);
+            assert_eq!(state.scene, Scene::Running);
+            assert!(state.secret.is_empty() && state.take_answer().is_none());
+            ssh_demo(&mut state, 2.7, &mut tx);
+            assert_eq!(state.scene, Scene::Success);
+            ssh_demo(&mut state, 4.3, &mut tx);
+            assert!(crate::ui::finished(&state));
+            assert_eq!(state.theme.font_size, size as f32);
+        }
+    }
+
+    #[test]
     fn demo_starts_at_touch_even_after_slow_startup() {
         let mut state = OverlayState::new(Scene::Touch);
         demo(&mut state, 4., &mut rune::Tx::default());
@@ -246,9 +360,19 @@ mod tests {
     }
 
     #[test]
+    fn signing_preview_uses_the_success_animation_and_closes() {
+        let mut state = overlay_state("signed").unwrap();
+        assert_eq!(state.scene, Scene::Success);
+        assert!(state.heading.as_deref().unwrap().starts_with("GnuPG"));
+        state.tick(0.);
+        state.tick(1.5);
+        assert!(crate::ui::finished(&state));
+    }
+
+    #[test]
     fn overlay_waits_until_dismissed() {
         for (name, scene) in [("agent", Scene::Agent), ("touch", Scene::Touch)] {
-            let mut state = waiting_overlay(name).unwrap();
+            let mut state = overlay_state(name).unwrap();
             state.tick(0.);
             state.tick(600.);
             assert_eq!(state.scene, scene);
@@ -261,13 +385,13 @@ mod tests {
             state.event(Event::Close);
             assert!(state.closed);
         }
-        assert!(waiting_overlay("demo").is_err());
+        assert!(overlay_state("demo").is_err());
     }
 
     #[test]
     fn command_corner_stays_dark_during_panel_expansion() {
         // Rune falls back to CPU without an adapter. Reproducing #18 requires a GPU.
-        let mut state = waiting_overlay("agent").unwrap();
+        let mut state = overlay_state("agent").unwrap();
         state.collapsed = true;
         let size = crate::ui::overlay_size(&state.theme);
         let (tx, rx) = std::sync::mpsc::channel();

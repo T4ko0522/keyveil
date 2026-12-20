@@ -53,6 +53,9 @@ impl Placement {
         }
         std::thread::spawn(move || {
             use std::sync::mpsc::RecvTimeoutError;
+            let fcitx = secret
+                .then(super::keyboard::Fcitx::connect)
+                .and_then(Result::ok);
             while let Err(RecvTimeoutError::Timeout) =
                 stop.recv_timeout(std::time::Duration::from_millis(250))
             {
@@ -63,17 +66,19 @@ impl Placement {
                     .then(keyveil_core::monitors::layout::current)
                     .and_then(Result::ok)
                     .flatten();
+                let method = fcitx.as_ref().and_then(super::keyboard::Fcitx::current);
                 let handle = overlay.clone();
                 overlay.update_if(move |state, _| {
                     if state.closed || state.output_lost {
                         return false;
                     }
-                    let changed = secret
+                    let changed = state.scene == super::Scene::Secret
                         && !state.hidden
                         && state.expanded()
-                        && state.keyboard.layout != layout;
+                        && (state.keyboard.layout != layout || state.keyboard.method != method);
                     if changed {
                         state.keyboard.layout = layout;
+                        state.keyboard.method = method;
                     }
                     let Some(result) = result else { return changed };
                     let resized = state.theme.scale != result.scale

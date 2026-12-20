@@ -1,5 +1,6 @@
 use crate::*;
 mod brands;
+mod confirm;
 mod devices;
 mod drag;
 pub(crate) mod keyboard;
@@ -17,6 +18,21 @@ pub fn overlay_size(theme: &Theme) -> (f32, f32) {
     )
 }
 
+static EYE: rune::Icon = rune::Icon {
+    name: "reveal",
+    view: 24.,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></g>"#,
+};
+static EYE_OFF: rune::Icon = rune::Icon {
+    name: "hide",
+    view: 24.,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M9 5a11 11 0 0 1 3-.5Q18 4.5 22 12a21 21 0 0 1-3 4M6 6Q3.5 8 2 12q6 11 16 6M10 10a3 3 0 0 0 4 4"/></g>"#,
+};
+static KEYBOARD: rune::Icon = rune::Icon {
+    name: "keyboard-layout",
+    view: 24.,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="1.5" y="5" width="21" height="14" rx="2"/><path d="M5 9h.2M9 9h.2M13 9h.2M17 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8"/></g>"#,
+};
 static COPY: rune::Icon = rune::Icon {
     name: "command-copy",
     view: 20.,
@@ -184,31 +200,24 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     let fg = monochrome(Color { r, g, b, a });
     let line_height = s.theme.font_size + 4.;
     let body_font = rune::TextStyle::new(s.theme.font_size, 400.).lh(line_height);
-    let button = |label, action: fn(&mut OverlayState)| {
-        let color = match label {
-            "×" => Color::srgb(0xff5263),
-            _ => fg,
-        };
-        let button = el()
-            .key(label)
-            .size(32., 32.)
-            .center()
-            .color(color)
-            .child(text(label).color(color).font(rune::TextStyle::new(
-                if label == "OK" {
-                    s.theme.font_size
-                } else {
-                    17.
-                },
-                500.,
-            )))
-            .on_press(action);
-        control(button, animate)
-    };
+    let close_color = Color::srgb(0xff5263);
+    let close = el()
+        .key("×")
+        .size(32., 32.)
+        .center()
+        .label(if s.japanese { "閉じる" } else { "Close" })
+        .child(
+            text("×")
+                .color(close_color)
+                .font(rune::TextStyle::new(17., 500.)),
+        )
+        .on_press(|s: &mut OverlayState| s.event(Event::Close));
     let compact =
         !s.expanded() || matches!(s.scene, Scene::Touch | Scene::Success | Scene::Running);
     let width = if compact {
         (s.theme.width * 380. / Theme::DEFAULT_WIDTH).max(320.)
+    } else if s.scene == Scene::Confirm {
+        s.theme.width.min(460.)
     } else {
         s.theme.width
     };
@@ -254,6 +263,14 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     .truncate(),
             ),
         );
+    if s.operation.is_some() && s.scene == Scene::Running {
+        header = header.child(
+            text(format!("{:.1}s", s.elapsed_seconds))
+                .key("signing-time")
+                .font(body_font)
+                .color(accent(s)),
+        );
+    }
     if model_heading && s.scene != Scene::Agent {
         let status = match s.scene {
             Scene::Countdown => format!("{} {}s", s.label(), s.countdown),
@@ -301,6 +318,60 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     if s.waiting.is_some() {
         header = header.child(waiting::indicators(s, body_font, fg));
     }
+    let secret = s.scene == Scene::Secret;
+    let has_caption = secret && !s.secret_label.is_empty();
+    let details_width = width - 40.;
+    let keyboard = secret.then(|| s.keyboard.label()).flatten();
+    let metadata = || {
+        let layout_width = if has_caption {
+            details_width * 0.55
+        } else {
+            // Reserve space for the title, action buttons and input method.
+            (details_width - 310.).max(32.)
+        };
+        let mut metadata = row().key("keyboard-metadata").items_center().gap(6.);
+        if let Some(label) = keyboard.clone() {
+            let color = if s.keyboard.caps_lock == Some(true) {
+                Color::srgb(0xff9266)
+            } else {
+                fg.alpha(fg.a * 0.75)
+            };
+            metadata = metadata
+                .child(rune::icon(&KEYBOARD, 16.).color(color))
+                .child(
+                    text(label)
+                        .key("keyboard")
+                        .font(body_font)
+                        .color(color)
+                        .max_w(layout_width)
+                        .truncate(),
+                );
+        }
+        if let Some(method) = s.keyboard.method {
+            let (symbol, name) = method.badge(s.japanese);
+            metadata = metadata
+                .child(
+                    el().key("input-method-icon")
+                        .size(16., 16.)
+                        .radius(4.)
+                        .fill(fg.alpha(fg.a * 0.16))
+                        .center()
+                        .child(text(symbol).font(rune::TextStyle::new(11., 600.))),
+                )
+                .child(
+                    text(name)
+                        .key("input-method")
+                        .font(body_font)
+                        .color(fg.alpha(fg.a * 0.85)),
+                );
+        }
+
+        metadata
+    };
+    if secret && s.expanded() && !has_caption && (keyboard.is_some() || s.keyboard.method.is_some())
+    {
+        header = header.child(metadata());
+    }
     let toggle = el()
         .key("collapse-toggle")
         .label(match (s.collapsed, s.japanese) {
@@ -320,23 +391,43 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .on_press(|s: &mut OverlayState| s.event(Event::ToggleCollapse));
     header = header
         .child(control(toggle, animate))
-        .child(button("×", |s| s.event(Event::Close)));
+        .child(control(close, animate));
     header = drag::collapsible(header, s);
     if s.collapsed {
         header = header.hit();
     }
     let code = (s.expanded() && !s.command.is_empty())
         .then(|| command_block(s, animate, body_font, width));
-    let details_height = if s.plan_open && !s.command_open {
+    const FIELD_HEIGHT: f32 = 44.;
+    let plan = s.plan.as_ref().filter(|_| s.plan_open);
+    let confirmation = (s.expanded() && s.scene == Scene::Confirm)
+        .then(|| confirm::actions(s, details_width, body_font, animate));
+    let details = confirmation
+        .as_ref()
+        .map(|c| c.details.as_str())
+        .or_else(|| plan.map(|(_, text)| text.as_str()))
+        .unwrap_or(&s.details);
+    let inline_width = confirmation.as_ref().and_then(|c| c.inline_width);
+    let details_width = inline_width.unwrap_or(details_width);
+    let measured_height = if s.expanded() && !details.is_empty() {
+        rune::text::measure(details, &[], body_font, Some(details_width)).1
+    } else {
+        0.
+    };
+    let details_height = if secret || confirmation.is_some() {
+        measured_height.ceil().min(104.)
+    } else if s.plan_open && !s.command_open {
         132.
     } else if code.is_some() {
         3. * line_height
     } else {
         104.
     };
-    let keyboard = (s.scene == Scene::Secret)
-        .then(|| s.keyboard.label())
-        .flatten();
+    let caption_height = if has_caption {
+        line_height.max(16.) + 8.
+    } else {
+        0.
+    };
     let height = if !s.expanded() {
         44.
     } else if let Some((_, height)) = &code {
@@ -346,15 +437,32 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             } else {
                 details_height + 12.
             }
-    } else if s.scene == Scene::Secret || s.scene == Scene::Confirm {
-        116. + if keyboard.is_some() { 32. } else { 0. }
-            + if s.details.is_empty() {
+    } else if secret {
+        // Top inset, header, gap, input, bottom inset.
+        4. + 32.
+            + 8.
+            + FIELD_HEIGHT
+            + 16.
+            + caption_height
+            + if details.is_empty() {
+                0.
+            } else {
+                details_height + 8.
+            }
+    } else if inline_width.is_some() {
+        4. + 32. + 6. + confirm::HEIGHT + 12.
+    } else if confirmation.is_some() {
+        4. + 32.
+            + 12.
+            + confirm::HEIGHT
+            + 16.
+            + if details.is_empty() {
                 0.
             } else {
                 details_height + 12.
             }
     } else if s.details.is_empty() {
-        if matches!(s.scene, Scene::Running | Scene::Countdown) {
+        if s.operation.is_none() && matches!(s.scene, Scene::Running | Scene::Countdown) {
             84.
         } else {
             44.
@@ -369,7 +477,13 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .h(height)
         .px(20.)
         .pt(4.)
-        .gap(12.)
+        .gap(if inline_width.is_some() {
+            6.
+        } else if secret {
+            8.
+        } else {
+            12.
+        })
         .corners([0., 0., s.theme.radius, s.theme.radius])
         .shadow(
             5.,
@@ -397,12 +511,9 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         });
     }
     if s.expanded() {
-        let plan = s.plan.as_ref().filter(|_| s.plan_open);
-        let details = plan.map_or(s.details.as_str(), |(_, text)| text.as_str());
+        let mut region = None;
         if !details.is_empty() {
-            let details_width = width - 40.;
-            let overflow = rune::text::measure(details, &[], body_font, Some(details_width)).1
-                > details_height;
+            let overflow = measured_height > details_height;
             let content = text(details.to_owned())
                 .hit()
                 .selectable(true)
@@ -416,18 +527,38 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .self_start()
                 .max_w(details_width)
                 .wrap();
-            let region = col()
+            let description = col()
                 .key("details")
                 .enter_delay(delay)
                 .transition_motion(enter, rune::Anim::INSTANT)
-                .w_full()
+                .w(details_width)
                 .h(details_height)
                 .child(content);
-            body = body.child(if overflow {
-                region.hit().scroll(rune::ScrollSpec::default())
+            region = Some(if overflow {
+                description.hit().scroll(rune::ScrollSpec::default())
             } else {
-                region.clip_soft(0.)
+                description.clip_soft(0.)
             });
+        }
+        match (region, confirmation) {
+            (Some(text), Some(c)) if inline_width.is_some() => {
+                body = body.child(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(12.)
+                        .child(text)
+                        .child(c.actions),
+                );
+            }
+            (text, actions) => {
+                if let Some(text) = text {
+                    body = body.child(text);
+                }
+                if let Some(c) = actions {
+                    body = body.child(row().w_full().child(rune::spacer()).child(c.actions));
+                }
+            }
         }
         if let Some((block, _)) = code {
             body = body.child(
@@ -437,7 +568,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     .transition_motion(enter, rune::Anim::INSTANT),
             );
         }
-        if !model_heading && s.scene == Scene::Running {
+        if s.operation.is_none() && !model_heading && s.scene == Scene::Running {
             body = body.child(
                 text(format!("{:.1}s", s.elapsed_seconds))
                     .font(body_font)
@@ -447,49 +578,73 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         if !model_heading && s.scene == Scene::Countdown {
             body = body.child(text(format!("{}", s.countdown)).font(body_font).color(fg));
         }
-        if s.scene == Scene::Secret {
-            body = body.child(
-                el().instant_changes()
+        if secret {
+            if has_caption {
+                let mut caption = row()
                     .w_full()
-                    .h(48.)
-                    .padding(8.)
-                    .radius(10.)
-                    .fill(Color::srgb(if s.focused { 0x363636 } else { 0x202020 }))
+                    .items_center()
+                    .h(line_height.max(16.))
+                    .gap(6.)
                     .child(
-                        rune::secret_input(&s.secret, body_font)
-                            .key("secret")
-                            .hit()
-                            .w_full()
-                            .h(32.)
-                            .on_physical_input(|s: &mut OverlayState, input, tx| {
-                                let before = s.keyboard.caps_lock;
-                                s.keyboard.observe(input, tx.key_modifier_state());
-                                before != s.keyboard.caps_lock
-                            })
-                            .on_secret_edit(|s: &mut OverlayState| &mut s.secret)
-                            .on_submit(|s: &mut OverlayState, _| s.submit_credential()),
-                    ),
-            );
-        }
-        if let Some(label) = keyboard {
+                        text(s.secret_label.clone())
+                            .key("secret-label")
+                            .font(body_font)
+                            .grow(1.)
+                            .min_w(0.)
+                            .truncate(),
+                    );
+                caption = caption.child(metadata());
+                body = body.child(caption);
+            }
+            let (key, icon, ja, en) = if s.secret.is_revealed() {
+                ("hide-secret", &EYE_OFF, "入力を隠す", "Hide input")
+            } else {
+                ("reveal-secret", &EYE, "入力を表示", "Show input")
+            };
+            let field = row()
+                .key("secret-field")
+                .instant_changes()
+                .items_center()
+                .w_full()
+                .h(FIELD_HEIGHT)
+                .px(8.)
+                .radius(10.)
+                .fill(Color::srgb(if s.focused { 0x363636 } else { 0x202020 }))
+                .child(
+                    rune::secret_input(&s.secret, body_font)
+                        .align(rune::Align::Start)
+                        .key("secret")
+                        .hit()
+                        .grow(1.)
+                        .min_w(0.)
+                        .h(FIELD_HEIGHT)
+                        .py((FIELD_HEIGHT - line_height) / 2.)
+                        .on_physical_input(|s: &mut OverlayState, input, tx| {
+                            if matches!(input, rune::PhysicalInput::FocusLost) {
+                                s.secret.set_revealed(false);
+                                s.keyboard.caps_lock = None;
+                                return true;
+                            }
+                            let before = s.keyboard.caps_lock;
+                            s.keyboard.observe(input, tx.key_modifier_state());
+                            before != s.keyboard.caps_lock
+                        })
+                        .on_secret_edit(|s: &mut OverlayState| &mut s.secret)
+                        .on_submit(|s: &mut OverlayState, _| s.submit_credential()),
+                );
             body = body.child(
-                text(label)
-                    .key("keyboard")
-                    .h(20.)
-                    .font(rune::TextStyle::new(14., 500.))
-                    .color(if s.keyboard.caps_lock == Some(true) {
-                        Color::srgb(0xff9266)
-                    } else {
-                        fg
-                    }),
-            );
-        }
-        if s.scene == Scene::Confirm {
-            body = body.child(
-                row()
-                    .gap(12.)
-                    .child(button("OK", |s| s.submit_credential()))
-                    .child(button("×", |s| s.event(Event::Close))),
+                field.child(control(
+                    el().key(key)
+                        .label(if s.japanese { ja } else { en })
+                        .size(32., 32.)
+                        .center()
+                        .preserve_focus_on_press(true)
+                        .on_press(|s: &mut OverlayState| {
+                            s.secret.toggle_visibility();
+                        })
+                        .child(rune::icon(icon, 19.).color(fg.alpha(fg.a * 0.85))),
+                    false,
+                )),
             );
         }
     }
@@ -567,7 +722,9 @@ fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
     overlay.after_presented(move |state, outcome, tx| {
         if outcome.is_presented() && !state.closed && !state.hidden {
             state.mapped = true;
-            handle.request_keys();
+            if state.operation.is_none() || state.scene == Scene::Secret {
+                handle.request_keys();
+            }
         } else if !state.mapped && !state.hidden {
             state.event(Event::Close);
         }
@@ -880,6 +1037,47 @@ mod motion_tests {
         assert!(rt.find("SUCCESS").is_some());
         assert!(rt.find("agent-model").is_some());
     }
+    #[test]
+    fn secret_metadata_stays_above_the_field_at_every_font_size() {
+        for size in 8..=20 {
+            for label in ["", "PIN"] {
+                let mut s = OverlayState::new(Scene::Secret);
+                s.theme.animation = false;
+                s.theme.font_size = size as f32;
+                s.theme.width = 420.;
+                s.secret_label = label.into();
+                s.details = "Enter passphrase for test key".into();
+                s.keyboard.layout = Some("Japanese".into());
+                s.keyboard.method = Some(keyboard::InputMethod::Direct);
+                let mut rt = rune::Runtime::new(s, view, OVERLAY_SIZE, rune::Env::new(true, 1.));
+                rt.frame(0.);
+                let (_, field_y) = rt.find("secret").unwrap();
+                let (_, details_y) = rt.find("details").unwrap();
+                let (badge_x, badge_y) = rt.find("input-method").unwrap();
+                let (_, eye_y) = rt.find("reveal-secret").unwrap();
+                if label.is_empty() {
+                    let (toggle_x, header_y) = rt.find("collapse-toggle").unwrap();
+                    assert!(
+                        (badge_y - header_y).abs() < 1.,
+                        "font {size}: badge {badge_y}, header {header_y}"
+                    );
+                    assert!(badge_x < toggle_x && badge_y < details_y);
+                    assert!(rt.find("keyboard").unwrap().1 < details_y);
+                    assert!(
+                        field_y - details_y < 44.,
+                        "font {size}: field {field_y}, details {details_y}"
+                    );
+                } else {
+                    let (_, label_y) = rt.find("secret-label").unwrap();
+                    assert!((badge_y - label_y).abs() < 1.);
+                    assert!(badge_y < field_y - 20.);
+                }
+                assert!((eye_y - field_y).abs() < 1.);
+                assert!(eye_y < OVERLAY_SIZE.1 - 30.);
+            }
+        }
+    }
+
     #[test]
     fn eased_reveal_and_exit() {
         let mut s = OverlayState::new(Scene::Success);

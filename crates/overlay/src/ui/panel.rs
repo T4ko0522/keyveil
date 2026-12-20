@@ -132,6 +132,10 @@ impl Panel {
         self.normal.set_display(target.clone());
         self.exclusive.set_display(target);
     }
+    pub fn release_keys(&self) {
+        self.normal.release_keys();
+        self.exclusive.release_keys();
+    }
     pub fn close(&self) {
         self.exclusive.release_keys();
         self.exclusive.close();

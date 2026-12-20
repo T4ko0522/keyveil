@@ -884,3 +884,31 @@ fn closing_during_success_exit_keeps_the_original_deadline() {
     }
     assert!(ui::finished(&rt.state));
 }
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn ssh_waits_for_authentication_before_announcing_connection() {
+    for (japanese, waiting, success) in [
+        (true, "SSH · 接続中", "SSH · 接続完了"),
+        (false, "SSH · Connecting", "SSH · Connected"),
+    ] {
+        let mut state = OverlayState::new(Scene::Secret);
+        state.operation = Some(keyveil_overlay::CredentialOperation::Ssh);
+        state.japanese = japanese;
+        state.secret.insert("preview");
+        state.submit_credential();
+        assert_eq!(state.scene, Scene::Running);
+        assert_eq!(state.heading.as_deref(), Some(waiting));
+        assert!(state.secret.is_empty());
+        assert!(state.take_answer().is_some());
+        state.tick(1.);
+        state.tick(4.);
+        assert!(!state.closed);
+        assert_eq!(state.scene, Scene::Running);
+        state.finish_operation();
+        assert_eq!(state.heading.as_deref(), Some(success));
+        state.tick(4.1);
+        state.tick(5.7);
+        assert!(state.closed);
+    }
+}

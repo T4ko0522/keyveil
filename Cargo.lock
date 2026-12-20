@@ -489,6 +489,7 @@ dependencies = [
  "keyveil-core",
  "rune",
  "rune-kit-core",
+ "zbus",
 ]
 
 [[package]]

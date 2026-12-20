@@ -58,6 +58,12 @@ pub enum CredentialAnswer {
     Confirmed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialOperation {
+    Gpg,
+    Ssh,
+}
+
 #[derive(Debug)]
 pub struct OverlayState {
     permit: Option<LaunchPermit>,
@@ -95,6 +101,10 @@ pub struct OverlayState {
     last_scene: Scene,
     had_padlock: bool,
     pub details: String,
+    pub secret_label: String,
+    pub confirm_label: String,
+    pub cancel_label: String,
+    pub operation: Option<CredentialOperation>,
     /// Harness and provider display names, including provenance when applicable.
     pub sources: Option<(SourceLabel, SourceLabel)>,
     pub command: String,
@@ -131,7 +141,26 @@ impl OverlayState {
         };
         self.secret.clear_and_hide();
         self.keyboard.clear();
-        self.closed = true;
+        if let Some(operation) = self.operation
+            && self.scene == Scene::Secret
+        {
+            self.scene = Scene::Running;
+            self.focused = false;
+            self.had_padlock = false;
+            self.details.clear();
+            self.secret_label.clear();
+            self.heading = Some(
+                match (operation, self.japanese) {
+                    (CredentialOperation::Gpg, true) => "GnuPG · 署名中",
+                    (CredentialOperation::Gpg, false) => "GnuPG · Signing",
+                    (CredentialOperation::Ssh, true) => "SSH · 接続中",
+                    (CredentialOperation::Ssh, false) => "SSH · Connecting",
+                }
+                .into(),
+            );
+        } else {
+            self.closed = true;
+        }
     }
 
     pub fn held(&self) -> bool {
@@ -156,6 +185,31 @@ impl OverlayState {
             })
             .clone()
     }
+    pub fn signature_created(theme: Theme, japanese: bool) -> Self {
+        let mut state = Self::new(Scene::Success);
+        state.theme = theme;
+        state.japanese = japanese;
+        state.operation = Some(CredentialOperation::Gpg);
+        state.finish_operation();
+        state
+    }
+
+    pub fn finish_operation(&mut self) {
+        let Some(operation) = self.operation else {
+            return;
+        };
+        self.scene = Scene::Success;
+        self.heading = Some(
+            match (operation, self.japanese) {
+                (CredentialOperation::Gpg, true) => "GnuPG · 署名完了",
+                (CredentialOperation::Gpg, false) => "GnuPG · Signed",
+                (CredentialOperation::Ssh, true) => "SSH · 接続完了",
+                (CredentialOperation::Ssh, false) => "SSH · Connected",
+            }
+            .into(),
+        );
+    }
+
     pub fn new(scene: Scene) -> Self {
         Self {
             permit: None,
@@ -193,6 +247,10 @@ impl OverlayState {
             last_scene: scene,
             had_padlock: false,
             details: String::new(),
+            secret_label: String::new(),
+            confirm_label: String::new(),
+            cancel_label: String::new(),
+            operation: None,
             sources: None,
             command: String::new(),
             command_open: false,

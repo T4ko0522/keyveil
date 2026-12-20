@@ -16,6 +16,30 @@ fn runtime(scene: Scene) -> rune::Runtime<OverlayState> {
 }
 
 #[test]
+fn ui_scale_preserves_panel_layout_and_input() {
+    for scale in [0.5, 1., 1.25, 2.] {
+        let mut state = OverlayState::new(Scene::Confirm);
+        state.theme.animation = false;
+        state.theme.scale = scale;
+        let size = ui::overlay_size(&state.theme);
+        assert_eq!(size, (644. * scale, 328. * scale));
+        let mut rt = rune::Runtime::new(state, ui::view, size, rune::Env::new(true, 2.));
+        rt.frame(0.);
+        assert_eq!(rt.zoom(), scale);
+        // Rune reports hit locations in layout points, independent of display and UI scale.
+        assert_eq!(rt.find("×").unwrap().0, (604. + 460.) / 2. - 16.);
+        let (x, y) = rt.find("OK").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.06);
+        assert!(matches!(
+            rt.state.take_answer(),
+            Some(CredentialAnswer::Confirmed)
+        ));
+    }
+}
+
+#[test]
 fn only_enter_in_selected_secret_field_submits_once() {
     let mut rt = runtime(Scene::Secret);
     rt.state.secret = rune::SecretInput::new("dummy");
@@ -87,5 +111,153 @@ fn description_and_controls_fit_inside_the_overlay() {
             })
             .unwrap();
         assert!(y > 170. && y < ui::OVERLAY_SIZE.1 - 30., "{y}");
+    }
+}
+
+#[test]
+fn masked_input_starts_on_the_left_and_centers_the_caret_vertically() {
+    for (width, size, value) in [(420., 11., "1234"), (604., 20., "12345678")] {
+        let mut rt = runtime(Scene::Secret);
+        rt.state.theme.width = width;
+        rt.state.theme.font_size = size;
+        rt.state.secret = rune::SecretInput::new(value);
+        rt.frame(0.);
+        let (x, y) = rt.find("secret").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        let [left, top, _, height] = rt
+            .instances()
+            .iter()
+            .map(|i| i.rect)
+            .find(|&[_, top, w, h]| w > 0. && w <= 2. && h >= 8. && (top - y).abs() < 22.)
+            .expect("focused field paints a caret");
+        assert!(
+            (top + height / 2. - y).abs() <= 1.,
+            "caret {top} + {height}/2, center {y}"
+        );
+        assert!(left < x - width / 4., "caret {left}, center {x}");
+        assert_eq!(
+            rt.state.secret.selection_range(),
+            (value.len(), value.len())
+        );
+    }
+}
+
+#[test]
+fn eye_clicks_toggle_the_mask_and_keep_input_focus() {
+    let mut rt = runtime(Scene::Secret);
+    rt.state.secret = rune::SecretInput::new("dummy");
+    rt.frame(0.);
+    let (x, y) = rt.find("secret").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    for (key, revealed) in [
+        ("reveal-secret", true),
+        ("hide-secret", false),
+        ("reveal-secret", true),
+    ] {
+        let (eye, center) = rt.find(key).unwrap();
+        assert!(eye > x && (center - y).abs() <= 1.);
+        rt.pointer_down(eye, center);
+        rt.frame(0.02);
+        assert_ne!(rt.state.secret.is_revealed(), revealed);
+        rt.pointer_up(eye, center);
+        rt.pointer_move(x, y);
+        rt.frame(0.02);
+        assert_eq!(rt.state.secret.is_revealed(), revealed);
+    }
+    rt.physical_input(rune::PhysicalInput::FocusLost);
+    rt.frame(0.02);
+    assert!(!rt.state.secret.is_revealed());
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(0.02);
+    assert!(rt.state.closed);
+}
+
+#[test]
+fn signing_keeps_the_panel_mapped_from_submission_through_success() {
+    let mut rt = runtime(Scene::Secret);
+    rt.state.theme.animation = true;
+    rt.state.operation = Some(keyveil_overlay::CredentialOperation::Gpg);
+    rt.state.secret = rune::SecretInput::new("dummy");
+    rt.state.secret_label = "PIN".into();
+    rt.state.details = "Unlock".into();
+    rt.poll = Some(ui::poll);
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    let (x, y) = rt.find("secret").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.05);
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(0.02);
+    assert_eq!(rt.state.scene, Scene::Running);
+    assert!(!rt.state.closed && rt.state.secret.is_empty());
+    assert!(rt.state.details.is_empty() && rt.state.secret_label.is_empty());
+    assert!(matches!(
+        rt.state.take_answer(),
+        Some(CredentialAnswer::Secret(_))
+    ));
+    for _ in 0..25 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("secret").is_none());
+    assert!(rt.find("signing-time").is_some());
+    rt.state.finish_operation();
+
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.scene, Scene::Success);
+    assert!(rt.find("SUCCESS").is_some());
+    for _ in 0..65 {
+        rt.frame(1. / 60.);
+    }
+    assert!(ui::finished(&rt.state));
+}
+
+#[test]
+fn key_use_actions_follow_the_prompt_and_cancel_without_confirmation() {
+    for quarter in 2..=8 {
+        for (ja, details) in [
+            (
+                false,
+                "Allow use of this key?\nTest User <demo@example.org>",
+            ),
+            (
+                true,
+                "この鍵の使用を許可しますか？\nTest User <demo@example.org>",
+            ),
+        ] {
+            let mut state = OverlayState::new(Scene::Confirm);
+            state.theme.animation = false;
+            state.theme.scale = quarter as f32 / 4.;
+            state.japanese = ja;
+            state.details = details.into();
+            let size = ui::overlay_size(&state.theme);
+            let mut rt = rune::Runtime::new(state, ui::view, size, rune::Env::new(true, 1.));
+            rt.frame(0.);
+            let (_, prompt_y) = rt.find("details").unwrap();
+            let (ok_x, ok_y) = rt.find("OK").unwrap();
+            assert!(
+                (ok_y - prompt_y).abs() < 1.0,
+                "{quarter}: prompt {prompt_y}, OK {ok_y}"
+            );
+            let (cancel_x, cancel_y) = rt.find("cancel").unwrap();
+            for (icon, label) in [("cancel-icon", "cancel-text"), ("OK-icon", "OK-text")] {
+                let (icon_x, icon_y) = rt.find(icon).unwrap();
+                let (text_x, text_y) = rt.find(label).unwrap();
+                assert!(icon_x < text_x && (icon_y - text_y).abs() < 1.);
+            }
+            assert!((55.0..80.0).contains(&(ok_x - cancel_x)) && (ok_y - cancel_y).abs() < 1.);
+            assert!(rt.find("details").unwrap().0 < cancel_x);
+            rt.pointer_down(cancel_x, cancel_y);
+            rt.pointer_up(cancel_x, cancel_y);
+            rt.frame(0.04);
+            assert!(rt.state.closed && rt.state.take_answer().is_none());
+        }
     }
 }

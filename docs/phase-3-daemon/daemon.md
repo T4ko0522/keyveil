@@ -38,4 +38,6 @@ systemd と Home Manager は定義のみ。ホストへの導入・有効化は�
 
 [タッチ確認 #35](https://github.com/T4ko0522/keyveil/issues/35) を実装。FIDO 2.1 の選択要求を発行するクライアントは SelectionNotification にそのチャネルの応答を渡す。UPNEEDED 後の同一チャネルの成功時だけ、専用の標準入力から `keyveil notify --request-id ID` に `confirmed ID` を 1 行送る。別 ID ・不完全な入力・ EOF ではチェックを出さない。通常の pam-u2f の待機ファイルからは確認できない。
 
-[失効診断 #33](https://github.com/T4ko0522/keyveil/issues/33) を修正。表示権を失効させた最初の理由を保持し、期限切れ・ロック・取消を区別する。後続の期限切れや poll で理由が変わらず、重複記録しないことをテストした。
+#35 の選択応答と CLI の確認入力を対象テスト各 1 件で再確認した。実機での確認表示は今回未検証。
+
+[失効診断 #33](https://github.com/T4ko0522/keyveil/issues/33) を修正。表示権を失効させた最初の理由を保持し、期限切れ・ロック・取消を区別する。後続の期限切れや poll で理由が変わらず、重複記録しないことをテストした。 再検証で対象 3 件が通過した。

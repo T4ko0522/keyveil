@@ -75,3 +75,5 @@ Niri の 3 出力で作業出力と全画面状態を取得した。Niri の非�
 [検証用 Sway が終了後も残る問題 #28](https://github.com/T4ko0522/keyveil/issues/28)を修正。専用ソケットで終了を指示し、正常終了時と検証失敗時のプロセス回収を確認した。
 
 [一時展開中に配列名が戻らない問題 #29](https://github.com/T4ko0522/keyveil/issues/29)を修正。[秘密入力のコピー・切り取りと再展開](../poc/p10-secret-input/implementation.md#専用クリップボードと要求間の分離)を隔離 Sway で確認した。
+
+[キー着脱 #34](https://github.com/T4ko0522/keyveil/issues/34) の再確認で、非表示から戻すと直前の着脱表示が復活する問題を再現した。非表示時に破棄するよう修正し、UI 対象テスト 27 件が通過した。Fcitx5 を必要とする 1 件はスキップ。実機での着脱表示は未検証。

@@ -53,6 +53,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hiding_the_request_discards_its_device_notice() {
+        let mut state = OverlayState::new(Scene::Touch);
+        state.key_change = Some(Change::Connected);
+        assert!(message(&state).is_some());
+        state.event(crate::Event::Hidden(true));
+        state.event(crate::Event::Hidden(false));
+        assert_eq!(message(&state), None);
+    }
+
+    #[test]
     fn notices_are_local_to_a_visible_wait_and_yield_to_confirmation() {
         let mut state = OverlayState::new(Scene::Touch);
         state.japanese = true;

@@ -294,6 +294,10 @@ impl OverlayState {
             Event::Hidden(value) => {
                 self.hidden = value;
                 if value {
+                    #[cfg(feature = "rune-ui")]
+                    {
+                        self.key_change = None;
+                    }
                     self.focused = false;
                     self.peeking = false;
                 }

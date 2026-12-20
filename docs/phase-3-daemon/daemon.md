@@ -35,3 +35,5 @@ systemd と Home Manager は定義のみ。ホストへの導入・有効化は�
 2026-12-19、実機のアクティブな未ロックセッションで、一時設定と専用の実行時ディレクトリを使って開発版 keyveild を起動した。Rust で試験ファイルを 2 回開閉し、各回で Niri の Keyveil レイヤーが開いている間に現れ、閉じた後に消えた。[P07](../poc/p07-touch/implementation.md) で通常の sudo による待機通知も確認した。ホストの認証設定とサービスは変更していない。
 
 同一 UID の境界を自前の一時ソケットと別の試験プロセスで確認した。クライアントは同一 UID の keyveild 以外の試験プロセスによる応答を受け入れるため、SO_PEERCRED は daemon の実行ファイルを保証しない。要求 ID を知っていても別の接続番号から取消・返却・入力確定はできず、所有接続の表示権は維持された。検証は `nix develop -c cargo test --locked --offline -p keyveil-daemon --test uid_boundary`。同一 UID のプロセス自体は信頼境界内にあり、そのプロセスによるファイル変更・プロセス操作への耐性は保証しない。
+
+[タッチ確認 #35](https://github.com/T4ko0522/keyveil/issues/35) を実装。FIDO 2.1 の選択要求を発行するクライアントは SelectionNotification にそのチャネルの応答を渡す。UPNEEDED 後の同一チャネルの成功時だけ、専用の標準入力から `keyveil notify --request-id ID` に `confirmed ID` を 1 行送る。別 ID ・不完全な入力・ EOF ではチェックを出さない。通常の pam-u2f の待機ファイルからは確認できない。

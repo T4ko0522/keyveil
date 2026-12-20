@@ -1,4 +1,5 @@
 //! Public display-lease protocol. No secret input or execution command is accepted.
+pub mod selection;
 mod status;
 use serde::{Deserialize, Serialize};
 pub use status::*;

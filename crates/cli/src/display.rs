@@ -1,5 +1,6 @@
 mod review;
 mod status;
+mod touch;
 use crate::execution::{Execution, Report};
 use crate::{now_ms, request_id};
 use keyveil_agent::{Identity, IdentityField, Invocation, Source};
@@ -58,22 +59,31 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
     state.details = format!("{}\n{:?}", inv.impact.escape_debug(), inv.cwd);
     state
 }
-pub fn notification(theme: Theme, output: keyveil_core::Overlay) -> u8 {
+pub fn notification(theme: Theme, output: keyveil_core::Overlay, source: Option<String>) -> u8 {
     let mut state = OverlayState::new(Scene::Touch);
     state.theme = theme;
     state.japanese = japanese();
     let (tx, rx) = mpsc::channel();
+    let id = source.clone().unwrap_or_else(request_id);
     thread::spawn(move || {
-        let _ = std::io::stdin().read(&mut [0]);
-        let _ = tx.send(());
+        let mut input = std::io::stdin().lock();
+        if let Some(id) = source {
+            if touch::confirmed(input, &id) {
+                let _ = tx.send(keyveil_overlay::Event::TouchConfirmed);
+                return;
+            }
+        } else {
+            let _ = input.read(&mut [0]);
+        }
+        let _ = tx.send(keyveil_overlay::Event::Close);
     });
-    match show(request_id(), state, output, Request::Notification(rx)).reason {
+    match show(id, state, output, Request::Notification(rx)).reason {
         Some(Reason::User) => 0,
         _ => 1,
     }
 }
 pub enum Request {
-    Notification(mpsc::Receiver<()>),
+    Notification(mpsc::Receiver<keyveil_overlay::Event>),
     Sudo(Box<Execution>),
 }
 fn dismiss(
@@ -116,6 +126,7 @@ pub fn show(
         review::attach(&mut state, inv, &id, crate::comparison::previous(inv));
     }
     let deadline_ms = now_ms() + 120_000;
+    let mut confirmed_before_grant = false;
     let mut cmd = Command::Request {
         id: id.clone(),
         kind,
@@ -125,12 +136,22 @@ pub fn show(
         if now_ms() >= deadline_ms {
             return Report::interrupted(Reason::Deadline, true);
         }
-        if matches!(&request, Request::Notification(r) if r.try_recv().is_ok()) {
-            return Report::interrupted(Reason::User, true);
+        if let Request::Notification(rx) = &request
+            && let Ok(event) = rx.try_recv()
+        {
+            if !matches!(event, keyveil_overlay::Event::TouchConfirmed) {
+                return Report::interrupted(Reason::User, true);
+            }
+            confirmed_before_grant = true;
+            state.event(event);
         }
         match client.send(&cmd) {
             Ok(Event::Granted { id: owner }) if owner == id => break,
             Ok(Event::Queued) => {
+                // Do not replay an already completed notification behind another request.
+                if confirmed_before_grant {
+                    return Report::interrupted(Reason::User, true);
+                }
                 thread::sleep(Duration::from_millis(50));
                 cmd = Command::Poll
             }
@@ -145,6 +166,7 @@ pub fn show(
     let result = ui::launch(state, output, move |handle, app| {
         thread::spawn(move || {
             let started = Instant::now();
+            let mut confirmed_at = confirmed_before_grant.then_some(started);
             let (feedback, presented) = mpsc::channel();
             let mut waiting_since = started;
             let mut observed = 0;
@@ -166,8 +188,17 @@ pub fn show(
                     Ok(Event::Focus { id: owner }) if owner == id => ui::focus(&handle),
                     _ => break Reason::LeaseLost,
                 }
-                if matches!(&request,Request::Notification(r) if r.try_recv().is_ok()) {
-                    handle.update(|s, _| s.event(keyveil_overlay::Event::Close));
+                if let Request::Notification(rx) = &request {
+                    if let Ok(event) = rx.try_recv() {
+                        if matches!(event, keyveil_overlay::Event::TouchConfirmed) {
+                            confirmed_at = Some(Instant::now());
+                        }
+                        handle.update(move |s, _| s.event(event));
+                    }
+                    if confirmed_at.is_some_and(|t| t.elapsed() >= Duration::from_millis(800)) {
+                        confirmed_at = None;
+                        handle.update(|s, _| s.event(keyveil_overlay::Event::Close));
+                    }
                 }
                 if let Some(update) = status.take() {
                     handle.update(move |state, _| status::apply(state, update));

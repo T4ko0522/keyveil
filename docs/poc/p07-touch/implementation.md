@@ -15,3 +15,7 @@
 ## FIDO 2.1 の選択要求
 
 同日の実機検証では FIDO 2.1 対応の YubiKey に Rust から [authenticatorSelection](https://fidoalliance.org/specs/fido-v2.1-ps-20210615/fido-client-to-authenticator-protocol-v2.1-ps-20210615.html#authenticatorSelection) を送った。試験プログラムが同じチャネルの UPNEEDED で一時ファイルを開き、応答後に閉じた。実際の keyveild による通知子の起動、Niri のレイヤー表示、選択成功の応答、通知子の終了を確認した。資格情報の作成・署名・ PIN 入力は行っていない。
+
+## 明示的な確認の通知
+
+`nix develop -c cargo run --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin selection -- /絶対パス/keyveil /dev/hidrawN` は指定した FIDO デバイスに選択要求を送る。対応する keyveild を起動しておく。模擬応答でチャネルと確認の順序を検証した。新しい通知経路での実機確認は未実施。

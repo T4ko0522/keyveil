@@ -84,8 +84,21 @@ fn run() -> io::Result<u8> {
         return Ok(0);
     }
     let config = Config::load()?;
-    if cmd == "notify" && rest.is_empty() {
-        return Ok(display::notification(config.theme, config.overlay));
+    if cmd == "notify" {
+        let source = match rest {
+            [] => None,
+            [flag, id]
+                if flag == "--request-id"
+                    && (1..=128).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) =>
+            {
+                Some(id.clone())
+            }
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        };
+        return Ok(display::notification(config.theme, config.overlay, source));
     }
     let store = History::new(xdg_dir("XDG_STATE_HOME", ".local/state")?, config.audit);
     match cmd.as_str() {

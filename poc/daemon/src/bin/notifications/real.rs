@@ -69,6 +69,25 @@ fn wait<T>(stage: &str, mut observe: impl FnMut() -> io::Result<Option<T>>) -> i
         thread::sleep(Duration::from_millis(30));
     }
 }
+fn trace_session(
+    states: impl IntoIterator<Item = io::Result<State>>,
+    mut output: impl Write,
+) -> io::Result<()> {
+    let started = Instant::now();
+    let mut locked = false;
+    for state in states {
+        let state = state?;
+        if locked != (state == State::Locked) {
+            locked = state == State::Locked;
+            writeln!(
+                output,
+                "fixture session locked={locked} elapsed_ms={}",
+                started.elapsed().as_millis()
+            )?;
+        }
+    }
+    Ok(())
+}
 fn command(binary: &Path, root: &Path, address: &str, display: Option<&Path>) -> Command {
     let mut command = Command::new(binary);
     command
@@ -225,17 +244,20 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
         .spawn()?,
     );
     let socket = root.0.join("keyveil/daemon.sock");
-    wait("daemon idle startup", || {
-        Ok(socket
-            .exists()
-            .then(|| {
-                StatusClient::connect(&socket, false)
-                    .and_then(|mut client| client.read())
-                    .ok()
-            })
-            .flatten()
-            .filter(|status| status.state == State::Idle))
+    let mut session = wait("daemon idle startup", || {
+        let Ok(mut client) = StatusClient::connect(&socket, true) else {
+            return Ok(None);
+        };
+        Ok((client.read()?.state == State::Idle).then_some(client))
     })?;
+    // Keep the same subscription so even short locks between observations are visible.
+    let trace = thread::spawn(move || {
+        let states = std::iter::from_fn(|| match session.read() {
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => None,
+            result => Some(result.map(|status| status.state)),
+        });
+        trace_session(states, io::stderr())
+    });
     thread::sleep(Duration::from_millis(100));
     let mut changed = Vec::new();
     let mut notification_ids = Vec::new();
@@ -300,6 +322,9 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
     })?;
     let pids = [daemon.0.id(), mako.0.id(), sway.0.0.id(), bus.0.id()];
     drop(daemon);
+    trace
+        .join()
+        .map_err(|_| io::Error::other("session trace panicked"))??;
     drop(mako);
     drop(sway);
     drop(connection);
@@ -326,6 +351,18 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_trace_identifies_a_transient_lock() {
+        let mut trace = Vec::new();
+        trace_session(
+            [State::Idle, State::Locked, State::Idle].map(Ok),
+            &mut trace,
+        )
+        .unwrap();
+        let trace = String::from_utf8(trace).unwrap();
+        assert!(trace.contains("session locked=true elapsed_ms="));
+        assert!(trace.contains("session locked=false elapsed_ms="));
+    }
     #[test]
     fn failure_identifies_the_notification_stage() {
         let error = ensure("reload notification removal", false).unwrap_err();

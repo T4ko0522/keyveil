@@ -1,4 +1,5 @@
 pub mod monitors;
+pub mod usb;
 #[cfg(test)]
 mod tests {
     use super::*;

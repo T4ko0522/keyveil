@@ -80,3 +80,5 @@ Wayland layer-shell の Overlay 層で `ExclusiveZone::Ignore` を指定し、�
 [IBM Plex Sans JP](https://fonts.google.com/specimen/IBM+Plex+Sans+JP) と [OpenMono](https://openmono.com/) は SIL OFL 1.1。Regular を改変せずに使用し、配布元の OFL.txt を同梱する。
 
 本体とプレビューの `share/licenses/keyveil/fonts/` から両書体と [Rune の Inter、IBM Plex Mono](../../nix/font-licenses/) のライセンスを参照できる。
+
+[キー着脱 #34](https://github.com/T4ko0522/keyveil/issues/34) を実装。要求中は Yubico の USB デバイス数を 250 ms ごとに比較し、増減を 1.5 秒表示する。初回・監視復帰時・非表示中の抑制をテストした。同じ観測間隔内の同数の入れ替えは検出できない。

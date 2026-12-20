@@ -1,11 +1,7 @@
 #[path = "reminders/output.rs"]
 mod output;
 pub use output::Output;
-use std::{
-    fs, io,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Default)]
 pub struct Policy {
@@ -72,25 +68,12 @@ fn elapsed(
     now.saturating_duration_since(started) >= delay.unwrap()
 }
 
-/// Count USB devices with Yubico's vendor ID. USB interface entries have no idVendor.
-/// Errors remain visible so callers can clear notifications when observation is lost.
-pub fn connected_yubikeys(sysfs_root: &Path) -> io::Result<usize> {
-    let mut count = 0;
-    for entry in fs::read_dir(sysfs_root)? {
-        let entry = entry?;
-        match fs::read_to_string(entry.path().join("idVendor")) {
-            Ok(vendor) if vendor.trim().eq_ignore_ascii_case("1050") => count += 1,
-            Ok(_) => (),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(count)
-}
+pub use keyveil_core::usb::connected_yubikeys;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     fn tracker() -> ReminderTracker {
         ReminderTracker::new(Policy {
             waiting_after: Some(Duration::from_secs(5)),

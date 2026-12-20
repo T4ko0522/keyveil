@@ -1,5 +1,6 @@
 use crate::*;
 mod brands;
+mod devices;
 mod drag;
 pub(crate) mod keyboard;
 mod style;
@@ -208,6 +209,13 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         s.theme.width
     };
     let heading = s.heading.as_deref().unwrap_or(s.label());
+    let device_heading;
+    let heading = if let Some(message) = devices::message(s) {
+        device_heading = format!("{message} · {heading}");
+        device_heading.as_str()
+    } else {
+        heading
+    };
     let model_heading = s.sources.is_some() && s.heading.is_some();
     let leading = if let Some((harness, provider)) = &s.sources
         && s.scene != Scene::Success
@@ -587,6 +595,7 @@ pub fn launch(
     let hidden = state.hidden;
     let secret = state.scene == Scene::Secret;
     let (_stop, stopped) = std::sync::mpsc::channel();
+    let (_devices, stop_devices) = std::sync::mpsc::channel();
     let mut spec = rune::AppSpec::new(
         "Keyveil",
         overlay_size(&state.theme),
@@ -607,6 +616,7 @@ pub fn launch(
             move |displays| output_target(output.as_deref(), displays),
         ));
         placement.monitor(overlay.clone(), stopped, secret);
+        devices::monitor(overlay.clone(), stop_devices);
         on_ready(overlay.clone(), app.handle());
         if !hidden {
             overlay.show();

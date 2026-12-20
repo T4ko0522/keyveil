@@ -69,6 +69,8 @@ pub struct OverlayState {
     answer: Option<CredentialAnswer>,
     pub scene: Scene,
     pub touch: Touch,
+    #[cfg(feature = "rune-ui")]
+    key_change: Option<keyveil_core::usb::Change>,
     pub waiting: Option<Waiting>,
     pub touch_progress: f32,
     pub collapsed: bool,
@@ -165,6 +167,8 @@ impl OverlayState {
             #[cfg(feature = "rune-ui")]
             answer: None,
             touch: Touch::Waiting,
+            #[cfg(feature = "rune-ui")]
+            key_change: None,
             waiting: None,
             touch_progress: 0.,
             collapsed: false,

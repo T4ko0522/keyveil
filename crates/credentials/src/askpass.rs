@@ -27,13 +27,7 @@ pub fn run(
     match mode {
         None => {
             let secret = ui.input(prompt).ok_or(Error::Cancelled)?;
-            secret.expose_secret(|value| {
-                if value.contains(['\n', '\r', '\0']) {
-                    return Err(Error::InvalidInput);
-                }
-                writeln!(output, "{value}").map_err(Error::Output)?;
-                output.flush().map_err(Error::Output)
-            })
+            respond(secret, output)
         }
         Some("confirm") => {
             if ui.confirm(prompt) {
@@ -48,4 +42,15 @@ pub fn run(
         }
         Some(_) => Err(Error::UnsupportedMode),
     }
+}
+
+/// Write one SSH response and immediately destroy its storage.
+pub fn respond(secret: SecretString, output: &mut impl Write) -> Result<(), Error> {
+    secret.expose_secret(|value| {
+        if value.contains(['\n', '\r', '\0']) {
+            return Err(Error::InvalidInput);
+        }
+        writeln!(output, "{value}").map_err(Error::Output)?;
+        output.flush().map_err(Error::Output)
+    })
 }

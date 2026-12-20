@@ -1,5 +1,12 @@
-use keyveil_credentials::{askpass, display::RuneUi};
+use keyveil_credentials::{askpass, display::RuneUi, pinentry::Prompt, signing};
+use keyveil_overlay::CredentialOperation;
 use std::{env, process::ExitCode};
+use std::{
+    fs::File,
+    io::{self, Write},
+    os::fd::{AsFd, AsRawFd},
+    sync::Arc,
+};
 
 fn main() -> ExitCode {
     if run().is_ok() {
@@ -7,6 +14,37 @@ fn main() -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+// OpenSSH may leave the original write descriptor open after duplicating it
+// onto stdout. Keep exactly one writer so dropping it releases ssh immediately.
+fn response_pipe() -> io::Result<File> {
+    let response = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    let sink = File::options().write(true).open("/dev/null")?;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let pipe = response.metadata()?;
+    for entry in std::fs::read_dir("/proc/self/fd")? {
+        let entry = entry?;
+        let Ok(fd) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        if fd == response.as_raw_fd() {
+            continue;
+        }
+        let alias = fd >= 3
+            && pipe.file_type().is_fifo()
+            && std::fs::metadata(entry.path())
+                .is_ok_and(|meta| meta.dev() == pipe.dev() && meta.ino() == pipe.ino());
+        if fd != libc::STDOUT_FILENO && !alias {
+            continue;
+        }
+        // SAFETY: before spawning any threads, these are stdout and its
+        // inherited OpenSSH aliases. Neither owned file is a target.
+        if unsafe { libc::dup2(sink.as_raw_fd(), fd) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(response)
 }
 
 fn run() -> Result<(), ()> {
@@ -21,6 +59,40 @@ fn run() -> Result<(), ()> {
         _ => return Err(()),
     };
     let mut ui = RuneUi::load().map_err(|_| ())?;
+    if mode.is_none()
+        && let Ok(pid) = env::var("KEYVEIL_SSH_PID")
+        && let Ok(pid) = pid.parse()
+        && let Some(mut stream) = signing::connect(pid)
+    {
+        stream.write_all(b"A").map_err(|_| ())?;
+        stream.set_nonblocking(true).map_err(|_| ())?;
+        // SAFETY: the launcher is still single-threaded, before starting Rune.
+        unsafe {
+            match libc::fork() {
+                -1 => return Err(()),
+                0 => {
+                    libc::setsid();
+                }
+                _ => libc::_exit(0),
+            }
+        }
+        let mut response = response_pipe().map_err(|_| ())?;
+        let (secret, panel) = ui.operation_input(
+            Prompt {
+                description: prompt,
+                ..Default::default()
+            },
+            Arc::new(stream),
+            CredentialOperation::Ssh,
+        );
+        let result = secret
+            .ok_or(())
+            .and_then(|secret| askpass::respond(secret, &mut response).map_err(|_| ()));
+        // EOF releases OpenSSH while the detached panel waits for LocalCommand.
+        drop(response);
+        panel.wait();
+        return result;
+    }
     askpass::run(
         mode.as_deref(),
         &prompt,
@@ -28,4 +100,42 @@ fn run() -> Result<(), ()> {
         &mut std::io::stdout().lock(),
     )
     .map_err(|_| ())
+}
+
+#[test]
+fn ssh_gets_eof_while_the_panel_is_still_alive() {
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+    };
+    const CHILD: &str = "KEYVEIL_TEST_PIPE_CHILD";
+    if env::var_os(CHILD).is_some() {
+        // Simulate the extra writer inherited from OpenSSH. Keep it open
+        // until the parent has observed EOF and closed our stdin.
+        let _alias = io::stdout().as_fd().try_clone_to_owned().unwrap();
+        let mut writer = response_pipe().unwrap();
+        writer.write_all(b"test-response\n").unwrap();
+        drop(writer);
+        let _ = io::stdin().read(&mut [0]);
+        return;
+    }
+    let mut child = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "ssh_gets_eof_while_the_panel_is_still_alive"])
+        .env(CHILD, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).unwrap();
+        let _ = tx.send(bytes);
+    });
+    let output = rx.recv_timeout(std::time::Duration::from_secs(3));
+    let waiting = child.try_wait().unwrap().is_none();
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    assert!(waiting && output.unwrap().ends_with(b"test-response\n"));
 }

@@ -163,6 +163,7 @@ pub enum Diagnostic {
     Released,
     Disconnected,
     Expired,
+    Locked,
     Cancelled,
 }
 fn diagnostic_message(level: Level, id: u64, event: Diagnostic, elapsed_ms: u64) -> Option<String> {

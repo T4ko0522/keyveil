@@ -24,7 +24,7 @@ impl Manager {
                 State::Locked
             } else {
                 match active {
-                    Some(lease) if lease.revoked => State::Revoked,
+                    Some(lease) if lease.revoked.is_some() => State::Revoked,
                     Some(_) => State::Active,
                     None => State::Idle,
                 }

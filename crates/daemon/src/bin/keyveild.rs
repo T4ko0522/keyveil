@@ -137,12 +137,13 @@ fn serve(
             command,
             Command::Release { .. } | Command::FinishInteraction { .. }
         );
-        let event = manager
-            .lock()
-            .unwrap()
-            .command(owner, command.clone(), now());
+        let (event, revocation) = {
+            let mut manager = manager.lock().unwrap();
+            let event = manager.command(owner, command.clone(), now());
+            (event, manager.revocation_reason(owner))
+        };
         sudo_guard.observe(&command, &event)?;
-        if let Some(diagnostic) = transition_log(&previous, &event, release) {
+        if let Some(diagnostic) = transition_log(&previous, &event, release, revocation) {
             diagnose(
                 runtime.lock().unwrap().level,
                 owner,
@@ -223,7 +224,12 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
-fn transition_log(previous: &Event, event: &Event, release: bool) -> Option<Diagnostic> {
+fn transition_log(
+    previous: &Event,
+    event: &Event,
+    release: bool,
+    revocation: Option<keyveil_daemon::RevocationReason>,
+) -> Option<Diagnostic> {
     if previous == event {
         return None;
     }
@@ -231,7 +237,11 @@ fn transition_log(previous: &Event, event: &Event, release: bool) -> Option<Diag
         Event::Granted { id } if matches!(previous, Event::Focus { id: old } if old == id) => None,
         Event::Granted { .. } => Some(Diagnostic::Granted),
         Event::Rejected => Some(Diagnostic::Rejected),
-        Event::Revoked { .. } => Some(Diagnostic::Cancelled),
+        Event::Revoked { .. } => revocation.map(|reason| match reason {
+            keyveil_daemon::RevocationReason::Cancelled => Diagnostic::Cancelled,
+            keyveil_daemon::RevocationReason::Expired => Diagnostic::Expired,
+            keyveil_daemon::RevocationReason::Locked => Diagnostic::Locked,
+        }),
         Event::Idle if release => Some(Diagnostic::Released),
         _ => None,
     }
@@ -313,12 +323,63 @@ mod tests {
         );
     }
     #[test]
+    fn expiration_is_logged_as_expired() {
+        let mut manager = Manager::default();
+        let granted = manager.command(
+            1,
+            Command::Request {
+                id: "a".into(),
+                kind: keyveil_daemon::Kind::Notification,
+                deadline_ms: 100,
+            },
+            0,
+        );
+        let revoked = manager.command(1, Command::Poll, 100);
+        assert!(matches!(
+            transition_log(&granted, &revoked, false, manager.revocation_reason(1)),
+            Some(Diagnostic::Expired)
+        ));
+    }
+    #[test]
+    fn lock_and_user_cancellation_keep_their_first_cause() {
+        for locked in [false, true] {
+            let mut manager = Manager::default();
+            let granted = manager.command(
+                1,
+                Command::Request {
+                    id: "a".into(),
+                    kind: keyveil_daemon::Kind::Notification,
+                    deadline_ms: 100,
+                },
+                0,
+            );
+            if locked {
+                manager.set_locked(true);
+            } else {
+                manager.command(1, Command::Cancel { id: "a".into() }, 10);
+            }
+            let revoked = manager.command(1, Command::Poll, 100);
+            let diagnostic =
+                transition_log(&granted, &revoked, false, manager.revocation_reason(1));
+            if locked {
+                assert!(matches!(diagnostic, Some(Diagnostic::Locked)));
+            } else {
+                assert!(matches!(diagnostic, Some(Diagnostic::Cancelled)));
+            }
+            assert!(manager.revocation_reason(2).is_none());
+            assert!(
+                transition_log(&revoked, &revoked, false, manager.revocation_reason(1)).is_none()
+            );
+        }
+    }
+    #[test]
     fn polling_does_not_duplicate_diagnostics_or_release_queued_requests() {
         assert!(
             transition_log(
                 &Event::Focus { id: "a".into() },
                 &Event::Granted { id: "a".into() },
-                false
+                false,
+                None
             )
             .is_none()
         );
@@ -326,13 +387,14 @@ mod tests {
             transition_log(
                 &Event::Granted { id: "a".into() },
                 &Event::Granted { id: "a".into() },
-                false
+                false,
+                None
             )
             .is_none()
         );
-        assert!(transition_log(&Event::Idle, &Event::Queued, false).is_none());
+        assert!(transition_log(&Event::Idle, &Event::Queued, false, None).is_none());
         assert!(matches!(
-            transition_log(&Event::Granted { id: "a".into() }, &Event::Idle, true),
+            transition_log(&Event::Granted { id: "a".into() }, &Event::Idle, true, None),
             Some(Diagnostic::Released)
         ));
     }

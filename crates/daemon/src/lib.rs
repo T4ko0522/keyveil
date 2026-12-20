@@ -51,6 +51,13 @@ pub enum Event {
     Focused,
     Focus { id: String },
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevocationReason {
+    Cancelled,
+    Expired,
+    Locked,
+}
+
 #[derive(Debug, Clone)]
 struct Lease {
     owner: u64,
@@ -58,7 +65,7 @@ struct Lease {
     kind: Kind,
     deadline: u64,
     started: u64,
-    revoked: bool,
+    revoked: Option<RevocationReason>,
     focus: bool,
     announced: bool,
 }
@@ -85,7 +92,7 @@ impl Manager {
                 if let Some(lease) = self
                     .active
                     .as_mut()
-                    .filter(|lease| !lease.revoked && !self.locked)
+                    .filter(|lease| lease.revoked.is_none() && !self.locked)
                 {
                     lease.focus = true;
                     Event::Focused
@@ -117,7 +124,7 @@ impl Manager {
                     kind,
                     deadline: deadline_ms,
                     started: now,
-                    revoked: false,
+                    revoked: None,
                     focus: false,
                     announced: self.active.is_none(),
                 };
@@ -138,7 +145,7 @@ impl Manager {
                 let revoked = lease.revoked;
                 self.active = None;
                 self.promote();
-                if revoked {
+                if revoked.is_some() {
                     Event::Rejected
                 } else {
                     Event::Idle
@@ -164,14 +171,14 @@ impl Manager {
                     .as_mut()
                     .filter(|l| l.owner == owner && l.id == id)
                 {
-                    l.revoked = true;
+                    l.revoked.get_or_insert(RevocationReason::Cancelled);
                     Event::Revoked { id }
                 } else {
                     Event::Idle
                 }
             }
             Command::Poll => match self.active.as_mut().filter(|l| l.owner == owner) {
-                Some(l) if l.revoked => Event::Revoked { id: l.id.clone() },
+                Some(l) if l.revoked.is_some() => Event::Revoked { id: l.id.clone() },
                 Some(l) => {
                     if !l.announced {
                         l.announced = true;
@@ -187,6 +194,12 @@ impl Manager {
             },
         }
     }
+    pub fn revocation_reason(&self, owner: u64) -> Option<RevocationReason> {
+        self.active
+            .as_ref()
+            .filter(|lease| lease.owner == owner)
+            .and_then(|lease| lease.revoked)
+    }
     pub fn is_locked(&self) -> bool {
         self.locked
     }
@@ -199,7 +212,7 @@ impl Manager {
         self.observed_ms = now;
         self.queue.retain(|l| l.deadline > now);
         if let Some(l) = self.active.as_mut().filter(|l| l.deadline <= now) {
-            l.revoked = true;
+            l.revoked.get_or_insert(RevocationReason::Expired);
         }
         self.publish();
     }
@@ -223,7 +236,7 @@ impl Manager {
         if locked {
             self.queue.clear();
             if let Some(l) = self.active.as_mut() {
-                l.revoked = true;
+                l.revoked.get_or_insert(RevocationReason::Locked);
             }
         }
         self.publish();

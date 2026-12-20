@@ -4,7 +4,7 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs, ... }:
     let
       fonts =
         pkgs:
@@ -66,7 +66,10 @@
         };
     in
     {
-      homeManagerModules.default = import ./nix/home-manager.nix;
+      homeManagerModules.default = { pkgs, lib, ... }: {
+        imports = [ ./nix/home-manager.nix ];
+        services.keyveil.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      };
       packages = forLinux (
         system:
         let

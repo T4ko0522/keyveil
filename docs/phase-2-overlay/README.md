@@ -12,7 +12,7 @@ UI 全体の倍率とモニター別の上書きを実装。設定と認証 UI �
 
 Rune の `uber-shaders` を有効化し、既存 SVG のまま GPU 描画で Codex と Claude Code のロゴを確認した。Niri の DP-1 でも Codex と OpenAI が並んで表示された。対象テスト 33 件が成功した。
 
-`overlay.output` で表示先を固定できる。Niri で DP-2 にフォーカスしたまま、タッチ通知・ AI Sudo ・実機プレビューが指定した DP-1 に表示された。未接続の出力名ではコンポジターが DP-2 を選択した。表示中の物理的な抜き差しは未検証。
+`overlay.output` で表示先を固定できる。Niri で DP-2 にフォーカスしたまま、タッチ通知・ AI Sudo ・実機プレビューが指定した DP-1 に表示された。未接続の出力名ではコンポジターが DP-2 を選択した。[表示中の映像ケーブルの抜き差し](../poc/p02-layer-shell/implementation.md#映像ケーブルの抜き差し)でも指定先への復帰を確認した。
 
 Rune の固定 revision で CPU ヘッドレス描画と状態モデルの検証を実施。認証なしのプレビューと表示権所有者向けのネイティブ起動 API を追加した。実機の検証結果は [配置](../poc/p02-layer-shell/summary.md)、[入力](../poc/p03-input-region/summary.md)、[表示完了](../poc/p04-presentation/summary.md) を参照。
 

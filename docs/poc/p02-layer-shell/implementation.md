@@ -13,3 +13,9 @@
 Xvfb、Niri 26.04、foot を PATH に置き、開発シェルで `poc/target/debug/wayland target/debug/keyveil-preview --niri` を実行する。Nix では Niri 用の X11、Xcursor、Xi、Xrandr、xkbcommon、GL のライブラリ探索先を `KEYVEIL_NIRI_LIBS` に指定した。専用ソケットと一時設定で作業出力への追従と全画面時の非表示を有効にした。
 
 修正前は再作成したレイヤーで提示前のキー解放が適用されず、全画面解除で foot のフォーカスが外れた。次の更新でも解放するよう修正し、全画面化と解除を 2 往復。レイヤー数は 1→0→1→0→1 で、各切替後の foot のフォーカスを維持し、パネルへのキーボードの enter は 0 件だった。
+
+## 映像ケーブルの抜き差し
+
+2026-12-20、Niri の実機 3 出力で、一時設定の `overlay.output` を DP-1（VG258）に固定した。開発版の `keyveild` と `keyveil notify` を専用の実行時ディレクトリで起動し、標準入力を開いたまま DP-1 の映像ケーブルを抜き、同じ端子に挿し直した。
+
+`niri msg -j layers` で Keyveil の表示先を追うと、切断時に一度レイヤーが消え、HDMI-A-1 に移った。再接続後は通知プロセスを再起動せず DP-1 に戻った。試験後に 3 出力すべてが有効であることを確認した。

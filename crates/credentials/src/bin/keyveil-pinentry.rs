@@ -1,17 +1,82 @@
-use keyveil_credentials::{display::RuneUi, pinentry};
-use std::{io, process::ExitCode};
+use keyveil_credentials::{
+    display::{RuneUi, SigningPanel},
+    pinentry::{self, Prompt, Ui},
+    signing::Listener,
+};
+use rune_edit::SecretString;
+use std::{io, os::unix::net::UnixStream, process::ExitCode, sync::Arc};
+
+struct Session {
+    ui: RuneUi,
+    listener: Option<Listener>,
+    stream: Option<Arc<UnixStream>>,
+    panel: Option<SigningPanel>,
+}
+
+impl Session {
+    fn reset(&mut self) {
+        self.listener = None;
+        if let Some(panel) = self.panel.take() {
+            panel.cancel();
+        }
+    }
+}
+impl Ui for Session {
+    fn input(&mut self, prompt: Prompt) -> Option<SecretString> {
+        if let Some(stream) = self.listener.take().and_then(Listener::accept) {
+            // gpg-agent waits for its direct child to exit before signing. The child
+            // inherits the Assuan pipes and owns the panel through SIG_CREATED.
+            // SAFETY: only the first dialog can take the listener, before Rune or
+            // any worker threads start. The parent exits without flushing shared IO.
+            unsafe {
+                match libc::fork() {
+                    -1 => return None,
+                    0 => {
+                        libc::setsid();
+                    }
+                    _ => libc::_exit(0),
+                }
+            }
+            self.stream = Some(Arc::new(stream));
+        }
+        self.reset();
+        let Some(stream) = &self.stream else {
+            return self.ui.input(prompt);
+        };
+        let (pin, panel) = self.ui.signing_input(prompt, stream.clone());
+        self.panel = Some(panel);
+        pin
+    }
+    fn confirm(&mut self, prompt: Prompt) -> bool {
+        self.reset();
+        self.ui.confirm(prompt)
+    }
+    fn blocked(&mut self, prompt: Prompt) {
+        self.reset();
+        self.ui.blocked(prompt);
+    }
+}
 
 fn main() -> ExitCode {
-    let Ok(mut ui) = RuneUi::load() else {
+    let Ok(ui) = RuneUi::load() else {
         return ExitCode::FAILURE;
     };
-    // No verified card counter is available from the Assuan prompt alone.
-    match pinentry::run(
+    let mut session = Session {
+        ui,
+        listener: Listener::bind().ok(),
+        stream: None,
+        panel: None,
+    };
+    let result = pinentry::run(
         io::stdin().lock(),
         &mut io::stdout().lock(),
-        &mut ui,
+        &mut session,
         || None,
-    ) {
+    );
+    if let Some(panel) = session.panel {
+        panel.wait();
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
     }

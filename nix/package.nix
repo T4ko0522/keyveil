@@ -5,6 +5,7 @@
   runtimeLibraryPath,
   fontPaths,
   systemd,
+  gnupg,
   preview ? false,
 }:
 rustPlatform.buildRustPackage {
@@ -53,7 +54,12 @@ rustPlatform.buildRustPackage {
       wrapProgram "$bin" \
         --set-default KEYVEIL_FONT ${fontPaths.KEYVEIL_FONT} \
         --set-default KEYVEIL_CODE_FONT ${fontPaths.KEYVEIL_CODE_FONT} \
-        --prefix LD_LIBRARY_PATH : ${runtimeLibraryPath} --prefix PATH : ${lib.makeBinPath [ systemd ]}
+        --prefix LD_LIBRARY_PATH : ${runtimeLibraryPath} --prefix PATH : ${
+          lib.makeBinPath [
+            systemd
+            gnupg
+          ]
+        }
     done
   ''
   + lib.optionalString (!preview) ''

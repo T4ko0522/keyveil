@@ -27,6 +27,10 @@ pub enum Command {
     FinishInteraction {
         id: String,
     },
+    /// Validate an interaction and retain its display lease as a notification.
+    ContinueNotification {
+        id: String,
+    },
     Release {
         id: String,
     },
@@ -135,6 +139,19 @@ impl Manager {
                     self.queue.push_back(lease);
                     Event::Queued
                 }
+            }
+            Command::ContinueNotification { id } => {
+                let Some(lease) = self.active.as_mut().filter(|lease| {
+                    lease.owner == owner
+                        && lease.id == id
+                        && lease.kind == Kind::Interaction
+                        && lease.revoked.is_none()
+                        && !self.locked
+                }) else {
+                    return Event::Rejected;
+                };
+                lease.kind = Kind::Notification;
+                Event::Granted { id }
             }
             Command::FinishInteraction { id } => {
                 let Some(lease) = self.active.as_ref().filter(|lease| {

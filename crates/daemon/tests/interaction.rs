@@ -26,3 +26,74 @@ fn only_a_live_interaction_can_commit_at_release() {
         assert_eq!(manager.command(1, Command::Poll, now), Event::Idle);
     }
 }
+
+#[test]
+fn continuing_as_notification_keeps_ownership_queue_and_deadline() {
+    let mut manager = Manager::default();
+    let request = |id: &str, kind| Command::Request {
+        id: id.into(),
+        kind,
+        deadline_ms: 10,
+    };
+    manager.command(1, request("input", Kind::Interaction), 1);
+    manager.command(2, request("next", Kind::Interaction), 1);
+    let continue_display = Command::ContinueNotification { id: "input".into() };
+    assert_eq!(
+        manager.command(2, continue_display.clone(), 2),
+        Event::Rejected
+    );
+    assert_eq!(
+        manager.command(1, Command::ContinueNotification { id: "wrong".into() }, 2),
+        Event::Rejected
+    );
+    assert_eq!(
+        manager.command(1, continue_display.clone(), 2),
+        Event::Granted { id: "input".into() }
+    );
+    assert_eq!(manager.status(2).kind, Some(Kind::Notification));
+    assert_eq!(manager.status(2).queued, 1);
+    assert_eq!(manager.command(1, continue_display, 2), Event::Rejected);
+    assert_eq!(manager.command(2, Command::Poll, 2), Event::Queued);
+    assert!(matches!(
+        manager.command(1, Command::Poll, 10),
+        Event::Revoked { .. }
+    ));
+    assert_eq!(
+        manager.command(1, Command::Release { id: "input".into() }, 10),
+        Event::Idle
+    );
+}
+
+#[test]
+fn invalid_interactions_cannot_continue_as_notifications() {
+    for (kind, locked, cancel, now) in [
+        (Kind::Interaction, true, false, 2),
+        (Kind::Interaction, false, true, 2),
+        (Kind::Interaction, false, false, 10),
+        (Kind::Notification, false, false, 2),
+        (Kind::AgentSudo, false, false, 2),
+    ] {
+        let mut manager = Manager::default();
+        manager.command(
+            1,
+            Command::Request {
+                id: "input".into(),
+                kind,
+                deadline_ms: 10,
+            },
+            1,
+        );
+        manager.set_locked(locked);
+        if cancel {
+            manager.command(1, Command::Cancel { id: "input".into() }, 2);
+        }
+        assert_eq!(
+            manager.command(1, Command::ContinueNotification { id: "input".into() }, now),
+            Event::Rejected
+        );
+        assert_eq!(
+            manager.status(now).kind,
+            if locked { None } else { Some(kind) }
+        );
+    }
+}

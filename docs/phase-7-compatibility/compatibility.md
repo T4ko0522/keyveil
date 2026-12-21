@@ -30,7 +30,7 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | Debian Bookworm | Nix のないコンテナでコマンド配置、実行前プレビュー、CLI、診断、デーモンの対象 50 件と隔離 D-Bus でのセッション試験が成功。実機 D-Bus 用 2 件は対象外 |
 | Niri | 実セッションで出力・全画面状態、配列、layer shell、presentation を照会 |
 | Sway | 隔離した Sway 1.12 で [SSH AskPass のフォーカス・失効・クリップボード](../poc/p10-secret-input/implementation.md#実-cli-からのフォーカス要求と失効)を検証 |
-| Hyprland | [KWin 上の仮想セッション](../poc/p15-compatibility/summary.md)で出力切替、全画面、入力、SSH AskPass を検証。同一座標での再クリックに制約あり。実機未確認 |
+| Hyprland | [KWin 上の仮想セッション](../poc/p15-compatibility/summary.md)で出力切替、全画面、入力、SSH AskPass の再クリックを検証。実機未確認 |
 | logind | [隔離 D-Bus での失効・拒否](../poc/p12-session-lock/implementation.md#logind-の直接照会)を確認 |
 
 ## 機能ごとに残る依存

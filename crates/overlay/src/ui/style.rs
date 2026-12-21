@@ -44,13 +44,16 @@ pub(super) fn reveal(s: &OverlayState) -> f32 {
     if !s.theme.animation {
         return 1.;
     }
+    // Hyprland hit-tests the stationary pointer at map time, before the first tick.
+    let instant_entry = s.hyprland_secret && s.scene == Scene::Secret;
     let start = s.exit_started.unwrap_or(s.last_tick);
     let mut elapsed = s.last_tick - start;
     if s.scene == Scene::Success {
         elapsed = elapsed.max(s.elapsed_seconds - SUCCESS_EXIT);
     }
     let t = (elapsed / EXIT).clamp(0., 1.) as f32;
-    entry(start) * (1. - t.powi(3))
+    let visible = if instant_entry { 1. } else { entry(start) };
+    visible * (1. - t.powi(3))
 }
 
 pub(super) fn panel(card: El, s: &OverlayState, height: f32) -> El {

@@ -601,6 +601,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             } else {
                 ("reveal-secret", &EYE, "入力を表示", "Show input")
             };
+            let remap_on_press = s.hyprland_secret && !cx.window_focused();
             let field = row()
                 .key("secret-field")
                 .instant_changes()
@@ -628,6 +629,10 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                             let before = s.keyboard.caps_lock;
                             s.keyboard.observe(input, tx.key_modifier_state());
                             before != s.keyboard.caps_lock
+                        })
+                        .on_input_press(move |s: &mut OverlayState, _, _| {
+                            s.remap_on_press = remap_on_press;
+                            false
                         })
                         .on_secret_edit(|s: &mut OverlayState| &mut s.secret)
                         .on_submit(|s: &mut OverlayState, _| s.submit_credential()),
@@ -708,6 +713,8 @@ pub fn launch(
     let output = placement.policy.output.clone();
     let hidden = state.hidden;
     let secret = state.scene == Scene::Secret;
+    state.hyprland_secret = secret
+        && keyveil_core::monitors::configured_compositor().is_ok_and(|name| name == "hyprland");
     let (_stop, stopped) = std::sync::mpsc::channel();
     let (_devices, stop_devices) = std::sync::mpsc::channel();
     let mut spec = rune::AppSpec::new(
@@ -997,6 +1004,32 @@ mod motion_tests {
         assert!(rt.find("SUCCESS").is_some());
         assert!(rt.find("agent-model").is_some());
     }
+    #[test]
+    fn only_an_unfocused_hyprland_field_requests_remapping_on_press() {
+        for (hyprland, focused, expected) in [
+            (true, false, true),
+            (true, true, false),
+            (false, false, false),
+        ] {
+            let mut state = OverlayState::new(Scene::Secret);
+            state.hyprland_secret = hyprland;
+            state.theme.animation = hyprland;
+            let mut rt = rune::Runtime::new(state, view, OVERLAY_SIZE, rune::Env::new(true, 1.));
+            rt.frame(0.);
+            rt.window_focus(focused);
+            rt.frame(0.4);
+            assert_eq!(rt.window_focused(), focused);
+            let (x, y) = rt.find("secret").unwrap();
+            assert!(y > 0.);
+            rt.pointer_move(x, y);
+            assert!(!rt.state.remap_on_press);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.5);
+            assert_eq!(rt.state.remap_on_press, expected);
+        }
+    }
+
     #[test]
     fn secret_metadata_stays_above_the_field_at_every_font_size() {
         for size in 8..=20 {

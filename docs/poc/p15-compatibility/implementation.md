@@ -17,7 +17,7 @@ TMPDIR=/dev/shm nix shell nixpkgs#hyprland nixpkgs#kdePackages.kwin nixpkgs#foot
 | --- | --- |
 | `target/debug/examples/presentation --hyprland --timing` | 時刻付きの提示通知を 3 回取得 |
 | `target/debug/keyveil-ssh-askpass --hyprland --focus` | 背面入力、明示フォーカス、折りたたみ、ホバー、再展開、模擬ロック |
-| `--focus` を `--click`、`--sleep`、`--crash`、`--clipboard`、`--stationary` に変更 | 順にクリック入力、模擬スリープ、異常終了、コピー・切り取りと次要求への分離、同一座標での再クリックと明示フォーカス |
+| `--focus` を `--click`、`--sleep`、`--crash`、`--clipboard`、`--stationary` に変更 | 順にクリック入力、模擬スリープ、異常終了、コピー・切り取りと次要求への分離、同一座標での再クリック |
 
 ## 実測
 
@@ -29,10 +29,8 @@ KWin の仮想画面で Hyprland 0.57.2 を起動した。通常ウィンドウ�
 
 専用 D-Bus の模擬 logind とダミー入力で SSH AskPass を検証した。[ホバー時のキー要求を修正 #41](https://github.com/T4ko0522/keyveil/issues/41) し、折りたたみと一時展開中にも背面が Shift を受け取った。再フォーカス、Caps Lock の点灯・消灯、英語からドイツ語への配列変更、模擬ロック・スリープでの空の応答、異常終了時の背面への入力復帰を確認した。クリップボードは毎回ポインターを外してから入力欄に移動し、[Sway と共通の 5 ケース](../p10-secret-input/implementation.md#専用クリップボードと要求間の分離)を確認した。
 
-[再クリック #40](https://github.com/T4ko0522/keyveil/issues/40) の検証では、2 回目の AskPass が表示された後、クリック前後に Shift だけを送って背面への配送を確認する。既定の設定では再クリック時にポインターの進入、ボタン、キーボードの進入がいずれも 0 件だった。Wayland の通信をメモリ上で集計すると、両要求とも最初のバッファーでは入力領域が空で、クリック時点では座標を含んでいた。
+[再クリック #40](https://github.com/T4ko0522/keyveil/issues/40) の検証では、2 回目の AskPass が表示された後、クリック前後に Shift だけを送って背面への配送を確認する。修正前は再クリック時にポインターの進入、ボタン、キーボードの進入がいずれも 0 件だった。Wayland の通信をメモリ上で集計すると、両要求とも最初のバッファーでは入力領域が空で、クリック時点では座標を含んでいた。
 
-アニメーションを無効にした試行では、最初から座標が入力領域に含まれ、ボタンイベントが届いたが、Shift は背面に届いた。さらに表示前から on-demand を要求した試行では、クリック前に背面からフォーカスが移ったため採用しなかった。
-
-`--stationary` で `stationary_click_background=true` になった場合、明示的な `keyveil focus` 後の入力と応答を確認してから試験を失敗させる。実測では明示フォーカス後の入力と応答は成功した。
+Hyprland では秘密入力欄を最初のフレームから表示し、フォーカスのない入力欄を押したときだけ on-demand で再表示する。修正後の `--stationary` では、初回の入力領域にクリック位置が含まれ、クリック前だけ背面に Shift が届いた。2 回目も `keyveil focus` を使わずにダミー入力と応答を確認した。
 
 [合格条件](summary.md)

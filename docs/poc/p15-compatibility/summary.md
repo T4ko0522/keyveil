@@ -10,4 +10,4 @@
 
 Hyprland 0.57.2 の仮想画面で複数出力、全画面判定、入力透過、時刻付き提示、SSH AskPass の明示フォーカスと失効を確認した。[検証手順と実測](implementation.md)
 
-連続して AskPass を開き、ポインターを動かさず同じ位置をクリックすると、キー入力が背面に届いた。[同一座標での再クリック #40](https://github.com/T4ko0522/keyveil/issues/40) が残るため、入力前にポインターを外して戻すか、`keyveil focus` でフォーカスを確認する。物理入力、実際の認証とロック、他の Hyprland バージョンは未検証。
+連続する AskPass で[同一座標を再クリック](https://github.com/T4ko0522/keyveil/issues/40)すると、クリック前は背面、クリック後は入力欄にキーが届いた。物理入力、実際の認証とロック、他の Hyprland バージョンは未検証。

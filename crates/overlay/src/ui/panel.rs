@@ -63,6 +63,33 @@ fn wants_on_demand(state: &OverlayState) -> bool {
         && (state.operation.is_none() || state.scene == Scene::Secret)
 }
 
+// Hyprland 0.57 can deliver a stationary click without keyboard focus.
+// Mapping the OnDemand layer again after that click gives it focus. Hide
+// and show must run in separate Rune updates or the requests coalesce.
+fn remap_secret(surface: &Surface) {
+    surface.hide();
+    let handle = surface.clone();
+    surface.update(move |state, _| {
+        if state.closed || state.hidden {
+            return;
+        }
+        if !wants_on_demand(state) || state.scene != Scene::Secret {
+            show_unfocused(&handle);
+            return;
+        }
+        handle.show();
+        handle.after_presented(|state, result, tx| {
+            if state.scene == Scene::Secret && wants_on_demand(state) {
+                if result.is_presented() {
+                    tx.focus("secret", true);
+                } else {
+                    state.event(Event::Close);
+                }
+            }
+        });
+    });
+}
+
 fn sync_on_demand(surface: &Surface, state: &mut OverlayState) {
     let enabled = wants_on_demand(state);
     if state.on_demand_keys != enabled {
@@ -122,6 +149,7 @@ impl Panel {
                 return false;
             }
             let changed = f(state, tx);
+            let pressed = std::mem::take(&mut state.remap_on_press);
             if exclusive
                 && *panel.active.lock().unwrap()
                 && (state.collapsed || state.hidden || !interactive(state.scene))
@@ -131,6 +159,9 @@ impl Panel {
                 panel.exclusive.release_keys();
             } else if !exclusive && !*panel.active.lock().unwrap() {
                 sync_on_demand(&panel.normal, state);
+                if pressed && state.scene == Scene::Secret && wants_on_demand(state) {
+                    remap_secret(&panel.normal);
+                }
             }
             changed
         });

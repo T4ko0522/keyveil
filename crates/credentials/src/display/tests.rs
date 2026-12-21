@@ -342,11 +342,21 @@ fn signing_is_granted_before_the_pin_can_leave_the_dialog() {
                 reply(&mut p, event);
             }
         });
+        let (reader, writer) = std::io::pipe().unwrap();
         lease::interact(
             &dir.path().join("daemon.sock"),
             Duration::from_secs(2),
+            writer.try_clone().unwrap(),
             |signals| {
                 assert_eq!(signals.continue_notification(), grant);
+                if grant {
+                    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+                    use std::io::Read;
+                    drop(writer);
+                    let mut fds = [PollFd::new(&reader, PollFlags::IN)];
+                    assert_eq!(poll(&mut fds, Some(&Timespec::default())).unwrap(), 1);
+                    assert_eq!((&reader).read(&mut [0]).unwrap(), 0);
+                }
                 None::<()>
             },
         );

@@ -1,5 +1,7 @@
 use keyveil_daemon::{Client, Command, Event, Kind};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
+    os::fd::AsFd,
     path::Path,
     sync::{
         Arc,
@@ -33,9 +35,18 @@ impl LeaseSignals {
 pub(super) fn interact<T>(
     path: &Path,
     timeout: Duration,
+    response: impl AsFd + Send,
     render: impl FnOnce(Arc<LeaseSignals>) -> Option<T>,
 ) -> Option<T> {
-    with_lease(path, Kind::Interaction, timeout, render)
+    with_lease(path, Kind::Interaction, timeout, Some(response), render)
+}
+
+fn disconnected(response: &Option<impl AsFd>) -> bool {
+    response.as_ref().is_some_and(|fd| {
+        // Only observe errors and hangups. Never write a probe to the response.
+        let mut fds = [PollFd::new(fd, PollFlags::empty())];
+        !matches!(poll(&mut fds, Some(&Timespec::default())), Ok(0))
+    })
 }
 
 pub(super) fn notify(path: &Path, render: impl FnOnce(Arc<LeaseSignals>)) {
@@ -43,6 +54,7 @@ pub(super) fn notify(path: &Path, render: impl FnOnce(Arc<LeaseSignals>)) {
         path,
         Kind::Notification,
         Duration::from_secs(5),
+        None::<std::io::Stdout>,
         |signals| {
             render(signals);
             None::<()>
@@ -54,6 +66,7 @@ fn with_lease<T>(
     path: &Path,
     kind: Kind,
     timeout: Duration,
+    mut response: Option<impl AsFd + Send>,
     render: impl FnOnce(Arc<LeaseSignals>) -> Option<T>,
 ) -> Option<T> {
     let deadline = Instant::now().checked_add(timeout)?;
@@ -76,11 +89,15 @@ fn with_lease<T>(
         deadline_ms,
     };
     loop {
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || disconnected(&response) {
             return None;
         }
         match client.send(&request).ok()? {
-            Event::Granted { id: owner } if owner == id && Instant::now() < deadline => break,
+            Event::Granted { id: owner }
+                if owner == id && Instant::now() < deadline && !disconnected(&response) =>
+            {
+                break;
+            }
             Event::Queued => {
                 thread::sleep(POLL);
                 request = Command::Poll;
@@ -95,9 +112,10 @@ fn with_lease<T>(
         let flag = revoked.clone();
         let client = &mut client;
         let owner = &id;
+        let response = &mut response;
         scope.spawn(move || {
             while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(POLL) {
-                if Instant::now() >= deadline {
+                if Instant::now() >= deadline || disconnected(response) {
                     flag.revoked.store(true, Ordering::Release);
                     break;
                 }
@@ -110,6 +128,12 @@ fn with_lease<T>(
                 match client.send(&command) {
                     Ok(Event::Granted { id }) if id == *owner => {
                         if let Some(sender) = transfer {
+                            if disconnected(response) {
+                                flag.revoked.store(true, Ordering::Release);
+                                break;
+                            }
+                            // OpenSSH waits for EOF before the completion notification.
+                            drop(response.take());
                             let _ = sender.send(());
                         }
                     }
@@ -127,13 +151,17 @@ fn with_lease<T>(
         drop(stop);
         result
     });
-    if answer.is_none() || revoked.revoked.load(Ordering::Acquire) || Instant::now() >= deadline {
+    if answer.is_none()
+        || revoked.revoked.load(Ordering::Acquire)
+        || Instant::now() >= deadline
+        || disconnected(&response)
+    {
         drop(answer);
         let _ = client.send(&Command::Release { id });
         return None;
     }
     match client.send(&Command::FinishInteraction { id }) {
-        Ok(Event::Idle) if Instant::now() < deadline => answer,
+        Ok(Event::Idle) if Instant::now() < deadline && !disconnected(&response) => answer,
         _ => None,
     }
 }
@@ -182,16 +210,21 @@ mod tests {
                 }
             }
         });
-        let result = interact(&path, Duration::from_secs(2), |signals| {
-            let started = Instant::now();
-            while !signals.take_focus() {
-                assert!(started.elapsed() < Duration::from_secs(1));
-                thread::sleep(Duration::from_millis(5));
-            }
-            assert!(!signals.take_focus());
-            assert!(!signals.revoked.load(Ordering::Acquire));
-            Some(())
-        });
+        let result = interact(
+            &path,
+            Duration::from_secs(2),
+            std::io::stdout(),
+            |signals| {
+                let started = Instant::now();
+                while !signals.take_focus() {
+                    assert!(started.elapsed() < Duration::from_secs(1));
+                    thread::sleep(Duration::from_millis(5));
+                }
+                assert!(!signals.take_focus());
+                assert!(!signals.revoked.load(Ordering::Acquire));
+                Some(())
+            },
+        );
         assert_eq!(result, Some(()));
         worker.join().unwrap();
     }

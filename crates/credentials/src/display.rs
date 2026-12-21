@@ -53,16 +53,9 @@ pub struct RuneUi {
 
 impl RuneUi {
     pub fn load() -> std::io::Result<Self> {
-        let root = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .ok_or(std::io::ErrorKind::NotFound)?;
+        let socket = keyveil_daemon::socket_path()?;
         let config = keyveil_core::Config::load()?;
-        Ok(Self::new(
-            root.join("keyveil/daemon.sock"),
-            config.theme,
-            config.overlay,
-        ))
+        Ok(Self::new(socket, config.theme, config.overlay))
     }
 
     pub fn new(socket: PathBuf, theme: Theme, output: keyveil_core::Overlay) -> Self {
@@ -139,7 +132,7 @@ impl RuneUi {
         prompt: Prompt,
         stream: Arc<UnixStream>,
     ) -> (Option<SecretString>, SigningPanel) {
-        self.operation_input(prompt, stream, CredentialOperation::Gpg)
+        self.operation_input(prompt, stream, CredentialOperation::Gpg, std::io::stdout())
     }
 
     pub fn operation_input(
@@ -147,6 +140,7 @@ impl RuneUi {
         prompt: Prompt,
         stream: Arc<UnixStream>,
         operation: CredentialOperation,
+        response: impl std::os::fd::AsFd + Send + 'static,
     ) -> (Option<SecretString>, SigningPanel) {
         let source = match operation {
             CredentialOperation::Gpg => "GnuPG",
@@ -159,7 +153,7 @@ impl RuneUi {
         let (reply, rx) = mpsc::channel();
         let (cancel, canceled) = mpsc::channel();
         let worker = thread::spawn(move || {
-            lease::interact(&socket, Duration::from_secs(120), |signals| {
+            lease::interact(&socket, Duration::from_secs(120), response, |signals| {
                 launch_panel(
                     state,
                     output,
@@ -178,9 +172,12 @@ impl RuneUi {
 
     fn show(&self, scene: Scene, source: &str, prompt: Prompt) -> Option<CredentialAnswer> {
         let state = self.prepare(scene, source, prompt);
-        lease::interact(&self.socket, Duration::from_secs(120), |revoked| {
-            (self.render)(state, self.output.clone(), revoked)
-        })
+        lease::interact(
+            &self.socket,
+            Duration::from_secs(120),
+            std::io::stdout(),
+            |revoked| (self.render)(state, self.output.clone(), revoked),
+        )
     }
 }
 

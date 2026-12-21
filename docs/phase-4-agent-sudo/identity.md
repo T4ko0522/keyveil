@@ -47,7 +47,7 @@ T3 Code は `t3`、`t3code`、`t3code-desktop`、npm 版の起動スクリプト
 
 [設定](https://code.claude.com/docs/en/settings)はユーザー、プロジェクト、ローカル、`--settings`、ローカル管理設定の順で上書きする。`--settings-sources` に従い、管理設定は `/etc/claude-code/managed-settings.json` と `managed-settings.d/*.json` を使う。サーバー配信や MDM の管理設定は取得しない。モデルは管理設定、`--model`、`ANTHROPIC_MODEL`、設定の `model` の順に参照する。
 
-[フック設定](../../integrations/claude/settings.json)を既存の hooks に追加するか、`claude --settings /絶対パス/settings.json` で起動する。`keyveil` が PATH にあり、本人だけがアクセスできる `XDG_RUNTIME_DIR` が必要。[SessionStart と PostModelSwitch](https://code.claude.com/docs/en/hooks) の公開モデル名をセッション ID のハッシュ、Claude の PID と開始時刻で照合し、起動時の候補より優先する。開始通知にモデルがなければ起動時の候補を使う。未知モデルへの切替時は候補を取り消し、SessionEnd で一時ファイルを削除する。非同期通知の到着前やサブエージェント、フォールバック時には実際のモデルと異なることがある。
+[フック設定](../../integrations/claude/settings.json)を既存の hooks に追加するか、`claude --settings /絶対パス/settings.json` で起動する。配布版の設定はパッケージ内の CLI を指定する。ソースの設定を直接使う場合は `keyveil` が PATH に必要。いずれも本人だけがアクセスできる `XDG_RUNTIME_DIR` を使う。[SessionStart と PostModelSwitch](https://code.claude.com/docs/en/hooks) の公開モデル名をセッション ID のハッシュ、Claude の PID と開始時刻で照合し、起動時の候補より優先する。開始通知にモデルがなければ起動時の候補を使う。未知モデルへの切替時は候補を取り消し、SessionEnd で一時ファイルを削除する。非同期通知の到着前やサブエージェント、フォールバック時には実際のモデルと異なることがある。
 
 ### OpenCode
 

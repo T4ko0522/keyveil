@@ -2,4 +2,4 @@
 
 実機で試験プログラム自身の FIDO 2.1 選択要求とタッチ応答を確認した。通常の sudo でも pam-u2f の待機中に通知が表示され、終了後に消えた。ファイルの開閉だけでは要求元や認証結果を特定できない。
 
-OpenPGP、SSH、WebAuthn、PIV など別の認証元による待機検出と、明示的な確認によるチェック表示は未検証。[検証記録](implementation.md)
+OpenPGP、SSH、WebAuthn、PIV など別の認証元による待機検出は未検証。FIDO 2.1 の選択成功後はチェック表示を実機で確認した。[検証記録](implementation.md)

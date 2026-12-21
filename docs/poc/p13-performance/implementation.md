@@ -29,6 +29,8 @@ CJK フォントを含む preview の agent scene を開発シェル外でヘッ
 
 実 logind の監視中は各回 RSS 8904 KiB。CPU 時間は daemon が 0、0、0 tick、回収した子プロセスが 0、1、1 tick。100 tick/秒換算で合計 20 ms、15 秒間の 1 コアの約 0.13% に相当する。logind 自体の負荷は含まない。
 
+直接照会へ変更後、同じ条件で再計測。実 logind 監視中の RSS は 9324〜9336 KiB、daemon の CPU 時間は 2、2、1 tick、回収した子プロセスは 3 回とも 0 tick。別のビルドと同時に測定しており、変更による負荷の増減は判断できない。
+
 ## ネイティブ表示
 
 Niri 上で `nix develop -c cargo run --offline -p keyveil-overlay --features rune-ui --example presentation` を実行。親が子を起動する直前から、子で模擬 Agent 画面の時刻付き提示通知を受け取り、親に伝わるまでを測った。実行許可の待ち時間や daemon との通信は含まない。

@@ -18,4 +18,4 @@
 
 ## 明示的な確認の通知
 
-`nix develop -c cargo run --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin selection -- /絶対パス/keyveil /dev/hidrawN` は指定した FIDO デバイスに選択要求を送る。対応する keyveild を起動しておく。模擬応答でチャネルと確認の順序を検証した。新しい通知経路での実機確認は未実施。
+`nix develop -c cargo run --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin selection -- /絶対パス/keyveil /dev/hidrawN` は指定した FIDO デバイスに選択要求を送る。対応する keyveild を起動しておく。模擬応答でチャネルと確認の順序を検証した。Niri 実機の専用 daemon で選択要求を送り、DP-2 の通知、選択成功（終了コード 0）、3 秒後の idle を確認した。タッチ後のチェック表示も目視確認した。

@@ -2,7 +2,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    os::fd::AsRawFd,
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -170,35 +169,7 @@ fn read_connection(connection: Connection) -> io::Result<BTreeMap<String, Option
     for _ in 0..2 {
         state.synced = false;
         connection.display().sync(&qh, ());
-        while !state.synced {
-            queue
-                .dispatch_pending(&mut state)
-                .map_err(io::Error::other)?;
-            if state.synced {
-                break;
-            }
-            connection.flush().map_err(io::Error::other)?;
-            let Some(guard) = queue.prepare_read() else {
-                continue;
-            };
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            let mut fd = libc::pollfd {
-                fd: connection.backend().poll_fd().as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            let result = unsafe { libc::poll(&mut fd, 1, remaining.as_millis().max(1) as i32) };
-            if result == 0 {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            if result < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            guard.read().map_err(io::Error::other)?;
-        }
+        super::capabilities::wait_for(&connection, &mut queue, &mut state, |s| s.synced, deadline)?;
     }
     if !state.manager {
         return Err(io::ErrorKind::Unsupported.into());

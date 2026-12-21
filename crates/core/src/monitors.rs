@@ -1,5 +1,8 @@
 //! Read-only compositor state used to choose a request's output.
+mod capabilities;
 mod fullscreen;
+pub use capabilities::{Capabilities, capabilities};
+mod hyprland;
 pub mod layout;
 use crate::{Overlay, Theme};
 use serde::Deserialize;
@@ -8,7 +11,7 @@ use std::{
     collections::BTreeMap,
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -118,24 +121,147 @@ fn sway(path: &Path, kind: u32) -> io::Result<Value> {
     stream.read_exact(&mut bytes)?;
     Ok(serde_json::from_slice(&bytes)?)
 }
-impl Snapshot {
-    pub fn current() -> io::Result<Self> {
-        if let Some(path) = std::env::var_os("NIRI_SOCKET") {
-            let mut snapshot = Self::from_niri_socket(Path::new(&path))?;
-            if let Ok(fullscreen) = fullscreen::read() {
-                for (name, value) in &mut snapshot.outputs {
-                    *value = fullscreen.get(name).copied().flatten();
-                }
-            }
-            return Ok(snapshot);
+#[derive(Debug, PartialEq, Eq)]
+enum Endpoint {
+    Niri(PathBuf),
+    Sway(PathBuf),
+    Hyprland(PathBuf),
+}
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+    fn select(values: &[(&str, &str)]) -> io::Result<Endpoint> {
+        Endpoint::from_env(|key| {
+            values
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, value)| (*value).into())
+        })
+    }
+    #[test]
+    fn ambiguous_session_never_selects_an_inherited_socket() {
+        for values in [
+            vec![("NIRI_SOCKET", "/tmp/niri"), ("SWAYSOCK", "/tmp/sway")],
+            vec![
+                ("NIRI_SOCKET", "/tmp/niri"),
+                ("HYPRLAND_INSTANCE_SIGNATURE", "test"),
+            ],
+            vec![
+                ("SWAYSOCK", "/tmp/sway"),
+                ("HYPRLAND_INSTANCE_SIGNATURE", "test"),
+            ],
+        ] {
+            assert!(select(&values).is_err());
         }
-        if let Some(path) = std::env::var_os("SWAYSOCK") {
-            return Self::from_sway_socket(Path::new(&path));
+    }
+    #[test]
+    fn a_single_absolute_endpoint_is_selected_without_desktop_labels() {
+        assert_eq!(
+            select(&[("NIRI_SOCKET", "/tmp/niri")]).unwrap(),
+            Endpoint::Niri("/tmp/niri".into())
+        );
+        assert_eq!(
+            select(&[("SWAYSOCK", "/tmp/sway")]).unwrap(),
+            Endpoint::Sway("/tmp/sway".into())
+        );
+        assert_eq!(
+            select(&[
+                ("HYPRLAND_INSTANCE_SIGNATURE", "test"),
+                ("XDG_RUNTIME_DIR", "/tmp/runtime")
+            ])
+            .unwrap(),
+            Endpoint::Hyprland("/tmp/runtime/hypr/test/.socket.sock".into())
+        );
+    }
+    #[test]
+    fn missing_or_relative_endpoints_are_rejected() {
+        for values in [
+            vec![],
+            vec![("NIRI_SOCKET", "")],
+            vec![("SWAYSOCK", "relative")],
+            vec![("NIRI_SOCKET", "relative")],
+            vec![("HYPRLAND_INSTANCE_SIGNATURE", "test")],
+        ] {
+            assert!(select(&values).is_err());
+        }
+    }
+}
+impl Endpoint {
+    fn current() -> io::Result<Self> {
+        Self::from_env(|key| std::env::var_os(key))
+    }
+    fn from_env(mut env: impl FnMut(&str) -> Option<std::ffi::OsString>) -> io::Result<Self> {
+        // Nested sessions can inherit another compositor's socket and desktop label.
+        // Resolve the ambiguity before opening any connection, including layout queries.
+        let niri = env("NIRI_SOCKET");
+        let sway = env("SWAYSOCK");
+        let hyprland = env("HYPRLAND_INSTANCE_SIGNATURE");
+        if [niri.is_some(), sway.is_some(), hyprland.is_some()]
+            .into_iter()
+            .filter(|present| *present)
+            .count()
+            > 1
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "multiple compositor endpoints configured",
+            ));
+        }
+        let absolute = |path: std::ffi::OsString| -> io::Result<PathBuf> {
+            let path = PathBuf::from(path);
+            if !path.is_absolute() {
+                return Err(invalid());
+            }
+            Ok(path)
+        };
+        if let Some(path) = niri {
+            return Ok(Self::Niri(absolute(path)?));
+        }
+        if let Some(path) = sway {
+            return Ok(Self::Sway(absolute(path)?));
+        }
+        if let Some(signature) = hyprland {
+            let runtime = env("XDG_RUNTIME_DIR").ok_or_else(invalid)?;
+            return Ok(Self::Hyprland(hyprland::socket(
+                Path::new(&runtime),
+                signature.to_str().ok_or_else(invalid)?,
+            )?));
         }
         Err(io::Error::new(
             io::ErrorKind::NotFound,
             "compositor socket unavailable",
         ))
+    }
+}
+/// Validate session settings without connecting to a compositor or exposing socket paths.
+pub fn configured_compositor() -> io::Result<&'static str> {
+    Ok(match Endpoint::current()? {
+        Endpoint::Niri(_) => "niri",
+        Endpoint::Sway(_) => "sway",
+        Endpoint::Hyprland(_) => "hyprland",
+    })
+}
+impl Snapshot {
+    pub fn current() -> io::Result<Self> {
+        match Endpoint::current()? {
+            Endpoint::Niri(path) => {
+                let mut snapshot = Self::from_niri_socket(&path)?;
+                if let Ok(fullscreen) = fullscreen::read() {
+                    for (name, value) in &mut snapshot.outputs {
+                        *value = fullscreen.get(name).copied().flatten();
+                    }
+                }
+                Ok(snapshot)
+            }
+            Endpoint::Sway(path) => Self::from_sway_socket(&path),
+            Endpoint::Hyprland(path) => Self::from_hyprland_socket(&path),
+        }
+    }
+    pub fn from_hyprland_socket(path: &Path) -> io::Result<Self> {
+        hyprland::snapshot(
+            &hyprland::query(path, hyprland::Query::Monitors)?,
+            &hyprland::query(path, hyprland::Query::Clients)?,
+        )
     }
     pub fn from_niri_socket(path: &Path) -> io::Result<Self> {
         let outputs = niri(path, "Outputs")?;

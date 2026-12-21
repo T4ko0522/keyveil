@@ -1,22 +1,18 @@
 //! Read-only keyboard layout metadata. Call outside the UI thread.
 use serde_json::Value;
-use std::{io, path::Path};
+use std::io;
 
 pub fn current() -> io::Result<Option<String>> {
-    if let Some(path) = std::env::var_os("NIRI_SOCKET") {
-        return Ok(from_niri(&super::niri(
-            Path::new(&path),
-            "KeyboardLayouts",
-        )?));
+    match super::Endpoint::current()? {
+        super::Endpoint::Niri(path) => Ok(from_niri(&super::niri(&path, "KeyboardLayouts")?)),
+        super::Endpoint::Sway(path) => Ok(from_sway(&super::sway(&path, 100)?)),
+        super::Endpoint::Hyprland(path) => Ok(super::hyprland::layout(&super::hyprland::query(
+            &path,
+            super::hyprland::Query::Devices,
+        )?)),
     }
-    if let Some(path) = std::env::var_os("SWAYSOCK") {
-        return Ok(from_sway(&super::sway(Path::new(&path), 100)?));
-    }
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        "compositor socket unavailable",
-    ))
 }
+
 fn from_niri(value: &Value) -> Option<String> {
     let index = usize::try_from(value.get("current_idx")?.as_u64()?).ok()?;
     value

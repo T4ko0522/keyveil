@@ -267,14 +267,7 @@ mod tests {
     fn native_and_declared_plans_cannot_replace_each_other_or_the_command() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("file"), "private-file-content").unwrap();
-        let chmod = [
-            "/bin/chmod",
-            "/run/current-system/sw/bin/chmod",
-            "/usr/bin/chmod",
-        ]
-        .into_iter()
-        .find(|path| Path::new(path).is_file())
-        .unwrap();
+        let chmod = keyveil_core::host::Program::Chmod.path().to_str().unwrap();
         let inv=Invocation::parse(&["--impact","test","--plan-json",r#"{"changes":[{"target":"file","operation":{"type":"permissions","mode":"0777"}}]}"#,"--",chmod,"600","file"].map(str::to_owned),tmp.path().into()).unwrap();
         let mut state = OverlayState::new(Scene::Agent);
         state.japanese = true;
@@ -292,10 +285,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("a"), "secret").unwrap();
         std::fs::hard_link(tmp.path().join("a"), tmp.path().join("b")).unwrap();
-        let rm = ["/bin/rm", "/usr/bin/rm", "/run/current-system/sw/bin/rm"]
-            .into_iter()
-            .find(|p| Path::new(p).is_file())
-            .unwrap();
+        let rm = keyveil_core::host::Program::Rm.path().to_str().unwrap();
         let inv = Invocation::parse(
             &["--impact", "test", "--", rm, "a", "b"].map(str::to_owned),
             tmp.path().into(),

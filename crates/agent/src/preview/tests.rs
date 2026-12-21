@@ -10,15 +10,11 @@ fn invocation(target: &Path) -> Invocation {
             "--impact".into(),
             "change permission".into(),
             "--".into(),
-            [
-                "/usr/bin/chmod",
-                "/bin/chmod",
-                "/run/current-system/sw/bin/chmod",
-            ]
-            .into_iter()
-            .find(|path| Path::new(path).is_file())
-            .unwrap()
-            .into(),
+            keyveil_core::host::Program::Chmod
+                .path()
+                .to_str()
+                .unwrap()
+                .into(),
             "0600".into(),
             target.to_str().unwrap().into(),
         ],
@@ -162,11 +158,17 @@ fn directories_have_no_native_mode_prediction_even_with_setgid() {
 
 fn tool(name: &str, args: &[&str], dir: &Path) -> Invocation {
     let mut inv = invocation(dir);
-    inv.executable = ["/usr/bin", "/bin", "/run/current-system/sw/bin"]
-        .into_iter()
-        .map(|base| Path::new(base).join(name))
-        .find(|path| path.is_file())
-        .unwrap();
+    use keyveil_core::host::Program;
+    inv.executable = match name {
+        "chmod" => Program::Chmod,
+        "chown" => Program::Chown,
+        "chgrp" => Program::Chgrp,
+        "rm" => Program::Rm,
+        "systemctl" => Program::Systemctl,
+        _ => panic!("unknown fixture tool"),
+    }
+    .path()
+    .into();
     inv.cwd = dir.into();
     inv.arguments = args.iter().map(|s| s.to_string()).collect();
     inv

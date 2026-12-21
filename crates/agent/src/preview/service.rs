@@ -41,7 +41,8 @@ fn known_state(state: &str) -> bool {
     )
 }
 async fn read(unit: &str) -> Option<String> {
-    let connection = zbus::connection::Builder::address("unix:path=/run/dbus/system_bus_socket")
+    let address = keyveil_core::host::local_bus(zbus::Address::system().ok()?).ok()?;
+    let connection = zbus::connection::Builder::address(address)
         .ok()?
         .method_timeout(BUDGET)
         .build()
@@ -130,6 +131,29 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(20));
         assert!(started.elapsed() < Duration::from_millis(200));
         assert_eq!(bounded(std::future::ready(42), BUDGET), Some(42));
+    }
+    #[test]
+    fn service_preview_uses_the_configured_local_bus() {
+        const CHILD: &str = "KEYVEIL_TEST_LOCAL_SYSTEM_BUS";
+        if std::env::var_os(CHILD).is_some() {
+            assert_eq!(current("keyveil-probe.service"), None);
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bus");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("service_preview_uses_the_configured_local_bus")
+            .env(CHILD, "1")
+            .env(
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                format!("unix:path={}", path.display()),
+            )
+            .status()
+            .unwrap();
+        assert!(result.success());
+        assert!(listener.accept().is_ok(), "private bus was bypassed");
     }
     #[test]
     #[ignore = "reads only the already-loaded dbus.service on the real system bus"]

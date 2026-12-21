@@ -1,3 +1,4 @@
+pub mod host;
 pub mod monitors;
 pub mod usb;
 #[cfg(test)]
@@ -46,7 +47,7 @@ mod tests {
 }
 
 use serde::{Deserialize, Serialize};
-use std::{env, fs, io, path::PathBuf};
+use std::{env, io, path::PathBuf};
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -127,8 +128,9 @@ pub fn xdg_dir(var: &str, fallback: &str) -> io::Result<PathBuf> {
 impl Config {
     pub fn load() -> io::Result<Self> {
         let path = xdg_dir("XDG_CONFIG_HOME", ".config")?.join("config.toml");
-        match fs::read_to_string(path) {
-            Ok(data) => {
+        match host::open_regular(path) {
+            Ok(file) => {
+                let data = io::read_to_string(file)?;
                 let config: Self = toml::from_str(&data).map_err(|_| io::ErrorKind::InvalidData)?;
                 let theme = &config.theme;
                 if config.overlay.monitors.values().any(|m| !m.valid())

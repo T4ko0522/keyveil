@@ -7,14 +7,17 @@ use std::{collections::HashSet, fs, os::unix::fs::MetadataExt, path::Path};
 // Multicall builds share one canonical path, but dispatch according to argv[0].
 fn program(executable: &Path) -> Option<&str> {
     let name = executable.file_name()?.to_str()?;
-    if !matches!(name, "chmod" | "chown" | "chgrp" | "rm" | "systemctl") {
-        return None;
-    }
     let actual = fs::canonicalize(executable).ok()?;
-    let known = ["/bin", "/usr/bin", "/run/current-system/sw/bin"]
-        .iter()
-        .filter_map(|base| fs::canonicalize(Path::new(base).join(name)).ok())
-        .any(|p| p == actual);
+    use keyveil_core::host::Program;
+    let expected = match name {
+        "chmod" => Program::Chmod,
+        "chown" => Program::Chown,
+        "chgrp" => Program::Chgrp,
+        "rm" => Program::Rm,
+        "systemctl" => Program::Systemctl,
+        _ => return None,
+    };
+    let known = fs::canonicalize(expected.path()).is_ok_and(|path| path == actual);
     (known && actual.is_file()).then_some(name)
 }
 

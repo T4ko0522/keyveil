@@ -1,10 +1,10 @@
 # Phase 6　デスクトップ統合
 
-Home Manager に `inputs.keyveil.homeManagerModules.default` を読み込み、`services.keyveil.enable = true;` を設定すると、Git の OpenPGP 署名、Pinentry、SSH AskPass、常駐処理が有効になる。署名鍵と自動署名の設定は維持する。
+Home Manager に `inputs.keyveil.homeManagerModules.default` を読み込み、`services.keyveil.enable = true;` で常駐処理を有効にする。認証連携は [個別設定](desktop.md) から選ぶ。
 
-最小構成と既存の Git・GPG 設定を併用した構成で出力を確認した。実機への適用と署名確認は未実施。
+配布用 unit と Git 署名・ Pinentry ・ SSH の個別設定を Home Manager の評価で確認した。診断を実装し、[実機への適用](../adr/0002-host-integration.md) は保留した。
 
-追加機能の仕様と検証項目を各フェーズに反映した。状態連携は常駐処理の公開項目を確定してから接続する。
+Home Manager でサービスと Git ・ sudo の設定の全 8 通りを評価し、無効時に既存設定が維持されることも確認した。一時ソケットで両経路の表示待ち中に応答先が切断されると要求が終了し、表示拒否時に `git credential fill` が認証情報を返さないことを確認した。次は実機での入力と取消、期限切れ、画面ロック後の復旧を検証する。
 
 - [作業項目と完了条件](desktop.md)
 - [関連する製品仕様](../../keyveil-spec.md)

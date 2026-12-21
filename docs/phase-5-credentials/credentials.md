@@ -8,7 +8,9 @@
 
 ## 表示権の検証
 
-Rune Runtime で入力欄の Enter、確認ボタン、折りたたみと取消を検証した。Unix ソケットの模擬応答で待機・失効・切断を確認し、表示終了時に `FinishInteraction` で有効な表示権を返却できた場合だけ回答を渡す。実機のロック検出と残り回数取得は未検証。
+Rune Runtime で入力欄の Enter、確認ボタン、折りたたみと取消を検証した。Unix ソケットの模擬応答で待機・失効・切断を確認し、表示終了時に `FinishInteraction` で有効な表示権を返却できた場合だけ回答を渡す。実カードの残り回数取得は未検証。
+
+認証元が応答パイプの読み取り側を閉じると、表示待ちを取り消し、入力中なら回答を破棄する。模擬デーモンと実際のパイプを使い、表示権が有効でも回答を返さないこと、SSH の完了通知を閉じる前に応答の終端を受け取れることを確認した。
 
 ## 認証元との接続
 
@@ -24,7 +26,7 @@ OpenSSH 10.6p2 の専用 sshd をループバックに限定して起動。初�
 
 ## GPG 署名完了の表示
 
-`keyveild` の起動中に `keyveil-gpg` 経由で署名すると、GPG が `SIG_CREATED` を返し正常終了したときだけ完了を表示する。Git では `git config --local gpg.openpgp.program keyveil-gpg` で有効にする。既存の GPG ラッパーを使う場合は `KEYVEIL_GPG_PROGRAM` にそのパスを指定する。
+`keyveild` の起動中に Git が `keyveil-gpg` の先頭引数に `--status-fd=2` を指定して署名すると、GPG が `SIG_CREATED` を返し正常終了したときだけ完了を表示する。先頭にこの指定がない検証などの呼び出しは、引数を変えずに GPG に渡す。Home Manager の [gitSigning](../phase-6-desktop/desktop.md) で配布版を指定する。リポジトリ固有の署名指定が優先されるため、移行前にその作業ツリーで `keyveil integrations` を確認する。既存の GPG ラッパーを使う場合は `KEYVEIL_GPG_PROGRAM` にそのパスを指定する。
 
 ## 実機の OpenPGP カード
 
@@ -55,3 +57,9 @@ Pinentry の旧版で表示権が有効なまま約 371 ms で取消を決める
 ## 技術検証からの提言
 
 [P10](../poc/p10-secret-input/summary.md) の入力はアダプター内で要求ごとに生成する。応答先への書き込み後は即座に破棄し、失効後の再送を禁止する。[P11](../poc/p11-pinentry/summary.md) のカウンターにはキー・要求・ PIN 種別と鮮度の確認が必要。確認できない値は不明として扱う。AskPass の確認は終了状態だけを返す。ロック検出の遅延が残るため、既存の認証経路を維持する。
+
+## 実機のロックと応答先切断
+
+Niri 上で専用の keyveild と Rust の試験用呼び出し元を使い、Pinentry の GETPIN と SSH AskPass を直接起動した。画面ロック時、Pinentry は取消応答を返し、SSH AskPass は終了コード 1 で終了した。どちらも入力値を返さず、解除後は idle でパネルの再表示はなかった。SSH では終了直後に daemon の locked を確認した。
+
+ロックとは別に、起動から 6 秒後に応答パイプの読み取り側を閉じた。Pinentry は起動から 6.28 秒で終了した。SSH AskPass は初回に 12 秒で試験を打ち切り、更新後のバイナリでは 6.59 秒で終了した。

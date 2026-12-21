@@ -1,6 +1,6 @@
 # Phase 5　Pinentry と SSH
 
-実機の Niri 上で OpenPGP カードによる Git タグ署名と、SSH AskPass を使ったループバック接続に成功した。次はロック・切断時の入力破棄と Keyveil による残り試行回数の取得を検証する。
+実機の Niri 上で OpenPGP カードによる Git タグ署名と、SSH AskPass を使ったループバック接続に成功した。Pinentry と SSH AskPass の両方で、[認証元の切断後に表示待ちを取り消す修正](https://github.com/T4ko0522/keyveil/issues/37)を一時ソケットで検証した。実機での[ロックと応答先切断](credentials.md#実機のロックと応答先切断)も確認した。PIN の残り試行回数の取得は未接続。
 
 [秘密入力の配置](https://github.com/T4ko0522/keyveil/issues/32)を左揃えに修正。Rune でフォントサイズ 11 px と 20 px のとき、カーソルが欄の高さの中央から 1 px 以内に収まることを確認した。入力方式と表示ボタンを追加した版で、実機の PIN 入力から一時ファイルの署名・検証まで成功した。
 

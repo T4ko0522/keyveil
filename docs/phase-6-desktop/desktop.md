@@ -1,6 +1,6 @@
 # デスクトップ統合
 
-- [ ] Git HTTPS と一般の sudo の AskPass を個別に有効化する。
+- [x] Git HTTPS と一般の sudo の AskPass を個別に有効化する。
 - [ ] Polkit と systemd Password Agent は着手前に個別の PoC で権限、応答経路、競合を確認する。
 - [ ] 各経路で取消、期限、切断、画面ロック、復旧を検証する。
 
@@ -9,8 +9,48 @@
 - [ ] [常駐処理](../phase-3-daemon/daemon.md) の公開状態をセッション D-Bus に接続する。Waybar と Quickshell で初回表示、状態変化、再接続を試す。購読経路で要求を操作できず、コマンドや入力値が流れないことを確認する。
 - [ ] Niri ・ Hyprland のキーバインドから [表示中の要求](../phase-2-overlay/overlay.md) を呼び出す。要求がないときやロック中に入力欄を開かないことを確認する。
 - [ ] 効果音、デスクトップ通知、読み上げに対応する。待機リマインダー・抜き忘れ通知の個別設定を確認する。通知や読み上げに入力内容、コマンド、パスが含まれないことを検証する。
-- [ ] `keyveil integrations` で連携の有効化状況を示し、`keyveil doctor` で表示環境と認証経路を診断する。未設定・利用不能を区別し、認証試行や設定変更が発生しないことを検証する。
+- [x] 表示環境と認証経路の[読み取り専用診断](#診断)を追加する。
 
 ## 完了条件
 
 仕様の段階 3 を満たし、既存エージェントに戻せる。状態購読や通知を停止しても認証処理が継続する。
+
+## Home Manager の個別設定
+
+`services.keyveil.enable` だけを有効にすると、パッケージと常駐サービスを導入する。以前の自動連携を引き続き使う場合は、必要な項目を明示的に有効にする。各項目は既定で無効。
+
+| `services.keyveil` の項目 | 有効にしたときの変更 |
+| --- | --- |
+| `gitSigning` | Git と GnuPG を有効化し、OpenPGP 用の署名プログラムに `keyveil-gpg` を指定する。自動署名は設定しない |
+| `pinentry` | GnuPG と gpg-agent を有効化し、Pinentry を `keyveil-pinentry` に変更する |
+| `sshAskpass` | SSH の AskPass を指定し、利用を優先する |
+| `gitAskpass` | Git HTTPS 用に `GIT_ASKPASS` を設定する |
+| `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。AI Sudo は対象外 |
+| `installSkill` | Keyveil のデータディレクトリに AI Sudo の Skill を配置する |
+
+## Home Manager を使わない場合
+
+Cargo で導入する場合は、リポジトリのルートから同じインストール先に配置する。[表示環境とホスト側の前提](../phase-7-compatibility/compatibility.md#機能ごとに残る依存)も確認する。
+
+```sh
+cargo install --locked --path crates/cli --bin keyveil
+cargo install --locked --path crates/daemon --bin keyveild
+cargo install --locked --path crates/credentials --bins
+```
+
+次のコマンドは CLI と同じディレクトリにある実行ファイルを絶対パスで指定し、設定を標準出力に書く。ファイルの変更やサービスの起動は行わない。
+
+- `keyveil export systemd` の出力先はユーザーの systemd 設定ディレクトリにある `keyveild.service`。既定は `~/.config/systemd/user/keyveild.service`。セッション情報をユーザーサービスに渡せることを確認し、配置後に `systemctl --user daemon-reload` と `systemctl --user enable --now keyveild.service` で有効化する。
+- `keyveil export git-signing` の出力を Git のユーザー設定に取り込むと、OpenPGP の署名プログラムを指定できる。自動署名、署名形式、Pinentry は変更しない。既存の一時サービスやリポジトリ固有の指定がある場合は[移行判断](../adr/0002-host-integration.md)を先に確認する。
+
+## 診断
+
+`keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
+
+`git.signing.scope` は有効な OpenPGP プログラムの設定元を示す。例えば `local` はリポジトリ、`global` はユーザー設定。別の署名形式が選ばれていれば、その形式の設定元を示す。
+
+`keyveil doctor` はこれに常駐処理、セッション、表示環境、システムコマンド、USB、タッチ待機ファイル、sudo の PAM 構成を加える。`pam.u2f` は sudo の auth 設定と参照先にあるモジュール名、`yubico.usb` はベンダー ID の有無を示す。指定したフォントを読めない場合や空の場合は `fonts` が `unavailable` になる。それ以外で未指定のフォントがあれば `system` とし、代替フォントの有無までは判定しない。登録情報を読まず、認証を試行しない。
+
+`compositor.config` は環境から判定した接続先の種類を示す。複数指定は `ambiguous`、不正な指定は `invalid`、未指定は `unset`。これらの場合、出力と配列の取得にコンポジター固有の IPC を使わない。実際の接続可否はこの項目では判定しない。
+
+両方とも `--json` で項目名と状態の一覧を返す。`doctor` は設定、指定されたフォント、デーモン、logind のセッション、Wayland の layer shell のどれかが利用できない場合に終了コード 1 を返す。その他の項目は参考情報で、`integrations` は未設定でも 0 を返す。不正な引数はどちらも 2。

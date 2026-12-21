@@ -5,7 +5,12 @@ in
 {
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil";
+    gitSigning = lib.mkEnableOption "Keyveil for Git OpenPGP signing";
+    pinentry = lib.mkEnableOption "Keyveil Pinentry for GnuPG";
+    sshAskpass = lib.mkEnableOption "Keyveil AskPass for SSH";
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
+    gitAskpass = lib.mkEnableOption "Keyveil AskPass for Git HTTPS";
+    sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
     package = lib.mkOption {
       type = lib.types.package;
       description = "Keyveil package containing keyveild and keyveil";
@@ -16,14 +21,14 @@ in
       source = "${cfg.package}/share/keyveil/skills/keyveil-sudo/SKILL.md";
     };
     home.packages = [ cfg.package ];
-    programs.git = {
+    programs.git = lib.mkIf cfg.gitSigning {
       enable = true;
       includes = lib.mkAfter [
         { contents.gpg.openpgp.program = lib.getExe' cfg.package "keyveil-gpg"; }
       ];
     };
-    programs.gpg.enable = true;
-    services.gpg-agent = {
+    programs.gpg.enable = lib.mkIf (cfg.gitSigning || cfg.pinentry) true;
+    services.gpg-agent = lib.mkIf cfg.pinentry {
       enable = true;
       pinentry = {
         package = lib.mkForce cfg.package;
@@ -31,24 +36,15 @@ in
       };
     };
     home.sessionVariables = {
-      SSH_ASKPASS = lib.getExe' cfg.package "keyveil-ssh-askpass";
-      SSH_ASKPASS_REQUIRE = "prefer";
+      SSH_ASKPASS = lib.mkIf cfg.sshAskpass (lib.getExe' cfg.package "keyveil-ssh-askpass");
+      SSH_ASKPASS_REQUIRE = lib.mkIf cfg.sshAskpass "prefer";
+      GIT_ASKPASS = lib.mkIf cfg.gitAskpass (lib.getExe' cfg.package "keyveil-git-askpass");
+      SUDO_ASKPASS = lib.mkIf cfg.sudoAskpass (lib.getExe' cfg.package "keyveil-sudo-askpass");
     };
-    systemd.user.services.keyveild = {
-      Unit = {
-        Description = "Keyveil display request manager";
-        PartOf = [ "graphical-session.target" ];
-        After = [ "graphical-session.target" ];
-      };
-      Service = {
-        ExecStart = "${cfg.package}/bin/keyveild";
-        Restart = "on-failure";
-        UMask = "0077";
-        RuntimeDirectory = "keyveil";
-        RuntimeDirectoryMode = "0700";
-        NoNewPrivileges = true;
-      };
-      Install.WantedBy = [ "graphical-session.target" ];
+    xdg.configFile = {
+      "systemd/user/keyveild.service".source = "${cfg.package}/lib/systemd/user/keyveild.service";
+      "systemd/user/graphical-session.target.wants/keyveild.service".source =
+        "${cfg.package}/lib/systemd/user/keyveild.service";
     };
   };
 }

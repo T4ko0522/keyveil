@@ -1,4 +1,38 @@
 use std::process::Command;
+
+#[test]
+#[ignore = "evaluates Home Manager package selection without activating it"]
+fn generic_linux_selects_host_compatible_package() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new("nix")
+        .current_dir(repo)
+        .args(["eval", "--json", "--impure", "--expr", r#"
+let
+ hm = builtins.getFlake "github:nix-community/home-manager/3c830b3ed879d0919da958ec9f3e30ab54e736bc";
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ evaluate = generic: (hm.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
+   home.username = "keyveil-eval";
+   home.homeDirectory = "/tmp/keyveil-eval";
+   home.stateVersion = "26.05";
+   targets.genericLinux.enable = generic;
+   services.keyveil.enable = true;
+ } ]; }).config.services.keyveil.package.drvPath;
+in {
+ generic = evaluate true == project.packages.${builtins.currentSystem}.linux.drvPath;
+ nixos = evaluate false == project.packages.${builtins.currentSystem}.default.drvPath;
+}
+"#])
+        .output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["generic"], true);
+    assert_eq!(result["nixos"], true);
+}
 #[test]
 #[ignore = "evaluates the real Home Manager flake without activating it"]
 fn home_manager_service_and_skill_are_independent() {
@@ -15,7 +49,7 @@ let
   home.homeDirectory = "/tmp/keyveil-eval";
   home.stateVersion = "26.05";
   xdg.enable = true;
-  services.keyveil = { inherit enable installSkill; };
+  services.keyveil = { inherit enable installSkill; gitSigning = true; pinentry = true; sshAskpass = true; };
  } ]; }).config;
  in {
  packagePresent = builtins.elem keyveil c.home.packages;
@@ -23,7 +57,8 @@ let
  pinentry = if c.programs.gpg.enable && c.services.gpg-agent.enable then
    pkgs.lib.getExe' c.services.gpg-agent.pinentry.package c.services.gpg-agent.pinentry.program else null;
  askpass = c.home.sessionVariables.SSH_ASKPASS or null;
- service = c.systemd.user.services.keyveild or null;
+ service = c.xdg.configFile."systemd/user/keyveild.service".source or null;
+ wants = c.xdg.configFile."systemd/user/graphical-session.target.wants/keyveild.service".source or null;
  skill = c.xdg.dataFile."keyveil/skills/keyveil-sudo/SKILL.md".source or null;
  assertionsPassed = builtins.all (a: a.assertion) c.assertions;
  };
@@ -55,6 +90,7 @@ in {
             assert!(disabled[key].is_null());
         }
         assert!(disabled["service"].is_null() && disabled["skill"].is_null());
+        assert!(disabled["wants"].is_null());
     }
     for name in ["enabled", "withSkill"] {
         let case = &result[name];
@@ -65,28 +101,10 @@ in {
             case["askpass"],
             format!("{package}/bin/keyveil-ssh-askpass")
         );
-        let service = &case["service"];
-        assert_eq!(service["Service"]["ExecStart"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            service["Service"]["ExecStart"][0],
-            format!("{package}/bin/keyveild")
-        );
-        assert_eq!(service["Service"]["Restart"], "on-failure");
-        assert_eq!(service["Service"]["UMask"], "0077");
-        assert_eq!(service["Service"]["RuntimeDirectory"], "keyveil");
-        assert_eq!(service["Service"]["RuntimeDirectoryMode"], "0700");
-        assert_eq!(service["Service"]["NoNewPrivileges"], true);
-        for (section, key) in [
-            ("Unit", "PartOf"),
-            ("Unit", "After"),
-            ("Install", "WantedBy"),
-        ] {
-            assert!(
-                service[section][key]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|v| v == "graphical-session.target")
+        for key in ["service", "wants"] {
+            assert_eq!(
+                case[key],
+                format!("{package}/lib/systemd/user/keyveild.service")
             );
         }
     }
@@ -97,5 +115,171 @@ in {
     );
     for name in ["disabled", "disabledWithSkill", "enabled", "withSkill"] {
         assert_eq!(result[name]["assertionsPassed"], true);
+    }
+}
+
+#[test]
+#[ignore = "evaluates the real Home Manager flake without activating it"]
+fn desktop_askpass_integrations_are_opt_in_and_independent() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let expression = r#"
+let
+ hm = builtins.getFlake "github:nix-community/home-manager/3c830b3ed879d0919da958ec9f3e30ab54e736bc";
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ evaluate = enable: gitAskpass: sudoAskpass: existing:
+ let c = (hm.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
+  home.username = "keyveil-eval";
+  home.homeDirectory = "/tmp/keyveil-eval";
+  home.stateVersion = "26.05";
+  services.keyveil = { inherit enable gitAskpass sudoAskpass; };
+  home.sessionVariables = pkgs.lib.optionalAttrs existing {
+   GIT_ASKPASS = "/existing/git-askpass";
+   SUDO_ASKPASS = "/existing/sudo-askpass";
+  };
+ } ]; }).config;
+ in {
+  git = c.home.sessionVariables.GIT_ASKPASS or null;
+  sudo = c.home.sessionVariables.SUDO_ASKPASS or null;
+  ssh = c.home.sessionVariables.SSH_ASKPASS or null;
+  gitEnabled = c.programs.git.enable;
+  gpgEnabled = c.programs.gpg.enable;
+  agentEnabled = c.services.gpg-agent.enable;
+  assertionsPassed = builtins.all (a: a.assertion) c.assertions;
+ };
+ bools = [ false true ];
+in {
+ packagePath = toString project.packages.${builtins.currentSystem}.default;
+ cases = builtins.concatMap (enable: builtins.concatMap (git: builtins.map (sudo: {
+  inherit enable git sudo;
+  result = evaluate enable git sudo false;
+ }) bools) bools) bools;
+ preserved = evaluate true false false true;
+ disabledPreserved = evaluate false true true true;
+}
+"#;
+    let output = Command::new("nix")
+        .current_dir(repo)
+        .args(["eval", "--json", "--impure", "--expr", expression])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let package = result["packagePath"].as_str().unwrap();
+    for case in result["cases"].as_array().unwrap() {
+        for (key, binary) in [
+            ("git", "keyveil-git-askpass"),
+            ("sudo", "keyveil-sudo-askpass"),
+        ] {
+            let expected = if case["enable"] == true && case[key] == true {
+                serde_json::Value::String(format!("{package}/bin/{binary}"))
+            } else {
+                serde_json::Value::Null
+            };
+            assert_eq!(case["result"][key], expected, "{case}");
+        }
+        assert!(case["result"]["ssh"].is_null());
+        for key in ["gitEnabled", "gpgEnabled", "agentEnabled"] {
+            assert_eq!(case["result"][key], false, "{case}");
+        }
+        assert_eq!(case["result"]["assertionsPassed"], true);
+    }
+    for name in ["preserved", "disabledPreserved"] {
+        assert_eq!(result[name]["git"], "/existing/git-askpass");
+        assert_eq!(result[name]["sudo"], "/existing/sudo-askpass");
+    }
+}
+
+#[test]
+#[ignore = "evaluates the real Home Manager module without activating it"]
+fn credential_integrations_can_be_disabled_individually() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let expression = r#"
+let
+ hm = builtins.getFlake "github:nix-community/home-manager/3c830b3ed879d0919da958ec9f3e30ab54e736bc";
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ evaluate = gitSigning: pinentry: sshAskpass:
+ let c = (hm.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
+  home.username = "keyveil-eval";
+  home.homeDirectory = "/tmp/keyveil-eval";
+  home.stateVersion = "26.05";
+  services.keyveil = { enable = true; inherit gitSigning pinentry sshAskpass; };
+  programs.git.enable = true;
+  programs.git.settings.gpg.program = "/existing/gpg";
+  services.gpg-agent = pkgs.lib.mkIf (!pinentry) {
+   enable = true;
+   pinentry.package = pkgs.pinentry-qt;
+  };
+  home.sessionVariables = pkgs.lib.optionalAttrs (!sshAskpass) {
+   SSH_ASKPASS = "/existing/ssh-askpass";
+   SSH_ASKPASS_REQUIRE = "force";
+  };
+ } ]; }).config;
+ in {
+  git = map (i: i.contents.gpg.openpgp.program or null) c.programs.git.includes;
+  existingGit = c.programs.git.settings.gpg.program;
+  pinentry = pkgs.lib.getExe' c.services.gpg-agent.pinentry.package c.services.gpg-agent.pinentry.program;
+  ssh = c.home.sessionVariables.SSH_ASKPASS;
+  require = c.home.sessionVariables.SSH_ASKPASS_REQUIRE;
+  service = c.xdg.configFile."systemd/user/keyveild.service".source;
+ };
+in {
+ packagePath = toString project.packages.${builtins.currentSystem}.default;
+ cases = builtins.concatMap (gitSigning: builtins.concatMap (pinentry: map (sshAskpass: {
+  inherit gitSigning pinentry sshAskpass;
+  result = evaluate gitSigning pinentry sshAskpass;
+ }) [false true]) [false true]) [false true];
+}
+"#;
+    let output = Command::new("nix")
+        .current_dir(repo)
+        .args(["eval", "--json", "--impure", "--expr", expression])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let package = result["packagePath"].as_str().unwrap();
+    for case in result["cases"].as_array().unwrap() {
+        let state = &case["result"];
+        assert_eq!(state["existingGit"], "/existing/gpg");
+        let includes = state["git"].as_array().unwrap();
+        assert_eq!(
+            includes.contains(&format!("{package}/bin/keyveil-gpg").into()),
+            case["gitSigning"] == true
+        );
+        if case["pinentry"] == true {
+            assert_eq!(state["pinentry"], format!("{package}/bin/keyveil-pinentry"));
+        } else {
+            assert!(!state["pinentry"].as_str().unwrap().contains("keyveil"));
+        }
+        assert_eq!(
+            state["ssh"],
+            if case["sshAskpass"] == true {
+                format!("{package}/bin/keyveil-ssh-askpass")
+            } else {
+                "/existing/ssh-askpass".into()
+            }
+        );
+        assert_eq!(
+            state["require"],
+            if case["sshAskpass"] == true {
+                "prefer"
+            } else {
+                "force"
+            }
+        );
+        assert_eq!(
+            state["service"],
+            format!("{package}/lib/systemd/user/keyveild.service")
+        );
     }
 }

@@ -6,6 +6,21 @@
   outputs =
     { self, nixpkgs, ... }:
     let
+      hostPrograms = pkgs: {
+        KEYVEIL_SYSTEMD_RUN_PROGRAM = "${pkgs.systemd}/bin/systemd-run";
+        KEYVEIL_JOURNALCTL_PROGRAM = "${pkgs.systemd}/bin/journalctl";
+        KEYVEIL_GIT_PROGRAM = "${pkgs.gitMinimal}/bin/git";
+        KEYVEIL_TIMEOUT_PROGRAM = "${pkgs.coreutils}/bin/timeout";
+        KEYVEIL_FALSE_PROGRAM = "${pkgs.coreutils}/bin/false";
+      };
+      nixosPrograms = {
+        KEYVEIL_SYSTEMCTL_PROGRAM = "/run/current-system/sw/bin/systemctl";
+        KEYVEIL_SUDO_PROGRAM = "/run/wrappers/bin/sudo";
+        KEYVEIL_CHMOD_PROGRAM = "/run/current-system/sw/bin/chmod";
+        KEYVEIL_CHOWN_PROGRAM = "/run/current-system/sw/bin/chown";
+        KEYVEIL_CHGRP_PROGRAM = "/run/current-system/sw/bin/chgrp";
+        KEYVEIL_RM_PROGRAM = "/run/current-system/sw/bin/rm";
+      };
       fonts =
         pkgs:
         let
@@ -66,25 +81,35 @@
         };
     in
     {
-      homeManagerModules.default = { pkgs, lib, ... }: {
-        imports = [ ./nix/home-manager.nix ];
-        services.keyveil.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      };
+      homeManagerModules.default =
+        {
+          config,
+          pkgs,
+          lib,
+          ...
+        }:
+        {
+          imports = [ ./nix/home-manager.nix ];
+          services.keyveil.package = lib.mkDefault (
+            let
+              packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+            in
+            if config.targets.genericLinux.enable then packages.linux else packages.default
+          );
+        };
       packages = forLinux (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          package = pkgs.callPackage ./nix/package.nix {
+            fontPaths = fonts pkgs;
+            runtimeLibraryPath = runtimeLibraryPath pkgs;
+          };
         in
         {
-          default = pkgs.callPackage ./nix/package.nix {
-            fontPaths = fonts pkgs;
-            runtimeLibraryPath = runtimeLibraryPath pkgs;
-          };
-          preview = pkgs.callPackage ./nix/package.nix {
-            preview = true;
-            runtimeLibraryPath = runtimeLibraryPath pkgs;
-            fontPaths = fonts pkgs;
-          };
+          default = package.override { programs = hostPrograms pkgs // nixosPrograms; };
+          linux = package.override { programs = hostPrograms pkgs; };
+          preview = package.override { preview = true; };
         }
       );
       formatter = forLinux (system: formatter nixpkgs.legacyPackages.${system});
@@ -95,6 +120,14 @@
         in
         {
           default = pkgs.mkShell {
+            env = hostPrograms pkgs;
+            KEYVEIL_JOURNAL_REMOTE_PROGRAM = "${pkgs.systemd}/lib/systemd/systemd-journal-remote";
+            shellHook = ''
+              if [[ -e /run/current-system/nixos-version ]]; then
+                ${pkgs.lib.toShellVars nixosPrograms}
+                export ${builtins.concatStringsSep " " (builtins.attrNames nixosPrograms)}
+              fi
+            '';
             inherit (fonts pkgs) KEYVEIL_FONT KEYVEIL_CODE_FONT;
             LD_LIBRARY_PATH = runtimeLibraryPath pkgs;
             packages = with pkgs; [
@@ -102,6 +135,11 @@
               rustc
               rustfmt
               clippy
+              # Tools called by the isolated session, unit, keyboard and OpenCode probes.
+              (lib.getBin dbus)
+              (lib.getBin systemd)
+              (lib.getBin libxkbcommon)
+              (lib.getBin util-linux)
               deadnix
               nixfmt
               (pkgs.callPackage ./nix/flowmark.nix { })

@@ -1,4 +1,4 @@
-//! Check just the distribution unit, without starting or installing it.
+//! Exercise package integration files in a temporary directory without activating them.
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, symlink},
@@ -21,8 +21,8 @@ fn packaged_unit_uses_its_own_daemon() {
         .unwrap();
     assert!(eval.status.success());
     let phase = String::from_utf8(eval.stdout).unwrap();
-    let unit = &phase[phase
-        .find("install -Dm644 systemd/keyveild.service")
+    let integrations = &phase[phase
+        .find("install -Dm644 integrations/claude/settings.json")
         .unwrap()..];
     let root = std::env::temp_dir().join(format!("keyveil-unit-{}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
@@ -38,19 +38,37 @@ fn packaged_unit_uses_its_own_daemon() {
     symlink(daemon, &binary).unwrap();
     assert!(
         Command::new("bash")
-            .args(["-eu", "-c", unit])
+            .args(["-eu", "-c", integrations])
             .current_dir(repo)
             .env("out", &root)
             .status()
             .unwrap()
             .success()
     );
+    let hooks = fs::read(root.join("share/keyveil/integrations/claude/settings.json")).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&hooks).unwrap();
+    for event in ["SessionStart", "PostModelSwitch", "SessionEnd"] {
+        assert_eq!(
+            settings["hooks"][event][0]["hooks"][0]["command"],
+            format!("{}/bin/keyveil claude-hook", root.display())
+        );
+    }
     let path = root.join("lib/systemd/user/keyveild.service");
     let file = fs::read_to_string(&path).unwrap();
     assert!(
         file.lines()
             .any(|line| line == format!("ExecStart={}", binary.display()))
     );
+    for directive in [
+        "PrivateTmp=true",
+        "ProtectSystem=strict",
+        "ProtectHome=read-only",
+        "RestrictAddressFamilies=AF_UNIX",
+        "NoNewPrivileges=true",
+        "WantedBy=graphical-session.target",
+    ] {
+        assert!(file.lines().any(|line| line == directive), "{directive}");
+    }
     assert!(
         Command::new("systemd-analyze")
             .args(["--user", "verify"])

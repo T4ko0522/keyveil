@@ -682,55 +682,8 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             .child(rune::spacer()),
     )
 }
-/// Configure keyboard input for the initial scene without reserving screen space.
-/// Showing requires a display lease from the caller.
-pub fn overlay_spec(scene: Scene, theme: &Theme) -> rune::OverlaySpec<OverlayState> {
-    rune::OverlaySpec::new("Keyveil", overlay_size(theme), view)
-        .edge(rune::ScreenEdge::Top)
-        .margin(0.)
-        .wayland_layer(rune::WaylandLayer::Overlay)
-        .exclusive_zone(rune::ExclusiveZone::Ignore)
-        .options(rune::OverlayOptions {
-            input: rune::OverlayInput::Regions,
-            // Prepare the surface before show so Rune can apply release_keys before mapping.
-            prewarm: true,
-            keys: if panel::interactive(scene) {
-                rune::KeyPolicy::OnDemand
-            } else {
-                rune::KeyPolicy::None
-            },
-            follow_pointer: false,
-            ..Default::default()
-        })
-}
 mod panel;
-pub use panel::{Panel, focus};
-fn show_unfocused(overlay: &rune::OverlayHandle<OverlayState>) {
-    overlay.show();
-    // Niri may focus an OnDemand layer at map time. Enable it only after mapping.
-    overlay.release_keys();
-    // A remap creates a fresh OnDemand surface. Rune skips key requests in
-    // its creation turn, so release again on the next update before first paint.
-    let keys = overlay.clone();
-    overlay.update_if(move |state, _| {
-        if !state.closed && !state.hidden {
-            keys.release_keys();
-        }
-        false
-    });
-    let handle = overlay.clone();
-    overlay.after_presented(move |state, outcome, tx| {
-        if outcome.is_presented() && !state.closed && !state.hidden {
-            state.mapped = true;
-            if state.operation.is_none() || state.scene == Scene::Secret {
-                handle.request_keys();
-            }
-        } else if !state.mapped && !state.hidden {
-            state.event(Event::Close);
-        }
-        tx.wake_after(std::time::Duration::ZERO);
-    });
-}
+pub use panel::{Panel, focus, overlay_spec};
 
 mod outputs;
 mod placement;
@@ -811,7 +764,14 @@ pub fn fonts() -> Result<&'static [&'static [u8]], String> {
     let mut fonts = Vec::new();
     for key in ["KEYVEIL_FONT", "KEYVEIL_CODE_FONT"] {
         if let Some(path) = std::env::var_os(key) {
-            let bytes = std::fs::read(path).map_err(|_| format!("cannot read {key}"))?;
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            keyveil_core::host::open_regular(path)
+                .and_then(|mut file| file.read_to_end(&mut bytes))
+                .map_err(|_| format!("cannot read {key}"))?;
+            if bytes.is_empty() {
+                return Err(format!("empty {key}"));
+            }
             fonts.push(bytes.leak() as &'static [u8]);
         }
     }

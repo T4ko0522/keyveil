@@ -95,6 +95,8 @@ pub struct OverlayState {
     #[cfg(feature = "rune-ui")]
     mapped: bool,
     #[cfg(feature = "rune-ui")]
+    on_demand_keys: bool,
+    #[cfg(feature = "rune-ui")]
     first_poll: Option<f64>,
     #[cfg(feature = "rune-ui")]
     exit_started: Option<f64>,
@@ -240,6 +242,8 @@ impl OverlayState {
             last_tick: 0.,
             #[cfg(feature = "rune-ui")]
             mapped: false,
+            #[cfg(feature = "rune-ui")]
+            on_demand_keys: false,
             #[cfg(feature = "rune-ui")]
             first_poll: None,
             #[cfg(feature = "rune-ui")]

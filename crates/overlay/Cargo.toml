@@ -5,7 +5,7 @@ edition = "2024"
 
 [features]
 default = []
-rune-ui = ["dep:rune", "dep:rune-kit-core", "dep:zbus"]
+rune-ui = ["dep:rune", "dep:rune-kit-core", "dep:zbus", "keyveil-core/zbus"]
 
 [dependencies]
 zbus = { version = "5.13.2", optional = true }

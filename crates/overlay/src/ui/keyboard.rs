@@ -61,7 +61,8 @@ pub(super) struct Fcitx(zbus::blocking::Proxy<'static>);
 
 impl Fcitx {
     pub fn connect() -> zbus::Result<Self> {
-        let bus = zbus::blocking::connection::Builder::session()?
+        let address = keyveil_core::host::local_bus(zbus::Address::session()?)?;
+        let bus = zbus::blocking::connection::Builder::address(address)?
             .method_timeout(std::time::Duration::from_millis(150))
             .build()?;
         zbus::blocking::Proxy::new_owned(

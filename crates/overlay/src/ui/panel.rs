@@ -1,8 +1,79 @@
-use super::{Event, OverlayState, Scene, overlay_size, overlay_spec, show_unfocused};
+use super::{Event, OverlayState, Scene, Theme, overlay_size, view};
 use rune::{DisplayTarget, KeyPolicy, OverlayHandle, PresentedOutcome, Tx};
 use std::sync::{Arc, Mutex};
 
 type Surface = OverlayHandle<OverlayState>;
+
+/// Configure keyboard input for the initial scene without reserving screen space.
+/// Showing requires a display lease from the caller.
+pub fn overlay_spec(scene: Scene, theme: &Theme) -> rune::OverlaySpec<OverlayState> {
+    rune::OverlaySpec::new("Keyveil", overlay_size(theme), view)
+        .edge(rune::ScreenEdge::Top)
+        .margin(0.)
+        .wayland_layer(rune::WaylandLayer::Overlay)
+        .exclusive_zone(rune::ExclusiveZone::Ignore)
+        .options(rune::OverlayOptions {
+            input: rune::OverlayInput::Regions,
+            // Prepare the surface before show so Rune can apply release_keys before mapping.
+            prewarm: true,
+            keys: if interactive(scene) {
+                rune::KeyPolicy::OnDemand
+            } else {
+                rune::KeyPolicy::None
+            },
+            follow_pointer: false,
+            ..Default::default()
+        })
+}
+fn show_unfocused(overlay: &Surface) {
+    overlay.show();
+    // Niri may focus an OnDemand layer at map time. Enable it only after mapping.
+    overlay.release_keys();
+    // A remap creates a fresh OnDemand surface. Rune skips key requests in
+    // its creation turn, so release again on the next update before first paint.
+    let keys = overlay.clone();
+    overlay.update_if(move |state, _| {
+        state.mapped = false;
+        state.on_demand_keys = false;
+        if !state.closed && !state.hidden {
+            keys.release_keys();
+        }
+        false
+    });
+    let handle = overlay.clone();
+    overlay.after_presented(move |state, outcome, tx| {
+        if outcome.is_presented() && !state.closed && !state.hidden {
+            state.mapped = true;
+            sync_on_demand(&handle, state);
+        } else if !state.mapped && !state.hidden {
+            state.event(Event::Close);
+        }
+        tx.wake_after(std::time::Duration::ZERO);
+    });
+}
+
+// Hyprland can focus an on-demand layer as soon as the pointer enters it.
+// Peeking expands the contents but must leave keyboard input with the application.
+fn wants_on_demand(state: &OverlayState) -> bool {
+    state.mapped
+        && !state.closed
+        && !state.hidden
+        && !state.collapsed
+        && interactive(state.scene)
+        && (state.operation.is_none() || state.scene == Scene::Secret)
+}
+
+fn sync_on_demand(surface: &Surface, state: &mut OverlayState) {
+    let enabled = wants_on_demand(state);
+    if state.on_demand_keys != enabled {
+        state.on_demand_keys = enabled;
+        if enabled {
+            surface.request_keys();
+        } else {
+            surface.release_keys();
+        }
+    }
+}
 
 // Rune fixes the keyboard policy at surface creation. Only the visible surface
 // owns the request, including its non-cloneable secret and launch permit.
@@ -58,6 +129,8 @@ impl Panel {
                 panel.switch(state, false);
             } else if exclusive && state.closed {
                 panel.exclusive.release_keys();
+            } else if !exclusive && !*panel.active.lock().unwrap() {
+                sync_on_demand(&panel.normal, state);
             }
             changed
         });
@@ -84,6 +157,7 @@ impl Panel {
         old.hide();
         state.invalidate_presentation();
         state.mapped = false;
+        state.on_demand_keys = false;
         let next = self.surface(exclusive);
         let visible = !state.hidden;
         next.resize(overlay_size(&state.theme));
@@ -149,7 +223,7 @@ fn inactive() -> OverlayState {
     state
 }
 
-pub(super) fn interactive(scene: Scene) -> bool {
+fn interactive(scene: Scene) -> bool {
     matches!(
         scene,
         Scene::Touch | Scene::Agent | Scene::Countdown | Scene::Secret | Scene::Confirm
@@ -181,4 +255,23 @@ fn take_keys(handle: &Surface, state: &OverlayState, tx: &mut Tx) {
         },
         true,
     );
+}
+
+#[test]
+fn peeking_never_enables_keyboard_input_until_explicit_expansion() {
+    for scene in [Scene::Agent, Scene::Secret, Scene::Confirm] {
+        let mut state = OverlayState::new(scene);
+        assert!(!wants_on_demand(&state));
+        state.mapped = true;
+        assert!(wants_on_demand(&state));
+        state.event(Event::ToggleCollapse);
+        assert!(!wants_on_demand(&state));
+        state.event(Event::Hover(true));
+        assert!(state.expanded());
+        assert!(!wants_on_demand(&state));
+        state.event(Event::ToggleCollapse);
+        assert!(wants_on_demand(&state));
+        state.event(Event::Hidden(true));
+        assert!(!wants_on_demand(&state));
+    }
 }

@@ -3,6 +3,8 @@
 mod click;
 #[path = "wayland/edit.rs"]
 mod edit;
+#[path = "wayland/hyprland.rs"]
+mod hyprland;
 #[path = "wayland/keyboard.rs"]
 mod keyboard;
 #[path = "wayland/niri.rs"]
@@ -93,10 +95,11 @@ fn main() {
     }
     let preview = fs::canonicalize(env::args_os().nth(1).expect("preview binary")).unwrap();
     let basic = env::args().nth(2).as_deref() == Some("--basic");
-    let root = env::temp_dir().join(format!("keyveil-wayland-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
+    // Hyprland appends its instance signature to the Unix socket path.
+    let root = env::temp_dir().join(format!("kv-w-{}", std::process::id()));
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
     let _cleanup = Root(root.clone());
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     let run = |name: &Path| {
         let mut c = Command::new(name);
         c.env_clear()
@@ -111,6 +114,9 @@ fn main() {
         c
     };
     fs::create_dir(root.join("keyveil")).unwrap();
+    if env::args().nth(2).as_deref() == Some("--hyprland") {
+        return hyprland::exercise(&root, &preview, run);
+    }
     if env::args().nth(2).as_deref() == Some("--niri") {
         return niri::exercise(&root, &preview, run);
     }
@@ -223,7 +229,12 @@ fn main() {
         }
     }
     if env::args().nth(2).as_deref() == Some("--askpass") {
-        return keyboard::exercise(&root, &wayland, c, client, msg, trace);
+        let desktop = SwayDesktop {
+            offset: output_x(&client),
+            msg,
+            client: &client,
+        };
+        return keyboard::exercise(&root, &wayland, c, client, desktop, trace);
     }
     let mut panel = Process(
         c.env("WAYLAND_DEBUG", "client")
@@ -349,9 +360,51 @@ fn pointer(socket: &Path) -> (Connection, ZwlrVirtualPointerV1) {
     (conn, device)
 }
 
+struct SwayDesktop<'a, M> {
+    offset: i64,
+    msg: M,
+    client: &'a dyn Fn(&Path) -> Command,
+}
+impl<M: Fn(&str)> keyboard::Desktop for SwayDesktop<'_, M> {
+    fn output(&self) -> &str {
+        "HEADLESS-1"
+    }
+    fn move_to(&self, x: i64, y: i64) {
+        (self.msg)(&format!("seat seat0 cursor set {} {y}", self.offset + x));
+    }
+    fn click(&self) {
+        (self.msg)("seat seat0 cursor press button1");
+        (self.msg)("seat seat0 cursor release button1");
+    }
+    fn layout(&self) -> String {
+        let out = (self.client)(Path::new("swaymsg"))
+            .args(["-rt", "get_inputs"])
+            .stdout(Stdio::piped())
+            .output()
+            .unwrap();
+        let inputs: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        inputs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["type"] == "keyboard")
+            .unwrap()["xkb_active_layout_name"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+}
+
 fn capture<T>(client: &impl Fn(&Path) -> Command, measure: impl FnOnce(&[u8]) -> T) -> T {
+    capture_output(client, "HEADLESS-1", measure)
+}
+fn capture_output<T>(
+    client: &impl Fn(&Path) -> Command,
+    output: &str,
+    measure: impl FnOnce(&[u8]) -> T,
+) -> T {
     let out = client(Path::new("grim"))
-        .args(["-o", "HEADLESS-1", "-t", "ppm", "-"])
+        .args(["-o", output, "-t", "ppm", "-"])
         .stdout(Stdio::piped())
         .output()
         .unwrap();

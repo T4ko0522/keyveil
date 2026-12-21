@@ -1,4 +1,100 @@
 use super::*;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+#[derive(Default)]
+struct Protocol {
+    regions: BTreeMap<String, Vec<[i32; 4]>>,
+    surfaces: BTreeMap<String, Surface>,
+    pointer_enters: usize,
+    buttons: usize,
+    keyboard_enters: usize,
+}
+#[derive(Default)]
+struct Surface {
+    region: Vec<[i32; 4]>,
+    buffer: bool,
+    first: Option<Vec<[i32; 4]>>,
+}
+fn object(text: &str) -> String {
+    text.split_whitespace().last().unwrap_or("").to_owned()
+}
+impl Protocol {
+    fn observe(&mut self, line: &str) {
+        if line.contains("wl_pointer") && line.contains(".enter(") {
+            self.pointer_enters += 1;
+        }
+        if line.contains("wl_pointer") && line.contains(".button(") {
+            self.buttons += 1;
+        }
+        if line.contains("wl_keyboard") && line.contains(".enter(") {
+            self.keyboard_enters += 1;
+        }
+        let Some((head, args)) = line.split_once('(') else {
+            return;
+        };
+        if head.ends_with(".create_region") {
+            let id = args
+                .trim_end_matches(')')
+                .strip_prefix("new id ")
+                .unwrap_or(args);
+            self.regions.insert(id.to_owned(), Vec::new());
+        }
+        let Some((name, method)) = head.rsplit_once('.') else {
+            return;
+        };
+        let name = object(name);
+        if name.starts_with("wl_region") && method == "add" {
+            if let Some(rect) = region(line) {
+                self.regions.entry(name).or_default().push(rect);
+            }
+        } else if name.starts_with("wl_surface") {
+            let surface = self.surfaces.entry(name).or_default();
+            match method {
+                "set_input_region" => {
+                    surface.region = self
+                        .regions
+                        .get(args.trim_end_matches(')'))
+                        .cloned()
+                        .unwrap_or_default()
+                }
+                "attach" if !args.starts_with("nil") && !args.starts_with("null") => {
+                    surface.buffer = true
+                }
+                "commit" if surface.buffer && surface.first.is_none() => {
+                    surface.first = Some(surface.region.clone())
+                }
+                _ => (),
+            }
+        }
+    }
+    fn report(&self) {
+        let mapped: Vec<_> = self
+            .surfaces
+            .values()
+            .filter_map(|s| s.first.as_ref())
+            .collect();
+        // The primary layer is centered with x = 318 at the default width.
+        let contains = |rect: &&[i32; 4]| {
+            let [x, y, w, h] = **rect;
+            (x..x + w).contains(&142) && (y..y + h).contains(&(FIELD_Y as i32))
+        };
+        println!(
+            "pointer_enters={} buttons={} keyboard_enters={} first_buffers={} first_nonempty_regions={} first_region_contains_click={} current_region_contains_click={}",
+            self.pointer_enters,
+            self.buttons,
+            self.keyboard_enters,
+            mapped.len(),
+            mapped.iter().filter(|r| !r.is_empty()).count(),
+            mapped.iter().any(|r| r.iter().any(|rect| contains(&rect))),
+            self.surfaces
+                .values()
+                .any(|s| s.region.iter().any(|rect| contains(&rect)))
+        );
+    }
+}
 
 #[test]
 fn only_expected_response_is_accepted() {
@@ -9,6 +105,28 @@ fn only_expected_response_is_accepted() {
 
 fn matches_answer(output: &[u8], expected: &[u8]) -> bool {
     output.strip_suffix(b"\n") == Some(expected)
+}
+
+#[test]
+fn first_buffer_records_region_applied_before_its_commit() {
+    let mut trace = Protocol::default();
+    for line in [
+        " -> wl_surface#9.set_input_region(wl_region#8)",
+        " -> wl_surface#9.commit()",
+        " -> wl_region#10.add(20, 72, 564, 44)",
+        " -> wl_surface#9.set_input_region(wl_region#10)",
+        " -> wl_surface#9.attach(wl_buffer#11, 0, 0)",
+        " -> wl_surface#9.commit()",
+        " -> wl_surface#9.set_input_region(wl_region#8)",
+        " -> wl_surface#9.commit()",
+    ] {
+        trace.observe(line);
+    }
+    assert_eq!(
+        trace.surfaces["wl_surface#9"].first,
+        Some(vec![[20, 72, 564, 44]])
+    );
+    assert!(trace.surfaces["wl_surface#9"].region.is_empty());
 }
 
 // Each selection must stay owned by the original process, including after
@@ -57,7 +175,8 @@ pub(super) fn exercise(
     socket: &Path,
     mut askpass: Command,
     client: impl Fn(&Path) -> Command,
-    msg: impl Fn(&str),
+    desktop: impl Desktop,
+    trace: click::Trace,
 ) {
     let (conn, kb) = keyboard(socket, root);
     let session = focus::Fixture::start(root, &askpass, &client, false);
@@ -87,32 +206,18 @@ pub(super) fn exercise(
         conn.roundtrip().unwrap();
         thread::sleep(Duration::from_millis(70));
     };
-    let offset = output_x(&client);
-    let move_to = |x: i64, y: i64| msg(&format!("seat seat0 cursor set {} {y}", offset + x));
+    let move_to = |x, y| desktop.move_to(x, y);
     let click = |x, y| {
         move_to(x, y);
         thread::sleep(Duration::from_millis(80));
-        msg("seat seat0 cursor press button1");
-        msg("seat seat0 cursor release button1");
+        desktop.click();
         thread::sleep(Duration::from_millis(180));
     };
     askpass
         .arg("Fixture")
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let input = || {
-        capture(&client, |pixels| {
-            let rows = pixels.as_chunks::<3>().0.as_chunks::<1280>().0;
-            let lit = |lines: std::ops::Range<usize>| {
-                rows[lines]
-                    .iter()
-                    .flat_map(|r| &r[358..680])
-                    .filter(|p| p[0] > 170)
-                    .count()
-            };
-            (lit(170..205), lit(222..249))
-        })
-    };
+    let input = || askpass_frame(&client, &desktop);
     #[derive(Debug, Clone, Copy)]
     enum Round {
         CopyCut,
@@ -121,6 +226,13 @@ pub(super) fn exercise(
         Revoke,
         Next,
     }
+    let stationary = env::args().nth(3).as_deref() == Some("--stationary");
+    if stationary {
+        askpass
+            .env("WAYLAND_DEBUG", "client")
+            .stderr(Stdio::piped());
+    }
+    let mut missed_click = false;
     for round in [
         Round::CopyCut,
         Round::Replace,
@@ -128,16 +240,56 @@ pub(super) fn exercise(
         Round::Revoke,
         Round::Next,
     ] {
+        if !stationary {
+            move_to(50, 500);
+        }
         let mut dialog = Process(askpass.spawn().unwrap());
+        let protocol = Arc::new(Mutex::new(Protocol::default()));
+        let reader = dialog.0.stderr.take().map(|stderr| {
+            let protocol = protocol.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    protocol.lock().unwrap().observe(&line);
+                }
+            })
+        });
         let empty = await_value(|| {
             assert!(
                 dialog.0.try_wait().unwrap().is_none(),
                 "dialog exited before input"
             );
-            let (field, label) = input();
+            let (field, label, _) = input();
             (label > 30).then_some(field)
         });
-        click(460, 188);
+        if stationary && matches!(round, Round::Replace) {
+            let before = trace.background_keys();
+            key(42, false);
+            assert!(
+                trace.background_keys() > before,
+                "mapping took keyboard focus"
+            );
+            desktop.click();
+            thread::sleep(Duration::from_millis(180));
+        } else {
+            click(460, FIELD_Y);
+        }
+        if stationary {
+            protocol.lock().unwrap().report();
+        }
+        if stationary && matches!(round, Round::Replace) {
+            // Probe the input destination using only Shift, then explicitly request focus.
+            let before = trace.background_keys();
+            key(42, false);
+            missed_click = trace.background_keys() > before;
+            println!("stationary_click_background={missed_click}");
+            if missed_click {
+                session.focus(&client);
+            }
+            await_value(|| (input().0 > empty + 10).then_some(()));
+            let before = trace.background_keys();
+            key(42, false);
+            assert_eq!(before, trace.background_keys());
+        }
         if !matches!(round, Round::Next) {
             for _ in 0..5 {
                 key(30, false);
@@ -169,7 +321,7 @@ pub(super) fn exercise(
                 move_to(640, 20);
                 await_value(|| (input().1 > 30).then_some(()));
                 click(862, 20);
-                click(460, 188);
+                click(460, FIELD_Y);
                 key(48, false);
                 Some(b"b".as_slice())
             }
@@ -185,6 +337,9 @@ pub(super) fn exercise(
             session.revoke();
         }
         let status = await_value(|| dialog.0.try_wait().unwrap());
+        if let Some(reader) = reader {
+            reader.join().unwrap();
+        }
         let mut output = Vec::new();
         dialog
             .0
@@ -207,5 +362,12 @@ pub(super) fn exercise(
         session.verify_return(&client);
         await_value(|| (input().1 < 10).then_some(()));
         println!("round={round:?} selections_unchanged=true response_verified=true");
+        if stationary && matches!(round, Round::Replace) {
+            assert!(
+                !missed_click,
+                "same-position click left input with the background (#40)"
+            );
+            break;
+        }
     }
 }

@@ -52,6 +52,9 @@ fn serial(line: &str) -> Option<u32> {
         .ok()
 }
 impl Trace {
+    pub fn background_clicks(&self) -> usize {
+        self.0.lock().unwrap().background.len()
+    }
     pub fn background_keys(&self) -> usize {
         self.0.lock().unwrap().background_keys
     }

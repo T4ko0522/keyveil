@@ -88,28 +88,70 @@ fn lease(root: &Path) -> (mpsc::Sender<()>, thread::JoinHandle<()>) {
     (tx, task)
 }
 
+pub(super) trait Desktop {
+    fn output(&self) -> &str;
+    fn move_to(&self, x: i64, y: i64);
+    fn click(&self);
+    fn layout(&self) -> String;
+    fn switch_layout(&self) {}
+}
+
+// Default theme, one line of description, no separate Pinentry caption.
+// The layout is in the header. The prompt disappears when the panel collapses.
+const FIELD_Y: i64 = 89;
+fn askpass_frame(
+    client: &impl Fn(&Path) -> Command,
+    desktop: &impl Desktop,
+) -> (usize, usize, usize) {
+    capture_output(client, desktop.output(), |pixels| {
+        let rows = pixels.as_chunks::<3>().0.as_chunks::<1280>().0;
+        let input = rows[72..108]
+            .iter()
+            .flat_map(|r| &r[358..680])
+            .filter(|p| p[0] > 170)
+            .count();
+        let prompt = rows[44..65]
+            .iter()
+            .flat_map(|r| &r[350..470])
+            .any(|p| p[0] > 170);
+        let label = rows[6..35].iter().flat_map(|r| &r[640..840]);
+        let lit = if prompt {
+            label.clone().filter(|p| p[0] > 160).count()
+        } else {
+            0
+        };
+        let orange = label
+            .filter(|p| p[0] > 180 && p[1] < 170 && p[2] < 140)
+            .count();
+        (input, lit, orange)
+    })
+}
+
 pub(super) fn exercise(
     root: &Path,
     socket: &Path,
     mut askpass: Command,
     client: impl Fn(&Path) -> Command,
-    msg: impl Fn(&str),
+    desktop: impl Desktop,
     trace: click::Trace,
 ) {
-    if env::args().nth(3).as_deref() == Some("--clipboard") {
-        return clipboard::exercise(root, socket, askpass, client, msg);
+    if matches!(
+        env::args().nth(3).as_deref(),
+        Some("--clipboard" | "--stationary")
+    ) {
+        return clipboard::exercise(root, socket, askpass, client, desktop, trace);
     }
     let (conn, kb) = keyboard(socket, root);
     let owner =
         match env::args().nth(3).as_deref() {
-            None => {
+            None | Some("--click") => {
                 let (tx, server) = lease(root);
                 Lease::Mock(tx, server)
             }
             Some(mode @ ("--focus" | "--sleep" | "--crash")) => Lease::Daemon(
                 focus::Fixture::start(root, &askpass, &client, mode == "--sleep"),
             ),
-            _ => panic!("expected --focus, --sleep or --crash"),
+            _ => panic!("unknown AskPass probe mode"),
         };
     let mut dialog = Process(
         askpass
@@ -133,47 +175,7 @@ pub(super) fn exercise(
             }
         }
     });
-    let layout = || {
-        let out = client(Path::new("swaymsg"))
-            .args(["-rt", "get_inputs"])
-            .stdout(Stdio::piped())
-            .output()
-            .unwrap();
-        let inputs: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        inputs
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|v| v["type"] == "keyboard")
-            .unwrap()["xkb_active_layout_name"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let frame = || {
-        capture(&client, |pixels| {
-            let crop = |top: usize, bottom: usize| {
-                pixels
-                    .as_chunks::<3>()
-                    .0
-                    .as_chunks::<1280>()
-                    .0
-                    .iter()
-                    .take(bottom)
-                    .skip(top)
-                    .flat_map(|row| row[358..680].iter().copied())
-                    .collect::<Vec<_>>()
-            };
-            let input = crop(170, 205).iter().filter(|p| p[0] > 170).count();
-            let label = crop(222, 249);
-            let lit = label.iter().filter(|p| p[0] > 160).count();
-            let orange = label
-                .iter()
-                .filter(|p| p[0] > 180 && p[1] < 170 && p[2] < 140)
-                .count();
-            (input, lit, orange)
-        })
-    };
+    let frame = || askpass_frame(&client, &desktop);
     let first = await_value(|| {
         assert!(
             dialog.0.try_wait().unwrap().is_none(),
@@ -182,7 +184,7 @@ pub(super) fn exercise(
         let n = frame();
         (n.1 > 30).then_some(n)
     });
-    let initial_layout = layout();
+    let initial_layout = desktop.layout();
     let check_background = || {
         let before = trace.background_keys();
         kb.key(100, 42, 1);
@@ -209,23 +211,26 @@ pub(super) fn exercise(
             return;
         }
         if env::args().nth(3).as_deref() == Some("--focus") {
-            let x = output_x(&client) + 862;
-            msg(&format!("seat seat0 cursor set {x} 20"));
+            desktop.move_to(862, 20);
             thread::sleep(Duration::from_millis(120));
-            msg("seat seat0 cursor press button1");
-            msg("seat seat0 cursor release button1");
-            msg("seat seat0 cursor set 50 500");
+            desktop.click();
+            desktop.move_to(50, 500);
             await_value(|| (frame().1 < 10).then_some(()));
             check_background();
+            println!("background_after_collapse=true");
+            desktop.move_to(640, 20);
+            await_value(|| (frame().1 > 30).then_some(()));
+            check_background();
+            desktop.move_to(50, 500);
+            await_value(|| (frame().1 < 10).then_some(()));
+            println!("hover_keeps_background=true");
             live.focus(&client);
             await_value(|| events.try_iter().any(|e| e == "enter").then_some(()));
-            println!("background_after_collapse=true refocus=true");
+            println!("refocus=true");
         }
     } else {
-        let x = output_x(&client) + 460;
-        msg(&format!("seat seat0 cursor set {x} 188"));
-        msg("seat seat0 cursor press button1");
-        msg("seat seat0 cursor release button1");
+        desktop.move_to(460, FIELD_Y);
+        desktop.click();
         await_value(|| events.try_iter().any(|e| e == "enter").then_some(()));
     }
     thread::sleep(Duration::from_millis(200));
@@ -243,11 +248,12 @@ pub(super) fn exercise(
     await_value(|| (frame().2 == 0).then_some(()));
     kb.modifiers(0, 0, 0, 1);
     conn.roundtrip().unwrap();
+    desktop.switch_layout();
     await_value(|| {
         let f = frame();
         (f.0 > first.0 + 20 && f.1 > 30 && f.1.abs_diff(first.1) > 10).then_some(())
     });
-    assert_ne!(layout(), initial_layout);
+    assert_ne!(desktop.layout(), initial_layout);
     match &owner {
         Lease::Daemon(live) => live.revoke(),
         Lease::Mock(tx, _) => tx.send(()).unwrap(),

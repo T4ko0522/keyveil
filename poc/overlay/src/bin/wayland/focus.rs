@@ -48,11 +48,20 @@ impl Fixture {
     pub fn revoke(&self) {
         let mut watch = StatusClient::connect(&self.socket, true).unwrap();
         let stream = watch.shutdown_handle().unwrap();
+        let mut previous = None;
         let mut next = || {
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            watch.read().unwrap().state
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                assert!(!remaining.is_zero(), "missing state transition");
+                stream.set_read_timeout(Some(remaining)).unwrap();
+                let state = watch.read().unwrap().state;
+                // The elapsed time can change while the lease is still revoked.
+                if previous.as_ref() != Some(&state) {
+                    previous = Some(state.clone());
+                    break state;
+                }
+            }
         };
         assert_eq!(next(), State::Active);
         if self.sleep {

@@ -1,3 +1,4 @@
+use keyveil_core::host::Program;
 use std::process::{Command, Stdio};
 
 fn timestamp(ms: u64) -> String {
@@ -12,25 +13,20 @@ pub(super) fn query(pid: u32, unit: &str, since: u64, until: u64) -> Command {
         r"(?:[1-9][0-9]* incorrect password attempts?|authentication failure|",
         r"PAM authentication error: Authentication failure)(?:[ \t]*;|$)",
     );
-    let mut cmd = Command::new("/run/current-system/sw/bin/timeout");
-    cmd.args([
-        "--signal=KILL",
-        "0.5s",
-        "/run/current-system/sw/bin/journalctl",
-    ])
-    .args(["--quiet", "--no-pager", "--lines=1", "--case-sensitive=yes"])
-    .args(["--since", &timestamp(since), "--until", &timestamp(until)])
-    .args([
-        SUMMARY,
-        "_TRANSPORT=syslog",
-        "_COMM=sudo",
-        "SYSLOG_IDENTIFIER=sudo",
-    ])
-    .arg(format!("_PID={pid}"))
-    .arg(format!("_SYSTEMD_USER_UNIT={unit}"))
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    let mut cmd = Program::Journalctl.bounded(std::time::Duration::from_millis(500));
+    cmd.args(["--quiet", "--no-pager", "--lines=1", "--case-sensitive=yes"])
+        .args(["--since", &timestamp(since), "--until", &timestamp(until)])
+        .args([
+            SUMMARY,
+            "_TRANSPORT=syslog",
+            "_COMM=sudo",
+            "SYSLOG_IDENTIFIER=sudo",
+        ])
+        .arg(format!("_PID={pid}"))
+        .arg(format!("_SYSTEMD_USER_UNIT={unit}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     cmd
 }
 #[cfg(test)]
@@ -39,18 +35,20 @@ mod tests {
     use std::io::Write;
 
     #[test]
-    #[ignore = "requires NixOS systemd-journal-remote"]
+    #[ignore = "requires systemd-journal-remote"]
     fn only_this_sudo_process_can_report_rejection() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("fixture.journal");
-        let mut writer =
-            Command::new("/run/current-system/systemd/lib/systemd/systemd-journal-remote")
-                .arg("--output")
-                .arg(&file)
-                .arg("-")
-                .stdin(Stdio::piped())
-                .spawn()
-                .unwrap();
+        let mut writer = Command::new(
+            option_env!("KEYVEIL_JOURNAL_REMOTE_PROGRAM")
+                .unwrap_or("/usr/lib/systemd/systemd-journal-remote"),
+        )
+        .arg("--output")
+        .arg(&file)
+        .arg("-")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
         let mut input = writer.stdin.take().unwrap();
         for (pid, message) in [
             (

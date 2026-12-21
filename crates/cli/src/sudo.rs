@@ -6,12 +6,12 @@ use std::{
     io::{self, Read},
     os::unix::{net::UnixStream, process::ExitStatusExt},
     path::Path,
-    process::{Command, ExitStatus, Stdio},
+    process::{ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-const CTL: &str = "/run/current-system/sw/bin/systemctl";
+use keyveil_core::host::Program;
 
 pub struct Sudo {
     socket: UnixStream,
@@ -55,10 +55,19 @@ fn matches_process(
         && cmdline == expected
 }
 
+// Use the distributor-selected timeout and systemctl paths, never runtime PATH.
+fn control_command() -> std::process::Command {
+    let mut command = Program::Systemctl.bounded(Duration::from_millis(250));
+    command
+        .arg("--user")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
 impl Sudo {
     pub fn prepare(inv: &Invocation, cache: bool, id: &str) -> io::Result<Self> {
-        let root = std::env::var("XDG_RUNTIME_DIR").map_err(|_| io::ErrorKind::InvalidInput)?;
-        let dir = Path::new(&root).join("keyveil");
+        let dir = keyveil_daemon::runtime_dir()?;
         let permit = crate::session::permit(&dir, id)?;
         let (socket, unit, pids) = crate::session::connect(cache, id, &dir)?;
         Ok(Self {
@@ -129,16 +138,14 @@ impl Sudo {
         }
     }
     fn empty(&self) -> bool {
-        let Ok(output) = Command::new(CTL)
+        let Ok(output) = control_command()
             .args([
-                "--user",
                 "show",
                 "--property=LoadState",
                 "--property=ActiveState",
                 "--property=ControlGroup",
                 &self.unit,
             ])
-            .stderr(Stdio::null())
             .output()
         else {
             return false;
@@ -181,11 +188,9 @@ impl Sudo {
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
         let until = Instant::now() + Duration::from_secs(4);
         loop {
-            let _ = Command::new(CTL)
-                .args(["--user", "stop", &self.unit])
-                .stdin(Stdio::null())
+            let _ = control_command()
+                .args(["--no-block", "stop", &self.unit])
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
                 .status();
             if self.empty() {
                 self.stopped = true;
@@ -215,6 +220,35 @@ mod tests {
             "/tmp".into(),
         )
         .unwrap()
+    }
+    #[test]
+    fn bounded_wait_terminates_unresponsive_control_command() {
+        let control = control_command();
+        assert_eq!(control.get_program(), Program::Timeout.path());
+        assert_eq!(
+            control.get_args().collect::<Vec<_>>(),
+            [
+                std::ffi::OsStr::new("--signal=KILL"),
+                std::ffi::OsStr::new("0.25s"),
+                Program::Systemctl.path().as_os_str(),
+                std::ffi::OsStr::new("--user"),
+            ]
+        );
+        let mut cmd = Program::Timeout.command();
+        cmd.args(["--signal=KILL", "0.1s"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "sudo::tests::unresponsive_control_child"])
+            .env("KEYVEIL_TEST_CONTROL_CHILD", "1")
+            .stdout(Stdio::null());
+        let start = Instant::now();
+        assert!(!cmd.status().unwrap().success());
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+    #[test]
+    fn unresponsive_control_child() {
+        if std::env::var_os("KEYVEIL_TEST_CONTROL_CHILD").is_some() {
+            thread::sleep(Duration::from_secs(30));
+        }
     }
     #[test]
     fn start_requires_root_exact_request_cgroup_and_literal_command() {

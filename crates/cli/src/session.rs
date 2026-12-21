@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const RUN: &str = "/run/current-system/sw/bin/systemd-run";
+use keyveil_core::host::Program;
 const DENIED: io::ErrorKind = io::ErrorKind::PermissionDenied;
 const LIMIT: Duration = Duration::from_secs(120);
 
@@ -77,7 +77,28 @@ fn group(pid: i32, unit: &str) -> io::Result<PathBuf> {
 fn endpoint(unit: &str) -> io::Result<SocketAddr> {
     SocketAddr::from_abstract_name(format!("{}-{unit}", getuid().as_raw()))
 }
+// Reject characters interpreted by systemd's specifier/environment and command
+// parsers rather than relying on version-specific expansion switches.
+pub(super) fn service_path(path: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    if !path.is_absolute()
+        || path
+            .as_os_str()
+            .as_bytes()
+            .iter()
+            .any(|b| matches!(b, b'$' | b'%' | b'\\' | b'\'' | b'"' | 0..=31 | 127))
+        || path
+            .as_os_str()
+            .as_bytes()
+            .split(|b| *b == b'/')
+            .any(|p| p == b"..")
+    {
+        return Err(DENIED.into());
+    }
+    Ok(())
+}
 pub fn permit(dir: &Path, id: &str) -> io::Result<PathBuf> {
+    service_path(dir)?;
     if id.len() != 36
         || !id.bytes().enumerate().all(|(i, b)| {
             if [8, 13, 18, 23].contains(&i) {
@@ -86,8 +107,6 @@ pub fn permit(dir: &Path, id: &str) -> io::Result<PathBuf> {
                 b.is_ascii_hexdigit()
             }
         })
-        || !dir.is_absolute()
-        || dir.to_string_lossy().contains(['%', '\n', '\r', '\\'])
         || getuid().is_root()
     {
         return Err(DENIED.into());
@@ -100,19 +119,21 @@ pub fn permit(dir: &Path, id: &str) -> io::Result<PathBuf> {
 }
 pub fn connect(cache: bool, id: &str, dir: &Path) -> io::Result<(UnixStream, String, PathBuf)> {
     let grant = permit(dir, id)?;
+    let executable = env::current_exe()?;
+    service_path(&executable)?;
     let key = scope(cache, id, daemon_pid(dir)?, sid(0)?);
     let unit = format!("keyveil-sudo-{key}.service");
     let addr = endpoint(&unit)?;
     let mut socket = match UnixStream::connect_addr(&addr) {
         Ok(s) => s,
         Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
-            let status = Command::new(RUN)
+            let status = Program::SystemdRun
+                .command()
                 .args([
                     "--user",
                     "--quiet",
                     "--collect",
                     "--service-type=exec",
-                    "--expand-environment=no",
                     "--description=Keyveil",
                     "--property=TimeoutStopSec=2s",
                     "--property=KillMode=control-group",
@@ -124,7 +145,7 @@ pub fn connect(cache: bool, id: &str, dir: &Path) -> io::Result<(UnixStream, Str
                     ),
                     "--",
                 ])
-                .arg(env::current_exe()?)
+                .arg(executable)
                 .arg("sudo-session")
                 .arg(dir)
                 .arg(&key)
@@ -194,9 +215,9 @@ fn parse_invocation(argv: &str, cwd: PathBuf) -> io::Result<Invocation> {
     Invocation::parse(&args.map(str::to_owned).collect::<Vec<_>>(), cwd).map_err(|_| DENIED.into())
 }
 fn sudo_command(inv: &Invocation, cache: bool) -> Command {
-    let mut cmd = Command::new("/run/wrappers/bin/sudo");
+    let mut cmd = Program::Sudo.command();
     cmd.args(inv.sudo_arguments(cache))
-        .env("SUDO_ASKPASS", "/run/current-system/sw/bin/false")
+        .env("SUDO_ASKPASS", Program::False.path())
         .current_dir(&inv.cwd)
         .stdin(Stdio::null());
     cmd
@@ -287,13 +308,37 @@ pub fn serve(dir: &Path, key: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn service_paths_reject_expansion_and_command_prefixes() {
+        for path in [
+            "/run/user/1000/keyveil",
+            "/nix/store/abc-keyveil/bin/keyveil",
+            "/tmp/a b/日本語",
+        ] {
+            assert!(service_path(Path::new(path)).is_ok());
+        }
+        for path in [
+            "relative",
+            "/tmp/$HOME",
+            "/tmp/${USER}",
+            "/tmp/%u",
+            "/tmp/a\\b",
+            "/tmp/a\nb",
+            "/tmp/../run",
+        ] {
+            assert!(service_path(Path::new(path)).is_err(), "{path:?}");
+        }
+    }
+    #[test]
     fn literal_arguments_and_cache_policy_reach_sudo() {
         let argv = "keyveil\0sudo\0--impact\0test\0--\0/bin/echo\0$HOME\0a b\0\0";
         let inv = parse_invocation(argv, "/tmp".into()).unwrap();
         assert_eq!(inv.arguments, ["$HOME", "a b", ""]);
         for cache in [false, true] {
             let cmd = sudo_command(&inv, cache);
-            assert_eq!(cmd.get_program(), "/run/wrappers/bin/sudo");
+            assert_eq!(cmd.get_program(), Program::Sudo.path());
+            assert!(cmd.get_envs().any(|(name, value)| {
+                name == "SUDO_ASKPASS" && value == Some(Program::False.path().as_os_str())
+            }));
             assert_eq!(
                 cmd.get_args().collect::<Vec<_>>(),
                 inv.sudo_arguments(cache)

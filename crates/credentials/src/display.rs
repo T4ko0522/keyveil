@@ -334,24 +334,35 @@ fn wait_for_signature(
     });
 }
 
-impl askpass::Ui for RuneUi {
-    fn input(&mut self, prompt: &str) -> Option<SecretString> {
-        match self.show(Scene::Secret, "SSH", ssh(prompt))? {
+impl RuneUi {
+    pub fn askpass_input(&self, source: askpass::Source, prompt: &str) -> Option<SecretString> {
+        let label = match source {
+            askpass::Source::Git => "Git",
+            askpass::Source::Sudo => "sudo",
+            askpass::Source::Ssh => "SSH",
+        };
+        match self.show(Scene::Secret, label, askpass_prompt(prompt))? {
             CredentialAnswer::Secret(value) => Some(value),
             _ => None,
         }
     }
+}
+
+impl askpass::Ui for RuneUi {
+    fn input(&mut self, prompt: &str) -> Option<SecretString> {
+        self.askpass_input(askpass::Source::Ssh, prompt)
+    }
     fn confirm(&mut self, prompt: &str) -> bool {
         matches!(
-            self.show(Scene::Confirm, "SSH", ssh(prompt)),
+            self.show(Scene::Confirm, "SSH", askpass_prompt(prompt)),
             Some(CredentialAnswer::Confirmed)
         )
     }
     fn notify(&mut self, prompt: &str) {
-        self.show(Scene::Touch, "SSH", ssh(prompt));
+        self.show(Scene::Touch, "SSH", askpass_prompt(prompt));
     }
 }
-fn ssh(prompt: &str) -> Prompt {
+fn askpass_prompt(prompt: &str) -> Prompt {
     Prompt {
         description: prompt.into(),
         ..Default::default()

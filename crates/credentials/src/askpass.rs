@@ -2,6 +2,13 @@ use std::io::{self, Write};
 
 use rune_edit::SecretString;
 
+#[derive(Clone, Copy)]
+pub enum Source {
+    Git,
+    Sudo,
+    Ssh,
+}
+
 /// A dialog owned by this AskPass invocation.
 pub trait Ui {
     fn input(&mut self, prompt: &str) -> Option<SecretString>;
@@ -44,7 +51,7 @@ pub fn run(
     }
 }
 
-/// Write one SSH response and immediately destroy its storage.
+/// Write one AskPass response and immediately destroy its storage.
 pub fn respond(secret: SecretString, output: &mut impl Write) -> Result<(), Error> {
     secret.expose_secret(|value| {
         if value.contains(['\n', '\r', '\0']) {

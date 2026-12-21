@@ -84,6 +84,7 @@ fn run() -> Result<(), ()> {
             },
             Arc::new(stream),
             CredentialOperation::Ssh,
+            response.try_clone().map_err(|_| ())?,
         );
         let result = secret
             .ok_or(())

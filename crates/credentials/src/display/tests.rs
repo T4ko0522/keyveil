@@ -386,7 +386,79 @@ fn confirmation_uses_originating_button_labels_without_adding_them_to_details() 
         "Public warning\nAllow use of this key?\nTest key"
     );
 
-    let state = ui.prepare(Scene::Confirm, "SSH", ssh("Allow use of test key?"));
+    let state = ui.prepare(
+        Scene::Confirm,
+        "SSH",
+        askpass_prompt("Allow use of test key?"),
+    );
     assert!(state.confirm_label.is_empty() && state.cancel_label.is_empty());
     assert_eq!(state.details, "Allow use of test key?");
+}
+
+#[test]
+fn losing_the_response_reader_revokes_input_even_with_a_live_daemon() {
+    let (dir, server) = peer(|mut p| {
+        let Command::Request { id, .. } = command(&mut p) else {
+            panic!()
+        };
+        reply(&mut p, Event::Granted { id: id.clone() });
+        loop {
+            match command(&mut p) {
+                Command::Poll => reply(&mut p, Event::Granted { id: id.clone() }),
+                Command::Release { id: owner } if owner == id => break,
+                _ => panic!("unexpected command after disconnect"),
+            }
+        }
+        reply(&mut p, Event::Idle);
+    });
+    let (reader, writer) = std::io::pipe().unwrap();
+    let answer = lease::interact(
+        &dir.path().join("daemon.sock"),
+        Duration::from_secs(3),
+        writer,
+        |signals| {
+            drop(reader);
+            let start = std::time::Instant::now();
+            while !signals.revoked.load(Ordering::Acquire) {
+                assert!(start.elapsed() < Duration::from_secs(1));
+                thread::sleep(Duration::from_millis(5));
+            }
+            Some(CredentialAnswer::Secret("discard".into()))
+        },
+    );
+    assert!(answer.is_none());
+    server.join().unwrap();
+}
+
+#[test]
+fn desktop_askpass_identifies_the_caller_and_returns_only_the_answer() {
+    const USERNAME: &str = "Username for 'https://example.org': ";
+    const PASSWORD: &str = "Password: ";
+    for (source, prompt) in [
+        (askpass::Source::Git, USERNAME),
+        (askpass::Source::Sudo, PASSWORD),
+    ] {
+        let (dir, server) = queued_interaction();
+        let mut ui = RuneUi::new(
+            dir.path().join("daemon.sock"),
+            Theme::default(),
+            Default::default(),
+        );
+        ui.render = |mut state, _, _| {
+            assert_eq!(state.scene, Scene::Secret);
+            let heading = state.heading.as_deref().unwrap();
+            match state.details.as_str() {
+                USERNAME => assert!(heading.starts_with("Git · ")),
+                PASSWORD => assert!(heading.starts_with("sudo · ")),
+                _ => panic!("unexpected prompt"),
+            }
+            state.secret.insert("dummy");
+            state.submit_credential();
+            state.take_answer()
+        };
+        let mut output = vec![];
+        askpass::respond(ui.askpass_input(source, prompt).unwrap(), &mut output).unwrap();
+        server.join().unwrap();
+        assert_eq!(output, b"dummy\n");
+    }
 }

@@ -1,6 +1,12 @@
 # Phase 7　対応環境の拡張
 
-未着手。P15 の実測を基に対応表を更新する。
+[署名と常駐用の設定出力](../phase-6-desktop/desktop.md#home-manager-を使わない場合)を追加し、Git の優先設定とコンポジターの競合を診断できるようにした。設定の読み戻し、unit の検証、Niri の実セッション照会と隔離環境での失効試験に成功。実機の設定は未変更。
 
-- [作業項目と完了条件](compatibility.md)
+[隔離した Hyprland での検証](../poc/p15-compatibility/implementation.md) で全画面判定とホバー時の入力先を修正した。連続する AskPass での[同一座標の再クリック](https://github.com/T4ko0522/keyveil/issues/40)は仮想環境で未解決。
+
+ホストコマンドの実行、logind の接続情報、コンポジターの選択、Nix ラッパーの識別、Rune の入力制御をそれぞれ集約した。実機での切り替えと追加環境の確認は [移行判断](../adr/0002-host-integration.md) に残した。
+
+- [作業計画と検証範囲](compatibility.md)
 - [関連する製品仕様](../../keyveil-spec.md)
+
+[再レビューで見つかった問題](https://github.com/T4ko0522/keyveil/issues/38) を修正し、配布先選択、診断、接続先、実行元判定を再検証した。ホストの PATH を引き継がない開発シェルでセッションと通知、隔離 Sway で SSH AskPass の失効を確認した。

@@ -20,4 +20,4 @@ P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は�
 | P12 | [画面ロックとセッション](p12-session-lock/summary.md) | P0 | なし | 実ロック・サスペンドで通知終了を確認 | [手順](p12-session-lock/implementation.md) |
 | P13 | [起動速度と常駐負荷](p13-performance/summary.md) | P1 | P09 | 部分計測 | [手順](p13-performance/implementation.md) |
 | P14 | [ログと秘密情報の分離](p14-logging/summary.md) | P0 | なし | 拒否・受理・返却・取消・切断を実 journal で確認 | [手順](p14-logging/implementation.md) |
-| P15 | [複数コンポジター互換性](p15-compatibility/summary.md) | P2 | P02 ・ P03 ・ P04 ・ P12 | 未着手 | [手順](p15-compatibility/implementation.md) |
+| P15 | [複数コンポジター互換性](p15-compatibility/summary.md) | P2 | P02 ・ P03 ・ P04 ・ P12 | 部分検証 | [手順](p15-compatibility/implementation.md) |

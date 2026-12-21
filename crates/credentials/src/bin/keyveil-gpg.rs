@@ -74,6 +74,9 @@ fn main() -> io::Result<ExitCode> {
     // Git requests status on stderr for signing. Leave verification and its stdout alone.
     let git_status = args.next_if(|arg| arg == "--status-fd=2").is_some();
     let args: Vec<_> = args.collect();
+    if !git_status {
+        return Err(gpg.args(args).exec());
+    }
     if needs_card_refresh(args.iter().map(|arg| arg.as_os_str())) {
         // Discover newly inserted cards without consuming Git's input or requiring a card.
         let _ = Command::new(gpg.get_program())
@@ -99,11 +102,7 @@ fn main() -> io::Result<ExitCode> {
     drop(writer);
     let mut panel = None;
     let launched = |pid| panel = keyveil_credentials::signing::connect(pid);
-    let created = if git_status {
-        forward_status(BufReader::new(reader), io::stderr().lock(), launched)
-    } else {
-        forward_status(BufReader::new(reader), io::sink(), launched)
-    };
+    let created = forward_status(BufReader::new(reader), io::stderr().lock(), launched);
     let exit = child.wait()?;
     on_signed(created, exit.success(), || {
         if panel.is_none_or(|mut stream| stream.write_all(b"S").is_err()) {

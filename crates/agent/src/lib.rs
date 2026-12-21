@@ -142,15 +142,9 @@ fn field(detected: Option<&str>, claim: Option<&str>) -> IdentityField {
         claim: claim.map(str::to_owned),
     }
 }
-fn harness_name(path: &Path) -> Option<&str> {
-    let name = path.file_name()?.to_str()?;
-    let name = if path.starts_with("/nix/store") {
-        name.strip_prefix('.')
-            .and_then(|n| n.strip_suffix("-wrapped"))
-            .unwrap_or(name)
-    } else {
-        name
-    };
+/// Match a native executable consistently for identity and comparison scope.
+pub fn harness_name(path: &Path) -> Option<&str> {
+    let name = keyveil_core::host::executable_name(path)?;
     match name {
         "codex" | "claude" | "opencode" | "gemini" | "pi" => Some(name),
         "t3" | "t3code" | "t3code-desktop" => Some("t3code"),

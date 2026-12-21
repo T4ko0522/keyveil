@@ -228,56 +228,8 @@ fn scope(pid: u32) -> Option<Scope> {
     for _ in 0..64 {
         let (parent, started) = stat(ancestor)?;
         let executable = fs::read_link(format!("/proc/{ancestor}/exe")).ok()?;
-        let name = executable
-            .file_name()?
-            .to_str()?
-            .trim_start_matches('.')
-            .trim_end_matches("-wrapped");
-        let marker = match name {
-            "codex" => Some(("codex", "CODEX_THREAD_ID")),
-            "claude" => Some(("claude", "CLAUDE_CODE_SESSION_ID")),
-            "opencode" => Some(("opencode", "OPENCODE_SESSION_ID")),
-            "pi" => Some(("pi", "PI_SESSION_ID")),
-            "gemini" => Some(("gemini", "GEMINI_SESSION_ID")),
-            _ => None,
-        };
-        if let Some((harness, marker)) = marker {
-            if harness == "codex"
-                && fs::read(format!("/proc/{ancestor}/cmdline"))
-                    .ok()?
-                    .split(|b| *b == 0)
-                    .any(|arg| arg == b"app-server")
-            {
-                return None;
-            }
-            use std::io::Read;
-            let mut bytes = Vec::new();
-            fs::File::open(format!("/proc/{pid}/environ"))
-                .ok()?
-                .take(1048577)
-                .read_to_end(&mut bytes)
-                .ok()?;
-            if bytes.len() > 1048576 {
-                bytes.fill(0);
-                return None;
-            }
-            let prefix = format!("{marker}=");
-            let values: Vec<_> = bytes
-                .split(|b| *b == 0)
-                .filter_map(|value| value.strip_prefix(prefix.as_bytes()))
-                .collect();
-            let session = if values.len() == 1 && !values[0].is_empty() && values[0].len() <= 256 {
-                std::str::from_utf8(values[0]).ok().map(str::to_owned)
-            } else {
-                None
-            };
-            bytes.fill(0);
-            return Some(Scope {
-                pid: ancestor,
-                started,
-                harness: harness.into(),
-                session: session?,
-            });
+        if let Some(harness) = keyveil_agent::harness_name(&executable) {
+            return scoped_session(pid, ancestor, started, harness);
         }
         if parent == 0 || parent == ancestor {
             return None;
@@ -299,12 +251,17 @@ fn broker_scope(pid: u32) -> Option<Scope> {
     }
     // Resolve the anchor's executable, but obtain the session marker from the broker.
     let executable = fs::read_link(format!("/proc/{anchor}/exe")).ok()?;
-    let name = executable
-        .file_name()?
-        .to_str()?
-        .trim_start_matches('.')
-        .trim_end_matches("-wrapped");
-    if name == "codex"
+    scoped_session(
+        pid,
+        anchor,
+        started,
+        keyveil_agent::harness_name(&executable)?,
+    )
+}
+
+fn scoped_session(pid: u32, anchor: u32, started: u64, harness: &str) -> Option<Scope> {
+    let marker = marker(harness)?;
+    if harness == "codex"
         && fs::read(format!("/proc/{anchor}/cmdline"))
             .ok()?
             .split(|b| *b == 0)
@@ -312,14 +269,6 @@ fn broker_scope(pid: u32) -> Option<Scope> {
     {
         return None;
     }
-    let (harness, marker) = match name {
-        "codex" => ("codex", "CODEX_THREAD_ID"),
-        "claude" => ("claude", "CLAUDE_CODE_SESSION_ID"),
-        "opencode" => ("opencode", "OPENCODE_SESSION_ID"),
-        "pi" => ("pi", "PI_SESSION_ID"),
-        "gemini" => ("gemini", "GEMINI_SESSION_ID"),
-        _ => return None,
-    };
     use std::io::Read;
     let mut bytes = Vec::new();
     fs::File::open(format!("/proc/{pid}/environ"))
@@ -641,6 +590,10 @@ fn main() {{
    String::from_utf8(output.stdout).unwrap()
  }};
  assert_eq!(request("A","a","first"), "none\n");
+ if args.get(2).map(String::as_str) == Some("unrecognized") {{
+   assert_eq!(request("A","a","second"), "none\n");
+   return;
+ }}
  assert_eq!(request("A","a","second"), "previous\n");
  assert_eq!(request("B","a","different-session"), "none\n");
  assert_eq!(request("A","b","different-cwd"), "none\n");
@@ -697,6 +650,16 @@ fn main() {{
         fs::copy(root.join("codex"), root.join("probe")).unwrap();
         fs::create_dir(root.join("a")).unwrap();
         fs::create_dir(root.join("b")).unwrap();
+        let decoy = root.join(".codex-wrapped");
+        fs::copy(root.join("codex"), &decoy).unwrap();
+        assert!(
+            Command::new(decoy)
+                .arg(root)
+                .arg("unrecognized")
+                .status()
+                .unwrap()
+                .success()
+        );
         assert!(
             Command::new(root.join("codex"))
                 .arg(root)

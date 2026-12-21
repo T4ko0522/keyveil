@@ -112,14 +112,24 @@ fn probe(path: &Path) {
 fn event(name: &str, json: &str) -> String {
     format!("event: {name}\ndata: {json}\n\n")
 }
+fn shell_word(path: &Path) -> String {
+    format!(
+        "'{}'",
+        path.to_str()
+            .expect("UTF-8 probe path")
+            .replace('\'', "'\"'\"'")
+    )
+}
+fn tool_input(command: &str, description: &str) -> String {
+    serde_json::json!({"command": command, "description": description}).to_string()
+}
 fn response(command: &str, tools: bool) -> String {
     let mut result = event(
         "message_start",
         r#"{"type":"message_start","message":{"id":"msg_probe","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}"#,
     );
     if tools {
-        let input =
-            format!(r#"{{"command":"{command}","description":"Run isolated metadata probe"}}"#);
+        let input = tool_input(command, "Run isolated metadata probe");
         let escaped = input.replace('\\', "\\\\").replace('"', "\\\"");
         result += &event(
             "content_block_start",
@@ -146,8 +156,11 @@ fn response(command: &str, tools: bool) -> String {
         r#"{"type":"content_block_stop","index":0}"#,
     );
     if tools && command.ends_with("--parallel") {
-        let second = command.replace("/result --parallel", "/result-peer --parallel");
-        let input = format!(r#"{{"command":"{second}","description":"Run peer metadata probe"}}"#);
+        let (base, suffix) = command
+            .rsplit_once("/result")
+            .expect("probe result filename");
+        let second = format!("{base}/result-peer{suffix}");
+        let input = tool_input(&second, "Run peer metadata probe");
         let escaped = input.replace('\\', "\\\\").replace('"', "\\\"");
         result += &event(
             "content_block_start",
@@ -251,8 +264,8 @@ fn run(root: &Path, opencode: &Path, plugin: &Path) {
         let result = dir.join("result");
         let command = format!(
             "{} --probe {}{}",
-            env::current_exe().unwrap().display(),
-            result.display(),
+            shell_word(&env::current_exe().unwrap()),
+            shell_word(&result),
             if parallel { " --parallel" } else { "" }
         );
         let api = std::thread::spawn(move || {
@@ -360,6 +373,41 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shell_probe_preserves_spaces_and_apostrophes_in_paths() {
+        assert_eq!(
+            shell_word(Path::new("/work/with space/probe")),
+            "'/work/with space/probe'"
+        );
+        assert_eq!(
+            shell_word(Path::new("/tmp/a'b/result")),
+            "'/tmp/a'\"'\"'b/result'"
+        );
+    }
+    #[test]
+    fn tool_stream_round_trips_quoted_command_and_distinct_peer_path() {
+        let command = format!(
+            "{} --probe {} --parallel",
+            shell_word(Path::new("/work/with space/probe")),
+            shell_word(Path::new("/tmp/a\"b/result"))
+        );
+        let stream = response(&command, true);
+        let inputs: Vec<serde_json::Value> = stream
+            .lines()
+            .filter_map(|line| {
+                let event: serde_json::Value =
+                    serde_json::from_str(line.strip_prefix("data: ")?).ok()?;
+                let input = event.get("delta")?.get("partial_json")?.as_str()?;
+                Some(serde_json::from_str(input).expect("valid tool input JSON"))
+            })
+            .collect();
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(inputs[0]["command"], command);
+        assert_eq!(
+            inputs[1]["command"],
+            command.replace("/result'", "/result-peer'")
+        );
+    }
     #[test]
     fn sse_tool_stream_has_explicit_tool_stop() {
         let stream = response("/fixture --probe /result", true);

@@ -420,6 +420,7 @@ dependencies = [
  "keyveil-agent",
  "keyveil-daemon",
  "keyveil-overlay",
+ "serde_json",
 ]
 
 [[package]]

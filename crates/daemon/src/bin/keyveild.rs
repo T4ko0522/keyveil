@@ -51,43 +51,7 @@ fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     }
 }
 fn session_unlocked() -> bool {
-    let Ok(session) = std::env::var("XDG_SESSION_ID") else {
-        return false;
-    };
-    let Ok(mut child) = Process::new("loginctl")
-        .args([
-            "show-session",
-            &session,
-            "--property=LockedHint",
-            "--property=Active",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < Duration::from_millis(500) => {
-                std::thread::sleep(Duration::from_millis(10))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return false;
-            }
-        }
-    }
-    let Ok(output) = child.wait_with_output() else {
-        return false;
-    };
-    let value = String::from_utf8_lossy(&output.stdout);
-    output.status.success()
-        && value.lines().any(|s| s == "LockedHint=no")
-        && value.lines().any(|s| s == "Active=yes")
+    keyveil_daemon::logind::session_active() == Some(true)
 }
 fn serve(
     mut stream: UnixStream,
@@ -157,15 +121,12 @@ fn serve(
     }
 }
 fn runtime_dir() -> io::Result<PathBuf> {
-    let root = PathBuf::from(
-        std::env::var_os("XDG_RUNTIME_DIR")
-            .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR required"))?,
-    );
-    let meta = fs::symlink_metadata(&root)?;
+    let dir = keyveil_daemon::runtime_dir()?;
+    let root = dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let meta = fs::symlink_metadata(root)?;
     if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
         return Err(io::Error::other("unsafe runtime directory"));
     }
-    let dir = root.join("keyveil");
     match fs::create_dir(&dir) {
         Ok(()) => fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),

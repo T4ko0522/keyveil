@@ -266,17 +266,6 @@ fn trial(
     Ok(())
 }
 fn run() -> io::Result<()> {
-    if env::args_os()
-        .next()
-        .and_then(|path| {
-            PathBuf::from(path)
-                .file_name()
-                .map(|name| name == "loginctl")
-        })
-        .unwrap_or(false)
-    {
-        return keyveil_daemon_poc::fixture::loginctl();
-    }
     let args = env::args_os().skip(1).collect::<Vec<_>>();
     require(args.len() == 3)?;
     let daemon = fs::canonicalize(&args[0])?;

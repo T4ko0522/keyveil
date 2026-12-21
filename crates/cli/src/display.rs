@@ -9,9 +9,7 @@ use keyveil_daemon::{Client, Command, Event, Kind};
 use keyveil_history::Reason;
 use keyveil_overlay::{OverlayState, Scene, ui};
 use std::{
-    env,
     io::Read,
-    path::PathBuf,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -107,13 +105,11 @@ pub fn show(
     output: keyveil_core::Overlay,
     mut request: Request,
 ) -> Report {
-    let Some(root) = env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-    else {
+    let Ok(dir) = keyveil_daemon::runtime_dir() else {
         return Report::interrupted(Reason::Unavailable, true);
     };
-    let Ok(mut client) = Client::connect(&root.join("keyveil/daemon.sock")) else {
+    let socket = dir.join("daemon.sock");
+    let Ok(mut client) = Client::connect(&socket) else {
         return Report::interrupted(Reason::Unavailable, true);
     };
     let kind = if matches!(request, Request::Notification(_)) {
@@ -159,7 +155,7 @@ pub fn show(
             _ => return Report::interrupted(Reason::LeaseLost, true),
         }
     }
-    let status = status::Subscription::start(root.join("keyveil/daemon.sock"));
+    let status = status::Subscription::start(socket);
     let lease_id = id.clone();
     let (done, finished) = mpsc::channel();
     let (shutdown, disconnected) = mpsc::channel::<()>();
@@ -328,7 +324,7 @@ pub fn show(
     });
     drop(shutdown);
     if kind == Kind::AgentSudo {
-        let _ = std::fs::remove_file(root.join("keyveil").join(format!("{lease_id}.permit")));
+        let _ = std::fs::remove_file(dir.join(format!("{lease_id}.permit")));
     }
     if let Ok((report, mut client, id)) = finished.recv() {
         if report.stopped {

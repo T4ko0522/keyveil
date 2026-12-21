@@ -112,7 +112,6 @@ fn probe(daemon: &Path) -> io::Result<()> {
     let executable = env::current_exe()?;
     fs::copy(daemon, root.0.join("bin/keyveild"))?;
     fs::copy(&executable, root.0.join("bin/keyveil"))?;
-    fs::copy(&executable, root.0.join("bin/loginctl"))?;
     let waiting = root.0.join("private-waiting-marker");
     fs::write(&waiting, "")?;
     let config = root.0.join("keyveil/config.toml");
@@ -151,6 +150,11 @@ fn probe(daemon: &Path) -> io::Result<()> {
                 events: sender,
                 next: AtomicU32::new(1),
             },
+        )
+        .map_err(io::Error::other)?
+        .serve_at(
+            "/org/freedesktop/login1/session/fixture",
+            keyveil_daemon_poc::fixture::LoginSession,
         )
         .map_err(io::Error::other)?
         .serve_at("/org/freedesktop/login1", LoginManager)
@@ -241,10 +245,6 @@ fn main() -> io::Result<()> {
     let name = env::args_os()
         .next()
         .and_then(|p| PathBuf::from(p).file_name().map(|s| s.to_owned()));
-    if name.as_deref() == Some(std::ffi::OsStr::new("loginctl")) {
-        println!("Active=yes\nLockedHint=no");
-        return Ok(());
-    }
     if name.as_deref() == Some(std::ffi::OsStr::new("keyveil")) {
         assert_eq!(env::args().skip(1).collect::<Vec<_>>(), ["notify"]);
         let root = PathBuf::from(env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);

@@ -130,8 +130,9 @@ struct Bus {
 impl Bus {
     fn proxy(&mut self) -> zbus::Result<zbus::blocking::Proxy<'_>> {
         if self.connection.is_none() {
+            let address = keyveil_core::host::local_bus(zbus::Address::session()?)?;
             self.connection = Some(
-                zbus::blocking::connection::Builder::session()?
+                zbus::blocking::connection::Builder::address(address)?
                     .method_timeout(Duration::from_secs(2))
                     .build()?,
             );

@@ -42,18 +42,16 @@ pub(super) fn start(manager: Arc<Mutex<Manager>>) {
 }
 
 fn monitor(tx: mpsc::Sender<Change>) -> Result<(), Box<dyn std::error::Error>> {
+    use keyveil_daemon::logind::{MANAGER, ROOT, SERVICE, SESSION};
     use zbus::{
         MatchRule,
-        blocking::{Connection, MessageIterator, Proxy},
+        blocking::{MessageIterator, Proxy, connection::Builder},
         message::Type,
         zvariant::{OwnedObjectPath, OwnedValue},
     };
-    const SERVICE: &str = "org.freedesktop.login1";
-    const ROOT: &str = "/org/freedesktop/login1";
-    const MANAGER: &str = "org.freedesktop.login1.Manager";
-    const SESSION: &str = "org.freedesktop.login1.Session";
     let session = std::env::var("XDG_SESSION_ID")?;
-    let bus = Connection::system()?;
+    let address = keyveil_core::host::local_bus(zbus::Address::system()?)?;
+    let bus = Builder::address(address)?.build()?;
     let proxy = Proxy::new(&bus, SERVICE, ROOT, MANAGER)?;
     let path: OwnedObjectPath = proxy.call("GetSession", &(session,))?;
     let rule = MatchRule::builder()
@@ -91,7 +89,7 @@ fn monitor(tx: mpsc::Sender<Change>) -> Result<(), Box<dyn std::error::Error>> {
                             .iter()
                             .any(|key| changed.contains_key(key) || invalidated.contains(key))
                     {
-                        // Even if loginctl already sees the subsequent unlock, revoke first.
+                        // Even if the snapshot already sees the subsequent unlock, revoke first.
                         tx.send(Change::Invalidate)?;
                     }
                 }

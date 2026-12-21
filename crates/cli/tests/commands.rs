@@ -183,3 +183,27 @@ fn focus_uses_a_dedicated_request_without_context() {
         worker.join().unwrap();
     }
 }
+
+#[test]
+fn control_commands_never_contact_a_relative_runtime_socket() {
+    use std::os::unix::net::UnixListener;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("keyveil");
+    fs::create_dir(&dir).unwrap();
+    let listener = UnixListener::bind(dir.join("daemon.sock")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    for command in ["focus", "reload", "status"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_keyveil"))
+            .env_clear()
+            .env("XDG_RUNTIME_DIR", ".")
+            .current_dir(tmp.path())
+            .arg(command)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+}

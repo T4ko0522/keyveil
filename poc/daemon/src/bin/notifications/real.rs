@@ -165,7 +165,6 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
     let executable = env::current_exe()?;
     fs::copy(daemon, root.0.join("bin/keyveild"))?;
     fs::copy(&executable, root.0.join("bin/keyveil"))?;
-    fs::copy(&executable, root.0.join("bin/loginctl"))?;
     fs::write(
         root.0.join("sway.conf"),
         "xwayland disable\noutput * mode 800x600\noutput * bg #132435 solid_color\ndefault_border none\n",
@@ -202,6 +201,11 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
     let connection = zbus::blocking::connection::Builder::address(address)
         .map_err(io::Error::other)?
         .name("org.freedesktop.login1")
+        .map_err(io::Error::other)?
+        .serve_at(
+            "/org/freedesktop/login1/session/fixture",
+            keyveil_daemon_poc::fixture::LoginSession,
+        )
         .map_err(io::Error::other)?
         .serve_at("/org/freedesktop/login1", LoginManager)
         .map_err(io::Error::other)?

@@ -1,6 +1,5 @@
 //! Private logind fixture. No host lock or session is modified.
 use std::{
-    env, fs,
     io::{self, BufRead, BufReader},
     path::Path,
     process::{Child, Command, Stdio},
@@ -26,6 +25,18 @@ impl LoginManager {
             .unwrap()
     }
 }
+pub struct LoginSession;
+#[zbus::interface(name = "org.freedesktop.login1.Session")]
+impl LoginSession {
+    #[zbus(property)]
+    fn active(&self) -> bool {
+        true
+    }
+    #[zbus(property)]
+    fn locked_hint(&self) -> bool {
+        false
+    }
+}
 pub struct Session {
     address: String,
     connection: zbus::blocking::Connection,
@@ -33,10 +44,8 @@ pub struct Session {
 }
 impl Session {
     pub fn start(root: &Path) -> io::Result<Self> {
-        fs::create_dir(root.join("bin"))?;
-        std::os::unix::fs::symlink(env::current_exe()?, root.join("bin/loginctl"))?;
         let mut bus = Process(
-            Command::new("/run/current-system/sw/bin/dbus-daemon")
+            Command::new("dbus-daemon")
                 .args(["--session", "--nofork", "--print-address=1"])
                 .arg(format!(
                     "--address=unix:path={}",
@@ -53,6 +62,8 @@ impl Session {
             .map_err(io::Error::other)?
             .name("org.freedesktop.login1")
             .map_err(io::Error::other)?
+            .serve_at("/org/freedesktop/login1/session/fixture", LoginSession)
+            .map_err(io::Error::other)?
             .serve_at("/org/freedesktop/login1", LoginManager)
             .map_err(io::Error::other)?
             .build()
@@ -63,19 +74,6 @@ impl Session {
             _bus: bus,
         })
     }
-}
-pub fn loginctl() -> io::Result<()> {
-    assert!(
-        env::args().skip(1).collect::<Vec<_>>()
-            == [
-                "show-session",
-                "fixture",
-                "--property=LockedHint",
-                "--property=Active",
-            ],
-    );
-    println!("LockedHint=no\nActive=yes");
-    Ok(())
 }
 impl Session {
     pub fn configure(&self, command: &mut Command, root: &Path) {

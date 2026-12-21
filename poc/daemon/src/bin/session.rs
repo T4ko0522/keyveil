@@ -46,56 +46,22 @@ fn isolated(binary: &Path, root: &Path) -> Command {
         .stderr(Stdio::null());
     c
 }
-fn login_state(state: &str) -> io::Result<&'static str> {
-    match state.trim() {
-        "unlocked" => Ok("Active=yes\nLockedHint=no\n"),
-        "locked" => Ok("Active=yes\nLockedHint=yes\n"),
-        "inactive" => Ok("Active=no\nLockedHint=no\n"),
-        _ => Err(io::ErrorKind::InvalidData.into()),
-    }
-}
-fn fixture(name: &str) -> io::Result<()> {
+fn notification_fixture() -> io::Result<()> {
     let root = PathBuf::from(env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
-    match name {
-        "loginctl" => {
-            let args = env::args().skip(1).collect::<Vec<_>>();
-            if args
-                != [
-                    "show-session",
-                    "fixture",
-                    "--property=LockedHint",
-                    "--property=Active",
-                ]
-            {
-                return Err(io::ErrorKind::InvalidInput.into());
-            }
-            print!(
-                "{}",
-                login_state(&fs::read_to_string(root.join("session-state"))?)?
-            );
-        }
-        "journalctl" => fs::write(
-            root.join("journal-args"),
-            env::args().skip(1).collect::<Vec<_>>().join("\n"),
-        )?,
-        "keyveil" => {
-            use std::io::{Read, Write};
-            if env::args().skip(1).collect::<Vec<_>>() != ["notify"] {
-                return Err(io::ErrorKind::InvalidInput.into());
-            }
-            let append = |name| -> io::Result<()> {
-                let mut f = fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(root.join(name))?;
-                f.write_all(format!("{}\n", std::process::id()).as_bytes())
-            };
-            append("notification-starts")?;
-            io::stdin().read_to_end(&mut Vec::new())?;
-            append("notification-ends")?;
-        }
-        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    use std::io::{Read, Write};
+    if env::args().skip(1).collect::<Vec<_>>() != ["notify"] {
+        return Err(io::ErrorKind::InvalidInput.into());
     }
+    let append = |name| -> io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(root.join(name))?;
+        f.write_all(format!("{}\n", std::process::id()).as_bytes())
+    };
+    append("notification-starts")?;
+    io::stdin().read_to_end(&mut Vec::new())?;
+    append("notification-ends")?;
     Ok(())
 }
 fn state(root: &Path, value: &str) -> io::Result<()> {
@@ -131,13 +97,29 @@ impl LoginManager {
             .unwrap()
     }
 }
+struct LoginSession(PathBuf);
+#[zbus::interface(name = "org.freedesktop.login1.Session")]
+impl LoginSession {
+    #[zbus(property)]
+    fn active(&self) -> zbus::fdo::Result<bool> {
+        let state = fs::read_to_string(self.0.join("session-state"))
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        Ok(state.trim() != "inactive")
+    }
+    #[zbus(property)]
+    fn locked_hint(&self) -> zbus::fdo::Result<bool> {
+        let state = fs::read_to_string(self.0.join("session-state"))
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        Ok(state.trim() != "unlocked")
+    }
+}
 struct Bus {
     _process: Process,
     connection: zbus::blocking::Connection,
     address: String,
 }
 impl Bus {
-    fn start() -> io::Result<Self> {
+    fn start(root: &Path) -> io::Result<Self> {
         let mut child = Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--print-address=1"])
             .stdout(Stdio::piped())
@@ -149,6 +131,11 @@ impl Bus {
         let connection = zbus::blocking::connection::Builder::address(address.as_str())
             .map_err(io::Error::other)?
             .name("org.freedesktop.login1")
+            .map_err(io::Error::other)?
+            .serve_at(
+                "/org/freedesktop/login1/session/fixture",
+                LoginSession(root.to_path_buf()),
+            )
             .map_err(io::Error::other)?
             .serve_at("/org/freedesktop/login1", LoginManager)
             .map_err(io::Error::other)?
@@ -209,10 +196,8 @@ fn probe(daemon: &Path, cli: &Path, measure: bool) -> io::Result<()> {
             waiting.display()
         ),
     )?;
-    fs::copy(&executable, root.join("loginctl"))?;
-    fs::copy(&executable, root.join("journalctl"))?;
     state(&root, "unlocked")?;
-    let bus = Bus::start()?;
+    let bus = Bus::start(&root)?;
     let mut child = Process(
         isolated(&root.join("bin/keyveild"), &root)
             .env("DBUS_SYSTEM_BUS_ADDRESS", &bus.address)
@@ -233,7 +218,7 @@ fn probe(daemon: &Path, cli: &Path, measure: bool) -> io::Result<()> {
         measurements::run(child.0.id(), &root, &socket, &bus)?;
         return measurements::live(&root.join("bin/keyveild"), &root);
     }
-    // Binding precedes the initial loginctl response. Retry only rejected fixture requests.
+    // Binding precedes the initial logind response. Retry only rejected fixture requests.
     let mut client = Client::connect(&socket)?;
     loop {
         let event = client.send(&Request::Request {
@@ -279,12 +264,16 @@ fn probe(daemon: &Path, cli: &Path, measure: bool) -> io::Result<()> {
     fs::write(&config_path, original)?;
     bus.locked(true)?;
     bus.locked(false)?;
-    subscriber
-        .shutdown_handle()?
-        .set_read_timeout(Some(Duration::from_secs(3)))?;
+    let subscription = subscriber.shutdown_handle()?;
+    let deadline = Instant::now() + Duration::from_secs(3);
     let mut locked = false;
     let mut revoked = false;
     for _ in 0..8 {
+        // StatusClient clears its initial timeout after every successful frame.
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(io::ErrorKind::TimedOut)?;
+        subscription.set_read_timeout(Some(remaining))?;
         match subscriber.read()?.state {
             keyveil_daemon::State::Locked => locked = true,
             keyveil_daemon::State::Revoked if locked => {
@@ -295,6 +284,7 @@ fn probe(daemon: &Path, cli: &Path, measure: bool) -> io::Result<()> {
         }
     }
     assert!(locked && revoked);
+    drop(subscription);
     drop(subscriber);
     wait_for(
         &mut client,
@@ -336,7 +326,7 @@ fn probe(daemon: &Path, cli: &Path, measure: bool) -> io::Result<()> {
         })?,
         Event::Rejected
     );
-    // Poll for over one former polling interval to verify sleep cannot be cleared by loginctl.
+    // Poll for over one former polling interval to verify sleep cannot be cleared by the active session snapshot.
     for _ in 0..25 {
         assert_eq!(
             client.send(&Request::Poll)?,
@@ -427,25 +417,56 @@ fn probe(daemon: &Path, cli: &Path, measure: bool) -> io::Result<()> {
     state(&root, "inactive")?;
     wait_for(&mut client, Event::Revoked { id: "new".into() })?;
     println!("inactive_revokes=true");
-    let mut logs = Process(isolated(cli, &root).args(["logs", "--follow"]).spawn()?);
-    let start = Instant::now();
+    assert_eq!(
+        client.send(&Request::Release { id: "new".into() })?,
+        Event::Idle
+    );
+    drop(client);
+    let doctor = isolated(cli, &root)
+        .env("DBUS_SYSTEM_BUS_ADDRESS", &bus.address)
+        .args(["doctor", "--json"])
+        .stdout(Stdio::piped())
+        .output()?;
+    assert_eq!(doctor.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&doctor.stdout)?;
+    assert_eq!(report["daemon"], "locked");
+    assert_eq!(report["logind"], "locked_or_inactive");
+    assert_eq!(report["touch.waiting_file"], "available");
+    println!("doctor_detects_inactive_session=true");
+    let mut client = Client::connect(&socket)?;
+    state(&root, "unlocked")?;
+    let started = Instant::now();
     loop {
-        if let Some(status) = logs.0.try_wait()? {
-            if !status.success() {
-                return Err(io::Error::other("logs fixture failed"));
-            }
+        if client.send(&Request::Request {
+            id: "lost-bus".into(),
+            kind: Kind::Interaction,
+            deadline_ms: now() + 10000,
+        })? == (Event::Granted {
+            id: "lost-bus".into(),
+        }) {
             break;
         }
-        if start.elapsed() > Duration::from_secs(5) {
+        if started.elapsed() > Duration::from_secs(4) {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(25));
     }
+    drop(bus);
+    wait_for(
+        &mut client,
+        Event::Revoked {
+            id: "lost-bus".into(),
+        },
+    )?;
     assert_eq!(
-        fs::read_to_string(root.join("journal-args"))?,
-        "--user\n--unit=keyveild.service\n--no-pager\n--follow"
+        Client::connect(&socket)?.send(&Request::Request {
+            id: "missing-logind".into(),
+            kind: Kind::Interaction,
+            deadline_ms: now() + 10000,
+        })?,
+        Event::Rejected
     );
-    println!("logs_follow_fixture_args=true");
+    println!("lost_logind_revokes=true missing_logind_rejects=true");
     drop(client);
     child.0.kill()?;
     child.0.wait()?;
@@ -496,8 +517,8 @@ fn main() -> io::Result<()> {
                 .map(|n| n.to_string_lossy().into_owned())
         })
         .unwrap_or_default();
-    if name == "loginctl" || name == "journalctl" || name == "keyveil" {
-        return fixture(&name);
+    if name == "keyveil" {
+        return notification_fixture();
     }
     let args = env::args_os().skip(1).collect::<Vec<_>>();
     if args.len() != 2 && !(args.len() == 3 && args[2] == "--measure") {
@@ -510,24 +531,4 @@ fn main() -> io::Result<()> {
         &fs::canonicalize(&args[1])?,
         args.len() == 3,
     )
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn fixture_distinguishes_lock_and_inactive() {
-        assert_eq!(
-            login_state("unlocked").unwrap(),
-            "Active=yes\nLockedHint=no\n"
-        );
-        assert_eq!(
-            login_state("locked").unwrap(),
-            "Active=yes\nLockedHint=yes\n"
-        );
-        assert_eq!(
-            login_state("inactive").unwrap(),
-            "Active=no\nLockedHint=no\n"
-        );
-        assert!(login_state("unknown").is_err());
-    }
 }

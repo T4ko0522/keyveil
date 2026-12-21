@@ -91,7 +91,7 @@ pub(super) fn run(pid: u32, root: &Path, socket: &Path, bus: &Bus) -> io::Result
     }
     durations.sort_by(f64::total_cmp);
     println!(
-        "lock_samples=30 min_ms={:.3} median_ms={:.3} p95_ms={:.3} max_ms={:.3} observer_poll_ms=1 loginctl_fixture=unlocked",
+        "lock_samples=30 min_ms={:.3} median_ms={:.3} p95_ms={:.3} max_ms={:.3} observer_poll_ms=1 logind_fixture=unlocked",
         durations[0],
         (durations[14] + durations[15]) / 2.,
         durations[28],
@@ -112,16 +112,12 @@ pub(super) fn live(daemon: &Path, root: &Path) -> io::Result<()> {
         live_root.join("keyveil/config.toml"),
         "[logging]\nlevel='off'\n",
     )?;
-    let mut child = Process(
-        isolated(daemon, &live_root)
-            .env("XDG_SESSION_ID", session)
-            .env("PATH", "/run/current-system/sw/bin")
-            .env(
-                "DBUS_SYSTEM_BUS_ADDRESS",
-                "unix:path=/run/dbus/system_bus_socket",
-            )
-            .spawn()?,
-    );
+    let mut command = isolated(daemon, &live_root);
+    command.env("XDG_SESSION_ID", session);
+    if let Some(address) = env::var_os("DBUS_SYSTEM_BUS_ADDRESS") {
+        command.env("DBUS_SYSTEM_BUS_ADDRESS", address);
+    }
+    let mut child = Process(command.spawn()?);
     let socket = live_root.join("keyveil/daemon.sock");
     let start = Instant::now();
     while !socket.exists() {

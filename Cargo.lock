@@ -466,10 +466,14 @@ dependencies = [
 name = "keyveil-daemon"
 version = "0.1.0"
 dependencies = [
+ "async-io",
+ "futures-lite",
+ "getrandom",
  "keyveil-core",
  "libc",
  "serde",
  "serde_json",
+ "uuid",
  "zbus",
 ]
 

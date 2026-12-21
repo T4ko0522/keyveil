@@ -7,5 +7,9 @@ edition = "2024"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
-keyveil-core = { path = "../core" }
+keyveil-core = { path = "../core", features = ["zbus"] }
 zbus = "5.13.2"
+async-io = "2"
+futures-lite = "2"
+getrandom = { version = "0.4", features = ["std"] }
+uuid = "1"

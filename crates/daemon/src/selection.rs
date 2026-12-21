@@ -53,9 +53,7 @@ pub struct SelectionNotification {
 
 impl SelectionNotification {
     pub fn new(channel: [u8; 4]) -> std::io::Result<Self> {
-        let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?
-            .trim()
-            .to_owned();
+        let id = crate::new_request_id()?;
         Ok(Self {
             selection: Selection::new(channel),
             id,

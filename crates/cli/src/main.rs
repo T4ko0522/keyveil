@@ -60,24 +60,19 @@ fn run() -> io::Result<u8> {
         return Ok(0);
     }
     if cmd == "focus" && rest.is_empty() {
-        let root = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
-        let mut client = keyveil_daemon::Client::connect(
-            &std::path::PathBuf::from(root).join("keyveil/daemon.sock"),
-        )?;
+        let mut client = keyveil_daemon::Client::connect(&keyveil_daemon::socket_path()?)?;
         return match client.send(&keyveil_daemon::Command::Focus)? {
             keyveil_daemon::Event::Focused => Ok(0),
             _ => Ok(1),
         };
     }
     if cmd == "reload" && rest.is_empty() {
-        let root = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
-        status::reload(&std::path::PathBuf::from(root).join("keyveil/daemon.sock"))?;
+        status::reload(&keyveil_daemon::socket_path()?)?;
         return Ok(0);
     }
     if cmd == "status" {
-        let root = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
         status::show(
-            &std::path::PathBuf::from(root).join("keyveil/daemon.sock"),
+            &keyveil_daemon::socket_path()?,
             rest,
             &mut io::stdout().lock(),
         )?;
@@ -110,9 +105,7 @@ fn run() -> io::Result<u8> {
             let inv = Invocation::parse(rest, env::current_dir()?)
                 .map_err(|_| io::ErrorKind::InvalidInput)?;
             let identity = identify_current(&inv);
-            let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?
-                .trim()
-                .to_owned();
+            let id = keyveil_daemon::new_request_id()?;
             let start = Instant::now();
             let cache = config.agent_sudo.use_auth_cache;
             let mut row = Record::received(&id, now_ms() / 1000, &inv, identity, cache);

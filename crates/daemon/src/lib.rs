@@ -1,4 +1,5 @@
 //! Public display-lease protocol. No secret input or execution command is accepted.
+pub mod logind;
 pub mod selection;
 mod status;
 use serde::{Deserialize, Serialize};
@@ -7,8 +8,30 @@ use std::{
     collections::VecDeque,
     io::{self, BufRead, BufReader, Write},
     os::unix::net::UnixStream,
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+/// The daemon and its clients must never resolve a socket in a caller's working tree.
+pub fn runtime_dir() -> io::Result<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .map(|root| root.join("keyveil"))
+        .ok_or_else(|| io::Error::other("absolute XDG_RUNTIME_DIR required"))
+}
+
+pub fn socket_path() -> io::Result<PathBuf> {
+    Ok(runtime_dir()?.join("daemon.sock"))
+}
+
+/// Allocate a request identifier without requiring a mounted procfs UUID endpoint.
+pub fn new_request_id() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)?;
+    Ok(uuid::Builder::from_random_bytes(bytes)
+        .into_uuid()
+        .to_string())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {

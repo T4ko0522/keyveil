@@ -90,13 +90,14 @@ impl SudoGuard {
 impl Drop for SudoGuard {
     fn drop(&mut self) {
         use std::{
-            process::{Command, Stdio},
+            process::Stdio,
             thread::sleep,
             time::{Duration, Instant},
         };
         self.cleanup(
             |unit| {
-                let Ok(mut child) = Command::new("/run/current-system/sw/bin/systemctl")
+                let Ok(mut child) = keyveil_core::host::Program::Systemctl
+                    .command()
                     .args(["--user", "stop", unit])
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
@@ -159,6 +160,15 @@ mod tests {
             kind,
             deadline_ms: 100,
         }
+    }
+    #[test]
+    fn generated_ids_are_distinct_and_accepted_by_the_permit_guard() {
+        let first = keyveil_daemon::new_request_id().unwrap();
+        let second = keyveil_daemon::new_request_id().unwrap();
+        assert_ne!(first, second);
+        assert!(valid_uuid(&first) && valid_uuid(&second));
+        assert_eq!(first.as_bytes()[14], b'4');
+        assert!(matches!(first.as_bytes()[19], b'8' | b'9' | b'a' | b'b'));
     }
     #[test]
     fn permit_is_private_created_once_and_removed_before_stop() {

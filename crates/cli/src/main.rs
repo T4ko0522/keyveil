@@ -1,6 +1,8 @@
 mod comparison;
+mod diagnostics;
 mod display;
 mod execution;
+mod export;
 mod history;
 mod session;
 mod status;
@@ -24,6 +26,14 @@ fn now_ms() -> u64 {
 fn request_id() -> String {
     format!("{}-{}", now_ms(), std::process::id())
 }
+fn journal_command(follow: bool) -> Command {
+    let mut cmd = keyveil_core::host::Program::Journalctl.command();
+    cmd.args(["--user", "--unit=keyveild.service", "--no-pager"]);
+    if follow {
+        cmd.arg("--follow");
+    }
+    cmd
+}
 fn run() -> io::Result<u8> {
     let args = env::args_os()
         .skip(1)
@@ -44,11 +54,17 @@ fn run() -> io::Result<u8> {
         keyveil_agent::claude_hook::run();
         return Ok(0);
     }
+    if cmd == "export"
+        && let [kind] = rest
+    {
+        export::write(kind, &mut io::stdout().lock())?;
+        return Ok(0);
+    }
+    if matches!(cmd.as_str(), "doctor" | "integrations") {
+        return diagnostics::run(cmd, rest);
+    }
     if cmd == "logs" && (rest.is_empty() || rest == ["--follow"]) {
-        let status = Command::new("journalctl")
-            .args(["--user", "--unit=keyveild.service", "--no-pager"])
-            .args(rest)
-            .status()?;
+        let status = journal_command(!rest.is_empty()).status()?;
         return Ok(status.code().unwrap_or(1) as u8);
     }
     if cmd == "preview" {
@@ -130,16 +146,32 @@ fn run() -> io::Result<u8> {
         _ => Err(io::ErrorKind::InvalidInput.into()),
     }
 }
+
+#[test]
+fn journal_uses_the_configured_binary_and_only_the_daemon_unit() {
+    for follow in [false, true] {
+        let cmd = journal_command(follow);
+        assert_eq!(
+            cmd.get_program(),
+            keyveil_core::host::Program::Journalctl.path()
+        );
+        let mut expected = vec!["--user", "--unit=keyveild.service", "--no-pager"];
+        if follow {
+            expected.push("--follow");
+        }
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), expected);
+    }
+}
 fn main() -> ExitCode {
     match run() {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             let msg = match (japanese(), e.kind()) {
                 (true, io::ErrorKind::InvalidInput) => {
-                    "引数を確認してください。keyveil sudo --impact 説明 -- /絶対パス [引数…] | history | preview | focus | config check | reload | status [--watch] [--json] | logs [--follow]"
+                    "引数を確認してください。keyveil sudo --impact 説明 -- /絶対パス [引数…] | history | preview | focus | config check | reload | status [--watch] [--json] | logs [--follow] | doctor [--json] | integrations [--json] | export git-signing|systemd"
                 }
                 (false, io::ErrorKind::InvalidInput) => {
-                    "Usage: keyveil sudo --impact TEXT -- /absolute/path [args…] | history | preview | focus | config check | reload | status [--watch] [--json] | logs [--follow]"
+                    "Usage: keyveil sudo --impact TEXT -- /absolute/path [args…] | history | preview | focus | config check | reload | status [--watch] [--json] | logs [--follow] | doctor [--json] | integrations [--json] | export git-signing|systemd"
                 }
                 (true, _) => "Keyveil の設定または入出力を確認してください。",
                 _ => "Check Keyveil configuration and I/O.",

@@ -2,7 +2,7 @@
 
 - [x] Git HTTPS と一般の sudo の AskPass を個別に有効化する。
 - [ ] [Polkit と systemd Password Agent の PoC](../poc/p16-desktop-agents/summary.md) で実 Authority の権限とシステム全体の要求への応答を確認する。
-- [ ] 各経路で取消、期限、切断、画面ロック、復旧を検証する。
+- [x] Git ・ sudo AskPass で取消、期限、切断、画面ロック、復旧を隔離検証する。
 
 ## 状態連携と操作支援
 
@@ -64,3 +64,11 @@ cargo install --locked --path crates/credentials --bins
 [Waybar のモジュール](../../integrations/waybar/config.json) と [Quickshell のパネル](../../integrations/quickshell/shell.qml) は PATH にある `keyveil status --watch` を使う。CLI が終了したら 1 秒後に再接続する。
 
 隔離 Sway での確認には `poc/target/debug/notifications --bars` に順に Keyveil CLI、sway-unwrapped の sway、waybar、qs、grim、dbus-daemon の実行ファイルを指定する。模擬ソケットで初回と再接続時の購読要求を確認し、待機中から要求中への画面変化と再接続後の待機表示を比較する。
+
+## AskPass の隔離検証
+
+[P10 の隔離手順](../poc/p10-secret-input/implementation.md) で対象を `keyveil-git-askpass` と `keyveil-sudo-askpass` に替え、各バイナリを直接起動した。
+
+- `--askpass --clipboard` で入力、折りたたみ、模擬 logind のロックによる破棄と次の要求への応答を確認した。
+- `--askpass --clipboard --lifecycle` で入力後の Esc と 120 秒の期限切れを確認した。どちらも終了コード 1 で標準出力は空、次の要求では新しい入力だけを返した。
+- `keyveil-credentials` の `response_disconnect` で表示待ち中の応答先切断を確認した。

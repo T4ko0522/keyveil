@@ -223,6 +223,8 @@ pub(super) fn exercise(
         CopyCut,
         Replace,
         Collapse,
+        Escape,
+        Expire,
         Revoke,
         Next,
     }
@@ -233,13 +235,19 @@ pub(super) fn exercise(
             .stderr(Stdio::piped());
     }
     let mut missed_click = false;
-    for round in [
-        Round::CopyCut,
-        Round::Replace,
-        Round::Collapse,
-        Round::Revoke,
-        Round::Next,
-    ] {
+    let lifecycle = env::args().nth(4).as_deref() == Some("--lifecycle");
+    let rounds = if lifecycle {
+        &[Round::Escape, Round::Expire, Round::Next][..]
+    } else {
+        &[
+            Round::CopyCut,
+            Round::Replace,
+            Round::Collapse,
+            Round::Revoke,
+            Round::Next,
+        ][..]
+    };
+    for &round in rounds {
         if !stationary {
             move_to(50, 500);
         }
@@ -325,7 +333,7 @@ pub(super) fn exercise(
                 key(48, false);
                 Some(b"b".as_slice())
             }
-            Round::Revoke => None,
+            Round::Revoke | Round::Escape | Round::Expire => None,
             Round::Next => {
                 key(48, false);
                 Some(b"b".as_slice())
@@ -334,7 +342,18 @@ pub(super) fn exercise(
         if expected.is_some() {
             key(28, false);
         } else {
-            session.revoke();
+            match round {
+                Round::Escape => key(1, false),
+                Round::Expire => {
+                    let started = Instant::now();
+                    while dialog.0.try_wait().unwrap().is_none() {
+                        assert!(started.elapsed() < Duration::from_secs(125));
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    assert!(started.elapsed() >= Duration::from_secs(110));
+                }
+                _ => session.revoke(),
+            }
         }
         let status = await_value(|| dialog.0.try_wait().unwrap());
         if let Some(reader) = reader {

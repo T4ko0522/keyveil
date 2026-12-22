@@ -1,5 +1,7 @@
 //! Real mako on a private bus and headless sway-unwrapped with Xwayland disabled.
 //! No inherited desktop sockets. The compositor uses a private process group.
+#[path = "bars.rs"]
+mod bars;
 use super::*;
 use std::os::unix::{fs::FileTypeExt, process::CommandExt};
 struct Compositor(Process);
@@ -147,8 +149,8 @@ fn capture(grim: &Path, root: &Path, address: &str, display: &Path) -> io::Resul
     )?;
     Ok(output.stdout)
 }
-pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
-    let [daemon, sway, mako, makoctl, grim, bus_binary] = paths else {
+pub(super) fn probe(paths: &[PathBuf], bars: bool) -> io::Result<()> {
+    let [program, sway, first, second, grim, bus_binary] = paths else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
     let stamp = SystemTime::now()
@@ -162,9 +164,6 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
     directory(&root.0)?;
     directory(&root.0.join("keyveil"))?;
     directory(&root.0.join("bin"))?;
-    let executable = env::current_exe()?;
-    fs::copy(daemon, root.0.join("bin/keyveild"))?;
-    fs::copy(&executable, root.0.join("bin/keyveil"))?;
     fs::write(
         root.0.join("sway.conf"),
         "xwayland disable\noutput * mode 800x600\noutput * bg #132435 solid_color\ndefault_border none\n",
@@ -229,6 +228,12 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
             })
             .map(|entry| entry.path()))
     })?;
+    if bars {
+        return bars::probe(&root.0, address, &display, program, first, second, grim);
+    }
+    let (daemon, mako, makoctl) = (program, first, second);
+    fs::copy(daemon, root.0.join("bin/keyveild"))?;
+    fs::copy(env::current_exe()?, root.0.join("bin/keyveil"))?;
     let mako = Process(
         command(mako, &root.0, address, Some(&display))
             .args(["--config", root.0.join("mako.conf").to_str().unwrap()])

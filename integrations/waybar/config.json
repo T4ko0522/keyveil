@@ -1,0 +1,7 @@
+{
+  "modules-center": ["custom/keyveil"],
+  "custom/keyveil": {
+    "exec": "keyveil status --watch",
+    "restart-interval": 1
+  }
+}

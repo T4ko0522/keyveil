@@ -267,16 +267,19 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     let args = env::args_os().skip(1).collect::<Vec<_>>();
-    if args.first().is_some_and(|arg| arg == "--real") {
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--real" || arg == "--bars")
+    {
         let paths = args[1..]
             .iter()
             .map(fs::canonicalize)
             .collect::<io::Result<Vec<_>>>()?;
-        return real::probe(&paths);
+        return real::probe(&paths, args[0] == "--bars");
     }
     if args.len() != 1 {
         return Err(io::Error::other(
-            "usage: notifications [--real] keyveild [sway mako makoctl grim dbus-daemon]",
+            "usage: notifications keyveild | --real keyveild sway mako makoctl grim dbus-daemon | --bars keyveil sway waybar qs grim dbus-daemon",
         ));
     }
     probe(&fs::canonicalize(&args[0])?)

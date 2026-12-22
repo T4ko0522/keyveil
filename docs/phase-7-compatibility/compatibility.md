@@ -47,3 +47,20 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 配布版の Claude フックは同じパッケージの CLI を直接呼ぶ。ソースの設定をそのまま使う場合だけ、CLI を PATH から解決する。
 
 開発シェルは検証用に dbus-daemon、systemd-analyze、xkbcli、unshare を提供する。隔離画面での検証には、対象に応じて Sway、foot、grim、wl-clipboard、Niri、Xvfb などを別途用意する。
+
+## 追加候補の経路別評価
+
+以下は実装と一次資料による評価で、追加環境での実測ではない。現在の接続検出は `crates/core/src/usb.rs` の Yubico VID `1050` に限定される。待機通知は指定ファイルの開閉を監視する。[P07](../poc/p07-touch/summary.md) で確認した FIDO 選択要求は試験プログラム自身が発行したもの。
+
+| 対象 | 既存経路との関係と次の確認 |
+| --- | --- |
+| WebAuthn | [libfido2 の touch API](https://developers.yubico.com/libfido2/Manuals/fido_dev_get_touch_status.html) は自身が開始した選択要求を観測する。ブラウザの待機通知を得る接続点は未実装。ブラウザ由来の要求と終了を別途検証する |
+| 他社製キー | VID による接続・抜き忘れ検出の対象外。標準 Pinentry ・ SSH AskPass を使うアプリなら入力経路の候補になるが、機種ごとの動作とタッチ検出は未検証 |
+| PIV | [PIN ・タッチの方針](https://docs.yubico.com/yesdk/users-manual/application-piv/pin-touch-policies.html)はキーとスロットに依存する。PIV 用アダプターは未実装。利用アプリが SSH AskPass を呼ぶ構成ではその入力を候補にできる。PIN 入力とタッチ待機の通知を個別に検証する |
+| PKCS#11 | [C_Login](https://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/os/pkcs11-base-v2.40-os.html) の PIN は呼び出しアプリが渡す。Keyveil は PKCS#11 モジュールを提供していない。アプリの入力方法と、トークン自身に入力する protected authentication path の扱いを先に確認する |
+| age | [age-plugin-yubikey](https://github.com/str4d/age-plugin-yubikey#agent-support) は復号用エージェントを使用しない。GnuPG Pinentry への接続を前提にできない。age クライアントとプラグインの入力要求・取消に接続する PoC が必要 |
+| VPN | [OpenVPN の management-query-passwords](https://openvpn.net/community-docs/community-articles/openvpn-2-6-manual/) は管理チャネルへ入力を要求する。既存 AskPass の指定だけで接続できると判断しない。VPN クライアントを選び、その管理チャネルまたはデスクトップ用エージェントとの接続を検証する |
+| KeePassXC | [データベースのキー認証](https://keepassxc.org/docs/KeePassXC_UserGuide#_database_settings)はアプリが扱う。Keyveil に専用連携はない。データベース解除、SSH エージェント、ブラウザ連携を分けて入力の担当とタッチ待機の接続点を確認する |
+| OTP | [Yubico OTP](https://developers.yubico.com/OTP/OTPs_Explained.html) など方式を特定してから評価する。Keyveil に OTP の生成・検証・専用要求経路はない。既存入力欄に渡す場合も、要求元が OTP を求めることと取消・期限の扱いを確認する |
+
+実機の追加なしで進められる次の段階は、選んだアプリの模擬要求による入力契約の確認。機種への対応や WebAuthn の検出を完了とするには、対象機器・認証元を明記した実測が必要。

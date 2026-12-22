@@ -119,6 +119,9 @@ fn probe(daemon: &Path) -> io::Result<()> {
     let executable = env::current_exe()?;
     fs::copy(daemon, root.0.join("bin/keyveild"))?;
     fs::copy(&executable, root.0.join("bin/keyveil"))?;
+    for name in ["canberra-gtk-play", "spd-say"] {
+        fs::hard_link(root.0.join("bin/keyveil"), root.0.join("bin").join(name))?;
+    }
     let waiting = root.0.join("private-waiting-marker");
     fs::write(&waiting, "")?;
     let config = root.0.join("keyveil/config.toml");
@@ -128,7 +131,7 @@ fn probe(daemon: &Path) -> io::Result<()> {
     );
     fs::write(
         &config,
-        format!("{base}\n[notifications]\nwaiting_after_seconds=1\n"),
+        format!("{base}\n[notifications]\nwaiting_after_seconds=1\nsound=true\nspeech=true\n"),
     )?;
     let mut bus = Process(
         Command::new("dbus-daemon")
@@ -202,6 +205,7 @@ fn probe(daemon: &Path) -> io::Result<()> {
     thread::sleep(Duration::from_millis(100));
     let held = fs::File::open(&waiting)?;
     wait_event(&events, Notification::Shown(1))?;
+    assert_eq!(fs::read_to_string(root.0.join("cues"))?, "sound\nspeech\n");
     drop(held);
     wait_event(&events, Notification::Closed(1))?;
     println!(
@@ -209,6 +213,10 @@ fn probe(daemon: &Path) -> io::Result<()> {
     );
     let held = fs::File::open(&waiting)?;
     wait_event(&events, Notification::Shown(2))?;
+    assert_eq!(
+        fs::read_to_string(root.0.join("cues"))?,
+        "sound\nspeech\nsound\nspeech\n"
+    );
     fs::write(&config, &base)?;
     assert_eq!(
         Client::connect(&socket)?.send(&Request::Reload)?,
@@ -252,6 +260,34 @@ fn main() -> io::Result<()> {
     let name = env::args_os()
         .next()
         .and_then(|p| PathBuf::from(p).file_name().map(|s| s.to_owned()));
+    if let Some(binary @ ("canberra-gtk-play" | "spd-say")) =
+        name.as_deref().and_then(|s| s.to_str())
+    {
+        let args = env::args().skip(1).collect::<Vec<_>>();
+        let cue = if binary == "spd-say" {
+            assert_eq!(
+                args,
+                [
+                    "--application-name",
+                    "Keyveil",
+                    "--",
+                    "Waiting for a YubiKey touch"
+                ]
+            );
+            "speech"
+        } else {
+            assert_eq!(args, ["--id", "message-new-instant"]);
+            "sound"
+        };
+        let root = PathBuf::from(env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
+        return writeln!(
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(root.join("cues"))?,
+            "{cue}"
+        );
+    }
     if name.as_deref() == Some(std::ffi::OsStr::new("keyveil")) {
         assert_eq!(env::args().skip(1).collect::<Vec<_>>(), ["notify"]);
         let root = PathBuf::from(env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);

@@ -84,3 +84,9 @@ Wayland layer-shell の Overlay 層で `ExclusiveZone::Ignore` を指定し、�
 本体とプレビューの `share/licenses/keyveil/fonts/` から両書体と [Rune の Inter、IBM Plex Mono](../../nix/font-licenses/) のライセンスを参照できる。
 
 [キー着脱 #34](https://github.com/T4ko0522/keyveil/issues/34) を実装。要求中は Yubico の USB デバイス数を 250 ms ごとに比較し、増減を 1.5 秒表示する。初回・監視復帰時・非表示中の抑制をテストした。同じ観測間隔内の同数の入れ替えは検出できない。
+
+## コンポジターのキーバインド
+
+隔離検証は `poc/target/debug/wayland target/debug/keyveil-ssh-askpass --hyprland --shortcut` と、`--hyprland` を `--niri` に替えた呼び出しを使う。Hyprland は KWin の仮想出力と仮想キーボード、Niri は Xvfb と xdotool を必要とする。Niri の追加ライブラリ探索先は [既存の隔離手順](../poc/p02-layer-shell/implementation.md)に従う。`TMPDIR=/dev/shm` は Nix シェルに入った後の実行環境に指定する。
+
+専用の F12 バインドから実 CLI を起動し、要求なしは終了コード 1、表示中は 0 とキーボードの enter、模擬スリープ中は 1 を確認する。実機のキーバインド設定と物理入力は対象外。

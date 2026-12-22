@@ -122,6 +122,68 @@ hl.config({
         assert!(app().stdout(Stdio::inherit()).status().unwrap().success());
         return;
     }
+    if mode.as_deref() == Some("--shortcut") {
+        let (conn, kb) = keyboard::keyboard(&display, root);
+        let askpass = app();
+        let live = keyboard::focus::Fixture::start(root, &askpass, &client, true);
+        let marker = root.join("focus-result");
+        let cli = preview.parent().unwrap().join("keyveil");
+        let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\"'\"'"));
+        let command = format!(
+            "{} --focus-result {} {}",
+            quote(&env::current_exe().unwrap()),
+            quote(&cli),
+            quote(&marker)
+        );
+        let lua = format!(
+            "hl.bind('F12', hl.dsp.exec_cmd({}))",
+            serde_json::to_string(&command).unwrap()
+        );
+        assert_eq!(shell.ctl(&["eval", &lua]).trim(), "ok");
+        let press = |expected: i32| {
+            let _ = fs::remove_file(&marker);
+            kb.key(100, 88, 1);
+            kb.key(101, 88, 0);
+            conn.roundtrip().unwrap();
+            assert_eq!(
+                await_value(|| fs::read_to_string(&marker).ok()),
+                expected.to_string()
+            );
+        };
+        press(1);
+        let mut dialog = Process(
+            app()
+                .arg("Fixture")
+                .env("WAYLAND_DEBUG", "client")
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let err = dialog.0.stderr.take().unwrap();
+        thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                if line.contains("set_keyboard_interactivity(2)") {
+                    let _ = tx.send(false);
+                }
+                if line.contains("wl_keyboard") && line.contains(".enter(") {
+                    let _ = tx.send(true);
+                }
+            }
+        });
+        assert!(!rx.recv_timeout(Duration::from_secs(3)).unwrap());
+        assert!(!rx.recv_timeout(Duration::from_secs(3)).unwrap());
+        thread::sleep(Duration::from_millis(400));
+        assert!(rx.try_recv().is_err());
+        press(0);
+        assert!(rx.recv_timeout(Duration::from_secs(3)).unwrap());
+        live.revoke();
+        assert_eq!(await_value(|| dialog.0.try_wait().unwrap()).code(), Some(1));
+        press(1);
+        live.verify_return(&client);
+        println!("shortcut_idle_rejected=true shortcut_focused=true shortcut_locked_rejected=true");
+        return;
+    }
     let trace = click::Trace::default();
     let mut term = Process(
         client(Path::new("foot"))

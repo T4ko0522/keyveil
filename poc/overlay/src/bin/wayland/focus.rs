@@ -3,7 +3,7 @@ use super::*;
 use keyveil_daemon::{State, StatusClient};
 use keyveil_daemon_poc::fixture::Session;
 
-pub(super) struct Fixture {
+pub(crate) struct Fixture {
     _daemon: Process,
     session: Session,
     cli: PathBuf,

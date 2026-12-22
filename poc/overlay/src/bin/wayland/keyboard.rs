@@ -41,7 +41,7 @@ pub(super) fn keyboard(socket: &Path, root: &Path) -> (Connection, Keyboard) {
 #[path = "clipboard.rs"]
 mod clipboard;
 #[path = "focus.rs"]
-mod focus;
+pub(super) mod focus;
 enum Lease {
     Mock(mpsc::Sender<()>, thread::JoinHandle<()>),
     Daemon(focus::Fixture),

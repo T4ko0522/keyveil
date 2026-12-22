@@ -89,6 +89,16 @@ fn region(line: &str) -> Option<[i32; 4]> {
         .ok()
 }
 fn main() {
+    if env::args().nth(1).as_deref() == Some("--focus-result") {
+        let code = Command::new(env::args_os().nth(2).unwrap())
+            .arg("focus")
+            .status()
+            .unwrap()
+            .code()
+            .unwrap();
+        fs::write(env::args_os().nth(3).unwrap(), code.to_string()).unwrap();
+        return;
+    }
     if env::args().nth(1).as_deref() == Some("--idle") {
         thread::sleep(Duration::from_secs(90));
         return;

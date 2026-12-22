@@ -94,13 +94,16 @@ impl Agent {
 fn private_bus_registration_conflict_and_cookie_cancellation() {
     let root = tempfile::tempdir().unwrap();
     let mut bus = Bus(Command::new("dbus-daemon")
-        .args(["--session", "--nofork", "--print-address=1"])
+        .args([
+            "--config-file=../../crates/daemon/tests/private-session.conf",
+            "--nofork",
+            "--print-address=1",
+        ])
         .arg(format!(
             "--address=unix:path={}",
             root.path().join("bus").display()
         ))
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
         .spawn()
         .unwrap());
     let mut address = String::new();
@@ -108,6 +111,10 @@ fn private_bus_registration_conflict_and_cookie_cancellation() {
         .read_line(&mut address)
         .unwrap();
     let address = address.trim();
+    assert!(
+        !address.is_empty(),
+        "private dbus-daemon returned no address"
+    );
     let pending = Arc::new(Mutex::new(Pending::default()));
     let server = zbus::blocking::connection::Builder::address(address)
         .unwrap()

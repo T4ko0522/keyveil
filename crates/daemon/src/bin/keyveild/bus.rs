@@ -81,7 +81,11 @@ mod tests {
             }
         }
         let mut bus = Bus(Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
+            .args([
+                "--config-file=tests/private-session.conf",
+                "--nofork",
+                "--print-address=1",
+            ])
             .stdout(Stdio::piped())
             .spawn()
             .unwrap());

@@ -1,3 +1,5 @@
+#[path = "keyveild/bus.rs"]
+mod bus;
 #[path = "keyveild/control.rs"]
 mod control;
 #[path = "keyveild/reminders.rs"]
@@ -155,6 +157,7 @@ fn main() -> io::Result<()> {
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
     let manager = Arc::new(Mutex::new(Manager::default()));
     session::start(manager.clone());
+    bus::start(manager.clone());
     {
         let runtime = runtime.clone();
         let manager = manager.clone();

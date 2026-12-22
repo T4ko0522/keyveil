@@ -54,3 +54,7 @@ cargo install --locked --path crates/credentials --bins
 `compositor.config` は環境から判定した接続先の種類を示す。複数指定は `ambiguous`、不正な指定は `invalid`、未指定は `unset`。これらの場合、出力と配列の取得にコンポジター固有の IPC を使わない。実際の接続可否はこの項目では判定しない。
 
 両方とも `--json` で項目名と状態の一覧を返す。`doctor` は設定、指定されたフォント、デーモン、logind のセッション、Wayland の layer shell のどれかが利用できない場合に終了コード 1 を返す。その他の項目は参考情報で、`integrations` は未設定でも 0 を返す。不正な引数はどちらも 2。
+
+## セッション D-Bus
+
+`keyveild` はバス名とインターフェース名 `org.keyveil.Status1`、オブジェクト `/org/keyveil/Status1` の読み取り専用プロパティ `Snapshot` に [CLI と同じ JSON](../phase-3-daemon/daemon.md#状態購読と設定) を返す。`PropertiesChanged` を購読し、初回とサービスの所有者が変わったときに現在値を読み直す。要求の操作はできない。

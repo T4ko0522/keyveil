@@ -15,3 +15,5 @@ Home Manager でサービスと Git ・ sudo の設定の全 8 通りを評価�
 - [Phase 3 状態購読・抜き忘れ通知・設定管理](../phase-3-daemon/daemon.md#追加の実装計画)
 - [Phase 4 AI Sudo ・実行前プレビュー・履歴集計](../phase-4-agent-sudo/agent-sudo.md#追加の実装計画)
 - [Phase 6 デスクトップ連携と診断](desktop.md#状態連携と操作支援)
+
+隔離したセッション D-Bus で初回取得、変更通知、再接続、書き込みと操作の拒否を確認した。次はバー連携とショートカットを検証する。

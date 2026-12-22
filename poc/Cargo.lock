@@ -462,6 +462,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyveil-desktop-poc"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "tempfile",
+ "zbus",
+]
+
+[[package]]
 name = "keyveil-history"
 version = "0.1.0"
 dependencies = [

@@ -123,14 +123,17 @@ pub(super) fn notifications(
         if locked {
             waiting = false;
         }
-        output.update(tracker.update(
-            Inputs {
-                waiting,
-                locked,
-                key_connected: connected,
-            },
-            Instant::now(),
-        ));
+        output.update_configured(
+            tracker.update(
+                Inputs {
+                    waiting,
+                    locked,
+                    key_connected: connected,
+                },
+                Instant::now(),
+            ),
+            config,
+        );
         if notification.update(waiting, &executable).is_err() {
             waiting = false;
         }

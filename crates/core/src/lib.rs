@@ -290,9 +290,41 @@ mod theme_tests {
     }
 }
 
-#[derive(Default, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notifications {
+    pub desktop: bool,
+    pub sound: bool,
+    pub speech: bool,
     pub waiting_after_seconds: Option<std::num::NonZeroU32>,
     pub key_left_after_seconds: Option<std::num::NonZeroU32>,
+}
+
+#[cfg(test)]
+mod notification_output_tests {
+    use super::*;
+    #[test]
+    fn notification_outputs_are_independently_configurable() {
+        let defaults = Config::default().notifications;
+        assert!(defaults.desktop);
+        assert!(!defaults.sound);
+        assert!(!defaults.speech);
+        let config: Config =
+            toml::from_str("[notifications]\ndesktop=false\nsound=true\nspeech=true").unwrap();
+        assert!(!config.notifications.desktop);
+        assert!(config.notifications.sound);
+        assert!(config.notifications.speech);
+    }
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            desktop: true,
+            sound: false,
+            speech: false,
+            waiting_after_seconds: None,
+            key_left_after_seconds: None,
+        }
+    }
 }

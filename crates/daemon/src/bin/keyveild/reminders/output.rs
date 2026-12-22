@@ -1,4 +1,5 @@
 use super::State;
+use keyveil_core::Notifications;
 use std::{
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
@@ -7,6 +8,7 @@ use std::{
 #[derive(Default)]
 struct Pending {
     state: State,
+    config: Notifications,
     stopped: bool,
 }
 pub struct Output {
@@ -15,20 +17,30 @@ pub struct Output {
 impl Default for Output {
     fn default() -> Self {
         let mut desktop = Desktop::new(keyveil_core::japanese());
-        Self::spawn(move |state| desktop.update(state))
+        Self::spawn_configured(move |state, config| desktop.update(state, config))
     }
 }
 impl Output {
+    #[cfg(test)]
     fn spawn(mut send: impl FnMut(State) -> bool + Send + 'static) -> Self {
+        Self::spawn_configured(move |state, _| send(state))
+    }
+    fn spawn_configured(
+        mut send: impl FnMut(State, Notifications) -> bool + Send + 'static,
+    ) -> Self {
         let shared = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
         let worker = shared.clone();
         std::thread::spawn(move || {
             let mut previous = State::default();
+            let mut previous_config = Notifications::default();
             let mut retry_at: Option<Instant> = None;
             loop {
                 let (lock, wake) = &*worker;
                 let mut pending = lock.lock().unwrap();
-                while pending.state == previous && (!pending.stopped || retry_at.is_some()) {
+                while pending.state == previous
+                    && pending.config == previous_config
+                    && (!pending.stopped || retry_at.is_some())
+                {
                     if let Some(deadline) = retry_at {
                         let remaining = deadline.saturating_duration_since(Instant::now());
                         if remaining.is_zero() {
@@ -40,15 +52,17 @@ impl Output {
                     }
                 }
                 let state = pending.state;
+                let config = pending.config;
                 let stopped = pending.stopped;
                 drop(pending);
-                let delivered = send(state);
+                let delivered = send(state, config);
                 retry_at = if delivered {
                     None
                 } else {
                     Some(Instant::now() + Duration::from_secs(1))
                 };
                 previous = state;
+                previous_config = config;
                 if stopped && delivered {
                     break;
                 }
@@ -56,9 +70,15 @@ impl Output {
         });
         Self { shared }
     }
+    #[cfg(test)]
     pub fn update(&self, state: State) {
+        self.update_configured(state, Notifications::default());
+    }
+    pub fn update_configured(&self, state: State, config: Notifications) {
         let (lock, wake) = &*self.shared;
-        lock.lock().unwrap().state = state;
+        let mut pending = lock.lock().unwrap();
+        pending.state = state;
+        pending.config = config;
         wake.notify_one();
     }
 }
@@ -108,6 +128,7 @@ impl Delivery {
 struct Desktop {
     sink: Bus,
     delivery: Delivery,
+    cues: Cues,
 }
 impl Desktop {
     fn new(japanese: bool) -> Self {
@@ -117,10 +138,19 @@ impl Desktop {
                 japanese,
             },
             delivery: Delivery::default(),
+            cues: Cues::default(),
         }
     }
-    fn update(&mut self, state: State) -> bool {
-        self.delivery.update(state, &mut self.sink)
+    fn update(&mut self, state: State, config: Notifications) -> bool {
+        self.cues.update(state, config, run);
+        self.delivery.update(
+            if config.desktop {
+                state
+            } else {
+                State::default()
+            },
+            &mut self.sink,
+        )
     }
 }
 struct Bus {
@@ -147,14 +177,9 @@ impl Bus {
 }
 impl NotificationSink for Bus {
     fn notify(&mut self, index: usize) -> Option<u32> {
-        let body = match (index, self.japanese) {
-            (0, true) => "YubiKey のタッチを待っています",
-            (1, true) => "YubiKey が接続されたままです",
-            (0, false) => "Waiting for a YubiKey touch",
-            _ => "A YubiKey is still connected",
-        };
+        let body = message(index, self.japanese);
         let result: zbus::Result<u32> = self.proxy().and_then(|proxy| {
-            let hints = std::collections::HashMap::<&str, zbus::zvariant::Value<'_>>::new();
+            let hints = std::collections::HashMap::from([("suppress-sound", zbus::zvariant::Value::Bool(true))]);
             proxy.call(
                 "Notify",
                 &(
@@ -185,10 +210,136 @@ impl NotificationSink for Bus {
     }
 }
 
+fn message(index: usize, japanese: bool) -> &'static str {
+    match (index, japanese) {
+        (0, true) => "YubiKey のタッチを待っています",
+        (1, true) => "YubiKey が接続されたままです",
+        (0, false) => "Waiting for a YubiKey touch",
+        _ => "A YubiKey is still connected",
+    }
+}
+#[derive(Default)]
+struct Cues {
+    active: [[bool; 2]; 2],
+}
+impl Cues {
+    fn update(&mut self, state: State, config: Notifications, mut emit: impl FnMut(&str, &[&str])) {
+        for (index, active) in [state.waiting_reminder, state.key_left_reminder]
+            .into_iter()
+            .enumerate()
+        {
+            for (channel, enabled) in [config.sound, config.speech].into_iter().enumerate() {
+                let active = active && enabled;
+                if active && !self.active[index][channel] {
+                    if channel == 0 {
+                        emit("canberra-gtk-play", &["--id", "message-new-instant"]);
+                    } else {
+                        emit(
+                            "spd-say",
+                            &[
+                                "--application-name",
+                                "Keyveil",
+                                "--",
+                                message(index, keyveil_core::japanese()),
+                            ],
+                        );
+                    }
+                }
+                self.active[index][channel] = active;
+            }
+        }
+    }
+}
+fn run(program: &str, args: &[&str]) {
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{sync::mpsc, time::Duration};
+    #[test]
+    fn audio_outputs_are_independent_and_only_emit_fixed_messages_on_activation() {
+        let mut cues = Cues::default();
+        let mut sent = Vec::new();
+        let mut emit = |program: &str, args: &[&str]| {
+            sent.push((
+                program.to_owned(),
+                args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            ))
+        };
+        let state = State {
+            waiting_reminder: true,
+            key_left_reminder: false,
+        };
+        cues.update(state, Notifications::default(), &mut emit);
+        let mut config = Notifications {
+            desktop: false,
+            sound: true,
+            speech: false,
+            ..Notifications::default()
+        };
+        cues.update(state, config, &mut emit);
+        cues.update(state, config, &mut emit);
+        config.speech = true;
+        cues.update(state, config, &mut emit);
+        cues.update(State::default(), config, &mut emit);
+        drop(emit);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(
+            sent[0],
+            (
+                "canberra-gtk-play".into(),
+                vec!["--id".into(), "message-new-instant".into()]
+            )
+        );
+        assert_eq!(sent[1].0, "spd-say");
+        assert_eq!(
+            sent[1].1.last().unwrap(),
+            message(0, keyveil_core::japanese())
+        );
+        cues.update(state, Notifications::default(), |_, _| {
+            panic!("disabled output")
+        });
+    }
+    #[test]
+    fn reload_reaches_output_without_a_state_change() {
+        let (sent, received) = mpsc::channel();
+        let output = Output::spawn_configured(move |state, config| {
+            sent.send((state, config)).unwrap();
+            true
+        });
+        let config = Notifications {
+            desktop: false,
+            ..Notifications::default()
+        };
+        output.update_configured(State::default(), config);
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(1)).unwrap(),
+            (State::default(), config)
+        );
+    }
     #[test]
     fn failed_notifications_and_cancellations_are_retried() {
         let mut delivery = Delivery::default();

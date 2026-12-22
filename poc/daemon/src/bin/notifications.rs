@@ -63,7 +63,14 @@ impl Server {
                 0
             )
         );
-        assert!(actions.is_empty() && hints.is_empty());
+        assert!(actions.is_empty());
+        assert_eq!(hints.len(), 1);
+        assert_eq!(
+            hints
+                .get("suppress-sound")
+                .and_then(|v| bool::try_from(v).ok()),
+            Some(true)
+        );
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         self.events.send(Notification::Shown(id)).unwrap();
         id

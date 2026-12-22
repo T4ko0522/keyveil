@@ -179,7 +179,10 @@ impl NotificationSink for Bus {
     fn notify(&mut self, index: usize) -> Option<u32> {
         let body = message(index, self.japanese);
         let result: zbus::Result<u32> = self.proxy().and_then(|proxy| {
-            let hints = std::collections::HashMap::from([("suppress-sound", zbus::zvariant::Value::Bool(true))]);
+            let hints = std::collections::HashMap::from([(
+                "suppress-sound",
+                zbus::zvariant::Value::Bool(true),
+            )]);
             proxy.call(
                 "Notify",
                 &(

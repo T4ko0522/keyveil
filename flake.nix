@@ -110,6 +110,7 @@
         {
           default = package.override { programs = hostPrograms pkgs // nixosPrograms; };
           linux = package.override { programs = hostPrograms pkgs; };
+          appimage = pkgs.callPackage ./nix/appimage.nix { fontPaths = fonts pkgs; };
           preview = package.override { preview = true; };
         }
       );

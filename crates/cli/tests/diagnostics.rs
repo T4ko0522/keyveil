@@ -316,3 +316,38 @@ fn portable_unit_passes_systemd_verification() {
             .success()
     );
 }
+
+#[test]
+fn appimage_exports_only_persistent_links_to_the_same_image() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("Keyveil.AppImage");
+    fs::copy("/bin/sh", &image).unwrap();
+    for (kind, binary) in [("systemd", "keyveild"), ("git-signing", "keyveil-gpg")] {
+        let helper = dir.path().join(binary);
+        let export = || {
+            Command::new(env!("CARGO_BIN_EXE_keyveil"))
+                .env("KEYVEIL_APPIMAGE", &image)
+                .args(["export", kind])
+                .output()
+                .unwrap()
+        };
+        symlink("/bin/sh", &helper).unwrap();
+        assert!(!export().status.success());
+        fs::remove_file(&helper).unwrap();
+        symlink(&image, &helper).unwrap();
+        let output = export();
+        if kind == "systemd" {
+            assert!(
+                String::from_utf8_lossy(&output.stdout)
+                    .contains("Environment=APPIMAGE_EXTRACT_AND_RUN=1\n")
+            );
+        }
+        assert!(output.status.success());
+        assert!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .contains(helper.to_str().unwrap())
+        );
+    }
+}

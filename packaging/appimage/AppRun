@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+name=${ARGV0##*/}
+case "$name" in
+    keyveild|keyveil-gpg|keyveil-pinentry|keyveil-ssh|keyveil-ssh-askpass|keyveil-git-askpass|keyveil-sudo-askpass) ;;
+    *) name=keyveil ;;
+esac
+export KEYVEIL_APPIMAGE="$APPIMAGE"
+export KEYVEIL_FONT="${KEYVEIL_FONT:-$APPDIR/usr/share/fonts/IBMPlexSansJP-Regular.ttf}"
+export KEYVEIL_CODE_FONT="${KEYVEIL_CODE_FONT:-$APPDIR/usr/share/fonts/OpenMono-Regular.ttf}"
+exec "$APPDIR/usr/bin/$name" "$@"

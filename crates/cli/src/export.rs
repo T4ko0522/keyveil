@@ -14,7 +14,18 @@ pub(super) fn write(kind: &str, out: &mut impl Write) -> io::Result<()> {
         "systemd" => "keyveild",
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
-    let path = env::current_exe()?.with_file_name(binary);
+    // The executable inside an AppImage disappears when the runtime unmounts it.
+    let appimage = env::var_os("KEYVEIL_APPIMAGE");
+    let path = if let Some(image) = &appimage {
+        let image = std::path::PathBuf::from(image).canonicalize()?;
+        let link = image.with_file_name(binary);
+        if !link.is_symlink() || link.canonicalize()? != image {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        link
+    } else {
+        env::current_exe()?.with_file_name(binary)
+    };
     let metadata = path.metadata()?;
     if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -31,6 +42,11 @@ pub(super) fn write(kind: &str, out: &mut impl Write) -> io::Result<()> {
         let (before, after) = UNIT
             .split_once("\nExecStart=keyveild\n")
             .ok_or(io::ErrorKind::InvalidData)?;
-        write!(out, "{before}\nExecStart=\"{name}\"\n{after}")
+        writeln!(out, "{before}")?;
+        if appimage.is_some() {
+            // NoNewPrivileges prevents the FUSE helper from mounting the image.
+            writeln!(out, "Environment=APPIMAGE_EXTRACT_AND_RUN=1")?;
+        }
+        write!(out, "ExecStart=\"{name}\"\n{after}")
     }
 }

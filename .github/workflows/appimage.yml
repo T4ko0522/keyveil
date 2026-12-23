@@ -1,0 +1,31 @@
+name: AppImage
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-nix
+        with:
+          cache: 'off'
+      - name: Build Linux binaries on Debian 12
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src rust:bookworm \
+            cargo build --locked --release -j 2 --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials
+      - name: Package and test the AppImage
+        run: |
+          nix run .#appimage -- target/release
+          sha256sum -c Keyveil-x86_64.AppImage.sha256
+          rustc --edition 2024 --test poc/daemon/tests/appimage.rs -o "$RUNNER_TEMP/test-image"
+          KEYVEIL_TEST_IMAGE="$PWD/Keyveil-x86_64.AppImage" "$RUNNER_TEMP/test-image" --ignored
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Keyveil-x86_64
+          path: Keyveil-x86_64.AppImage*
+          if-no-files-found: error

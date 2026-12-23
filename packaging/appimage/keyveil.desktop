@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Keyveil
+Exec=keyveil doctor
+Icon=keyveil
+Terminal=true
+Categories=Utility;

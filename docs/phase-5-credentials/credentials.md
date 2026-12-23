@@ -70,4 +70,12 @@ Niri 上で専用の keyveild と Rust の試験用呼び出し元を使い、Pi
 
 [GnuPG の OpenPGP 実装](https://github.com/gpg/gnupg/blob/master/scd/app-openpgp.c) はカードの残り回数を取得して説明文を生成するが、その表示文を解析しても Keyveil の契約に必要な対象と鮮度を独立に確定できない。説明文の数値や、別経路の `gpg --card-status` の結果は接続しない。
 
-次は、認証元から対象カードと PIN 種別を要求単位で受け取り、同じ要求の最新カウンターと照合する経路を確定する。実カードの取得と表示は未実装・未検証のまま維持する。
+供給元はカードを操作する scdaemon とし、同じ認証要求の gpg-agent を経由して Pinentry に渡す経路が必要になる。`get_remaining_tries` は OpenPGP の CHV Status Bytes（0x00C4）を読み、`build_enter_pin_prompt` は PIN 種別と残り回数を把握している。一方、[gpg-agent の Pinentry 呼び出し](https://github.com/gpg/gnupg/blob/master/agent/call-pinentry.c) の `SETKEYINFO` はキャッシュ識別用で、`GETPIN` に対象カード・ PIN 種別・取得時点を結び付けたカウンターは渡さない。現行の標準経路だけでは Keyveil の供給契約を満たせない。
+
+上流側との接続に必要な条件は以下とする。
+
+- カード選択と PIN 種別を確定した scdaemon が、その認証要求に対応する最新値を取得する。OpenPGP の通常 PIN と Admin PIN を区別する。
+- gpg-agent は同じ GETPIN に要求識別子、カード識別子、PIN 種別、残り回数を関連付けて渡す。取得後に別の検証が行われたり、対象が変わったりした値は失効させる。
+- 取消、再入力、RESET、切断後の値を再利用しない。未対応の供給元や照合不能な値は不明とする。
+
+標準コマンドだけの会話では、説明・ PIN ラベル・エラー・キー情報に数値や識別子が含まれても不明を維持する試験を追加した。実カードの取得と表示は未実装・未検証。再開には上記の構造化情報を運ぶ上流側の契約が必要で、Keyveil 単独の実装では完了できない。

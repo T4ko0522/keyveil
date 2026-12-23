@@ -45,6 +45,28 @@ fn each_getpin_needs_a_new_answer() {
 }
 
 #[test]
+fn card_metadata_and_retry_text_do_not_supply_a_verified_counter() {
+    let mut dialog = Dialog::default();
+    let mut out = Vec::new();
+    run(
+        &b"SETKEYINFO n/card-A\nSETDESC Serial%20number:%20card-A%0ARemaining%20attempts:%201\nSETPROMPT Admin%20PIN\nSETERROR PIN%20blocked%20(0%20attempts)\nGETPIN\nRESET\nSETDESC Remaining%20attempts:%202\nGETPIN\n"[..],
+        &mut out,
+        &mut dialog,
+        || None,
+    )
+    .unwrap();
+    assert_eq!(dialog.prompts.len(), 2);
+    assert!(
+        dialog
+            .prompts
+            .iter()
+            .all(|p| p.attempts == Attempts::Unknown)
+    );
+    assert!(dialog.blocked.is_empty());
+    assert!(!out.windows(2).any(|line| line == b"D "));
+}
+
+#[test]
 fn stop_before_input_and_never_carry_a_count_to_the_next_getpin() {
     let mut dialog = Dialog {
         answers: vec!["second".into(), "first".into()],

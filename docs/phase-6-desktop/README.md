@@ -2,7 +2,7 @@
 
 Home Manager に `inputs.keyveil.homeManagerModules.default` を読み込み、`services.keyveil.enable = true;` で常駐処理を有効にする。認証連携は [個別設定](desktop.md) から選ぶ。
 
-配布用 unit と Git 署名・ Pinentry ・ SSH の個別設定を Home Manager の評価で確認した。診断を実装し、[実機への適用](../adr/0002-host-integration.md) は保留した。
+desktop の第 403 世代で [Home Manager への移行](../adr/0002-host-integration.md) を確認した。署名指定を退避し、待機要求がない状態で一時サービスを停止した。共有ソケットの消失後に配布版を再起動し、単独稼働、待機 0 件、Git の署名先を確認した。移行後の実署名は未検証。
 
 Home Manager でサービスと Git ・ sudo の設定の全 8 通りを評価し、無効時に既存設定が維持されることも確認した。一時ソケットで両経路の表示待ち中に応答先が切断されると要求が終了し、表示拒否時に `git credential fill` が認証情報を返さないことを確認した。両方の AskPass について、[隔離 Sway での入力・取消・復旧](desktop.md#askpass-の隔離検証)を確認した。実機の認証元との連携は未検証。
 

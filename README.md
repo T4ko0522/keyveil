@@ -9,3 +9,44 @@ Keyveil は Linux の Wayland 環境で、sudo、GPG、SSH から委譲された
 連携は個別に有効にでき、セキュリティキーがなくても使えます。一般の sudo でパスワードを入力するには、[sudoAskpass を有効にして](docs/phase-6-desktop/desktop.md) `sudo -A` を使います。[実機での検証状況](docs/phase-6-desktop/README.md)も確認してください。
 
 [仕様書](keyveil-spec.md) · [開発状況](docs/implementation.md)
+
+## NixOS で Home Manager から導入する
+
+単独で Home Manager を使っている場合は、既存の `flake.nix` に次の入力を追加します。
+
+```nix
+inputs.keyveil.url = "github:T4ko0522/keyveil";
+```
+
+`outputs` の引数に `keyveil` を追加し（例：`outputs = { nixpkgs, home-manager, keyveil, ... }:`）、対象ユーザーの `homeManagerConfiguration` の `modules` に次の 2 項目を追加します。既存の `./home.nix` などは残してください。
+
+```nix
+modules = [
+  ./home.nix
+  keyveil.homeManagerModules.default
+  { services.keyveil.enable = true; }
+];
+```
+
+`home-manager switch` で適用し、Wayland セッションで `keyveil doctor` を実行します。この構成で本体と常駐サービスが有効になります。[認証連携](docs/phase-6-desktop/desktop.md#home-manager-の個別設定)は必要なものだけ有効にしてください。
+
+### バイナリキャッシュを利用する（任意）
+
+`x86_64-linux` の標準パッケージは、ビルド結果がキャッシュにあればダウンロードできます。`nix.t4ko.pet` の署名鍵を信頼する場合は、初回の `home-manager switch` の前に次の設定を NixOS のシステム構成に追加して反映してください。この鍵の信頼は Keyveil 以外のパッケージにも及びます。
+
+```nix
+{
+  nix.settings = {
+    extra-substituters = [ "https://nix.t4ko.pet" ];
+    extra-trusted-public-keys = [
+      "nix.t4ko.pet-1:0eRO18L1/5diWYWboKKPTejQGhGCHNITwELiUaX7Kps="
+    ];
+  };
+}
+```
+
+## ライセンス
+
+Copyright 2026 T4ko0522
+
+Keyveil 本体は [Apache License 2.0](LICENSE) で配布します。同梱のフォントやアイコンには、それぞれのライセンスが適用されます。

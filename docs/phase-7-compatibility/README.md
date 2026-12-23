@@ -14,3 +14,15 @@
 追加候補の[経路別評価](compatibility.md#追加候補の経路別評価)に着手し、実装と一次資料を照合した。資料調査では入力経路と不足する接続点を整理した。WebAuthn の外部要求検出、各アプリの動作は未検証。次は対象アプリを決めて要求・取消・切断を隔離検証する。
 
 パスワードのみの環境と YubiKey を使う環境を当面の検証対象とし、YubiKey の USB 検出を分離した。タッチ待ちの通知は機種を限定しない表現に変更し、日英の文言と接続状態の遷移を自動テストで確認した。[キーなしの入力・取消](../phase-2-overlay/overlay.md#キーのない環境での入力)と、隔離した常駐処理から通知・読み上げに渡す待機文言を確認した。分離後の YubiKey 5 による一連の実機操作は未検証。
+
+[導入プロンプト](../../install.md)で 5 ディストリビューションと Niri、Sway、Hyprland の事前準備を本体導入から分離した。認証先と診断項目を実装と照合し、生成設定の扱いをレビューした。
+
+NixOS Module の有効・無効と Home Manager の役割分担を評価した。[AppImage](compatibility.md#appimage-の作成) は Debian 12 で CLI と Pinentry の展開実行を確認。権限昇格禁止の環境で FUSE マウントが拒否されたため、常駐用 unit では展開実行を指定した。固定リンクの検証と systemd-analyze による unit の確認に成功。次は通常の FUSE 起動と実セッションでの常駐・認証を確認する。
+
+NixOS の[標準導入](../../prompts/distribution/nixos.md)を Home Manager 単独に変更した。README に最小構成を掲載した。構成評価 4 件でパッケージ選択、常駐設定、個別連携を確認した。実機には未適用。
+
+本体を Apache-2.0 とし、Nix と AppImage に本体と T3 Code のライセンスを追加した。Cargo 7 クレートと Nix 2 アーキテクチャのメタデータを確認し、テスト用 AppImage でライセンス原文との一致を確認した。
+
+`nix flake check` に配布パッケージ 4 種と Home Manager ・ NixOS の検証を追加した。両アーキテクチャで評価し、x86_64 でモジュール 4 件と関連テスト 7 件の成功を確認した。配布パッケージの一括ビルドは CI で実行する。
+
+[cf-edgeNix への公開](../../.github/workflows/publish-cache.yml)を main の CI 成功後と手動実行に限定した。actionlint、設定状況ごとの分岐、公開対象と `packages.x86_64-linux.default` のビルド定義の一致を確認した。初回公開は production の設定後に確認する。

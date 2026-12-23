@@ -357,6 +357,9 @@ mod tests {
         worker.set_nonblocking(true).unwrap();
         assert!(active(&mut worker, grant.path()));
         assert!(!active(&mut worker, &grant.path().join("missing")));
+        // A concurrent spawn can briefly retain a copy until exec. Match the sudo stop path.
+        let _duplicate = client.try_clone().unwrap();
+        client.shutdown(std::net::Shutdown::Both).unwrap();
         drop(client);
         assert!(!active(&mut worker, grant.path()));
     }

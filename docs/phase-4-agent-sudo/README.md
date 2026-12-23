@@ -50,3 +50,5 @@ Niri 実機で専用の空の実行時ディレクトリを指定し、daemon �
 desktop の sudo 用 U2F 設定を復元してビルドした。第 400 世代との PAM の内容差分は sudo のみ。適用時の認証がタイムアウトしたため、適用後のタッチ認証と終了判定の再検証は保留。
 
 [OpenCode の単独起動 #43](https://github.com/T4ko0522/keyveil/issues/43) を修正し、[実 CLI と模擬 API で DeepSeek の識別](../poc/p08-agent-identity/implementation.md#opencode-と-deepseek-の識別)を確認した。
+
+[CI の切断試験](https://github.com/T4ko0522/keyveil/actions/runs/51325621913)でクライアント破棄直後の終了判定が失敗した。端点の複製を残すと[同じ失敗 #45](https://github.com/T4ko0522/keyveil/issues/45)を再現した。CI で複製が残った原因は未確定。本体と同様に明示的に接続を終了する試験に変更し、対象 5 件が成功した。

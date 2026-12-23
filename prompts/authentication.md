@@ -46,7 +46,15 @@ Git 署名には Git も必要です。対象リポジトリで `git config --sh
 
 ### OpenPGP と SSH のタッチ待ち表示
 
-- OpenPGP は [yubikey-touch-detector](https://github.com/max-baz/yubikey-touch-detector#detecting-gpg-operations) のサービスまたはソケットが有効な環境で使えます。検出器は gpg-agent の通信を仲介する場合があるため、無断で導入・起動しないでください。Keyveil の `config.toml` の `[touch]` に `openpgp_detector = true` を設定し、`keyveil config check` の後に `keyveil reload` を実行してください。両コマンドの成功だけでは検出器への接続を確認できません。次に利用者がカードで署名・復号するときに表示と終了を確認してください。待機は推定のため、タッチ不要の処理でも表示されることがあります。
+YubiKey で OpenPGP 署名のたびにタッチを求める場合は、`ykman openpgp keys info sig` で[署名スロットのタッチ設定](https://docs.yubico.com/software/yubikey/tools/ykman/OpenPGP_Commands.html)を確認してください。この設定は Keyveil 以外からの署名にも適用されます。
+
+- Off または Cached なら、利用者の同意を得て `ykman openpgp keys set-touch sig on` を実行します。管理 PIN は利用者が端末に直接入力し、`ykman openpgp keys info sig` で On を確認してください。
+- On と Fixed はすでに毎回タッチが必要です。Cached-Fixed はタッチが 15 秒間有効で、毎回の要求には変更できません。いずれも設定を変えません。
+- 試験中だけ変更した場合は、終了後に元の設定に応じて `ykman openpgp keys set-touch sig off` または `ykman openpgp keys set-touch sig cached` を実行し、復元を確認してください。
+
+待機通知は次の手順で有効にします。
+
+- OpenPGP は [yubikey-touch-detector](https://github.com/max-baz/yubikey-touch-detector#detecting-gpg-operations) のサービスまたはソケットが有効な環境で使えます。検出器は gpg-agent や ssh-agent の通信を仲介する場合があるため、無断で導入・起動しないでください。Keyveil の `config.toml` の `[touch]` に `openpgp_detector = true` を設定し、`keyveil config check` の後に `keyveil reload` を実行してください。両コマンドの成功だけでは検出器への接続を確認できません。次に利用者がカードで署名・復号するときに表示と終了を確認してください。待機は推定のため、タッチ不要の処理でも表示されることがあります。
 - SSH は上表の AskPass 設定を使います。OpenSSH が端末に直接案内する場合や、署名を担当する ssh-agent に設定が渡っていない場合は表示されません。
 
 ### 一般の sudo の設定と確認

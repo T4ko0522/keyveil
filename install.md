@@ -48,6 +48,8 @@ OS 別の配布物と起動方法を確認してください。未提供なら�
 
 ## 5. 連携して検証する
 
+YubiKey で OpenPGP 署名のたびにタッチを求める場合は、[署名スロットの設定と待機通知](prompts/authentication.md#openpgp-と-ssh-のタッチ待ち表示)を確認してください。設定が Off または Cached なら、利用者の同意を得て On に変更してください。
+
 [認証の準備と連携](prompts/authentication.md#導入後の切り替え)に従い、選択した機能を一つずつ反映してください。一般の sudo を選んだ場合は、[タッチ待ち表示とパスワード入力の設定・確認](prompts/authentication.md#一般の-sudo-の設定と確認)まで進めてください。
 
 対象の端末と作業ディレクトリで `keyveil integrations` と `keyveil doctor` を実行してください。終了コードだけでは未設定の連携を見落とすため、選択した機能ごとに[診断結果](docs/phase-6-desktop/desktop.md#診断)と実際の表示・入力・取消の結果を分けて報告してください。失敗時は該当する変更を戻し、従来の経路が使えることを確認してください。

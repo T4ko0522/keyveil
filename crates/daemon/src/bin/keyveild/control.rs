@@ -6,6 +6,7 @@ pub(super) struct Runtime {
     pub level: Level,
     path: Option<PathBuf>,
     watch: Option<WaitingFile>,
+    openpgp: Option<openpgp::Detector>,
     revision: u64,
     notifications: Notifications,
 }
@@ -17,6 +18,11 @@ impl Runtime {
             self.watch = path.as_deref().map(WaitingFile::watch).transpose()?;
             self.path = path;
             self.revision = self.revision.wrapping_add(1);
+        }
+        if config.touch.openpgp_detector {
+            self.openpgp.get_or_insert_default();
+        } else {
+            self.openpgp = None;
         }
         self.level = config.logging.level;
         self.notifications = config.notifications;
@@ -63,6 +69,10 @@ pub(super) fn notifications(
 ) {
     use reminders::{Inputs, Output, Policy, ReminderTracker};
     let mut notification = Notification(None);
+    let mut card_notification = Notification(None);
+    let detector_socket = keyveil_daemon::runtime_dir()
+        .map(|dir| dir.with_file_name("yubikey-touch-detector.socket"))
+        .ok();
     let output = Output::default();
     let mut settings = Notifications::default();
     let mut tracker = ReminderTracker::new(Policy::default());
@@ -121,6 +131,10 @@ pub(super) fn notifications(
         if locked {
             waiting = false;
         }
+        let card_waiting = match (&mut runtime.lock().unwrap().openpgp, &detector_socket) {
+            (Some(detector), Some(path)) => detector.waiting(path, Instant::now(), locked),
+            _ => false,
+        };
         output.update_configured(
             tracker.update(
                 Inputs {
@@ -132,9 +146,10 @@ pub(super) fn notifications(
             ),
             config,
         );
-        if notification.update(waiting, &executable).is_err() {
+        if notification.update(waiting, &executable, &[]).is_err() {
             waiting = false;
         }
+        let _ = card_notification.update(card_waiting, &executable, &["--openpgp"]);
         std::thread::sleep(Duration::from_millis(50));
     }
 }

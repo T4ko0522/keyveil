@@ -1,4 +1,6 @@
 //! Notification probes on private D-Bus, optionally with an isolated headless compositor.
+#[path = "notifications/openpgp.rs"]
+mod openpgp;
 #[path = "notifications/real.rs"]
 mod real;
 use keyveil_daemon::{Client, Command as Request, Event, State, StatusClient};
@@ -246,6 +248,7 @@ fn probe(daemon: &Path) -> io::Result<()> {
         }
         thread::sleep(Duration::from_millis(25));
     }
+    openpgp::probe(&root.0, &config, &waiting, &socket)?;
     let daemon_pid = daemon.0.id();
     let bus_pid = bus.0.id();
     drop(daemon);
@@ -289,8 +292,14 @@ fn main() -> io::Result<()> {
         );
     }
     if name.as_deref() == Some(std::ffi::OsStr::new("keyveil")) {
+        if env::args().skip(1).collect::<Vec<_>>() == ["notify", "--openpgp"] {
+            return openpgp::helper();
+        }
         assert_eq!(env::args().skip(1).collect::<Vec<_>>(), ["notify"]);
         let root = PathBuf::from(env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
+        if root.join("helper.sock").exists() {
+            return openpgp::helper();
+        }
         writeln!(
             fs::OpenOptions::new()
                 .create(true)

@@ -50,7 +50,7 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | 常駐と表示権 | 同一ユーザーの Unix ソケットと絶対パスの `XDG_RUNTIME_DIR` を使う。デーモンに対象の `XDG_SESSION_ID` が渡らない場合、または system bus で logind の状態を取得できない場合は要求を拒否する |
 | 表示と入力 | Wayland、layer shell、libwayland-client、libxkbcommon、フォントが必要。出力の追従・全画面判定・配列表示はコンポジターの IPC を使う。全画面時に隠す設定では状態不明でも隠す。Fcitx5 の入力方式とデスクトップ通知はセッションバスを使う |
 | AI Sudo | 時刻付きの表示確認、systemd ユーザーマネージャー、cgroup v2、procfs、制御端末、sudo が必要。PAM とキー登録はホストで管理する。認証拒否の判別とログ閲覧には journal の参照権限も必要 |
-| タッチと装置 | 待機通知は設定したファイルと inotify、Yubico 製品の接続検出は USB の sysfs に依存する。機器の存在だけではタッチを確定しない |
+| タッチと装置 | sudo は待機ファイルと inotify、[OpenPGP](../phase-3-daemon/daemon.md#openpgp-のタッチ待機) は外部検出器、[SSH](../phase-5-credentials/credentials.md#ssh-のタッチ待機) は OpenSSH の AskPass 通知を使う。USB の sysfs で確認した Yubico 製品の接続だけではタッチを確定しない |
 | 署名・接続 | Git、GnuPG とエージェント、OpenSSH の実行環境と各設定を使う。Git のローカル指定はユーザー設定より優先される |
 | 実行元と差分 | procfs の祖先プロセスとハーネス別の設定・フックを参照する。`/nix/store` の照合は Nix ラッパーの識別に限る。識別できない場合は前回の引数を表示しない |
 
@@ -60,7 +60,7 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 ## 追加候補の経路別評価
 
-以下は実装と一次資料による評価で、追加環境での実測ではない。現在の接続検出は `crates/core/src/usb/yubikey.rs` の Yubico VID `1050` に限定される。待機通知は指定ファイルの開閉を監視する。[P07](../poc/p07-touch/summary.md) で確認した FIDO 選択要求は試験プログラム自身が発行したもの。
+以下は実装と一次資料による評価で、追加環境での実測ではない。現在の接続検出は `crates/core/src/usb/yubikey.rs` の Yubico VID `1050` に限定される。[P07](../poc/p07-touch/summary.md) で確認した FIDO 選択要求は試験プログラム自身が発行したもの。
 
 | 対象 | 既存経路との関係と次の確認 |
 | --- | --- |

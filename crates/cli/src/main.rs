@@ -96,8 +96,10 @@ fn run() -> io::Result<u8> {
     }
     let config = Config::load()?;
     if cmd == "notify" {
+        use display::TouchSource;
         let source = match rest {
-            [] => None,
+            [] => TouchSource::WaitingFile,
+            [flag] if flag == "--openpgp" => TouchSource::OpenPgp,
             [flag, id]
                 if flag == "--request-id"
                     && (1..=128).contains(&id.len())
@@ -105,7 +107,7 @@ fn run() -> io::Result<u8> {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) =>
             {
-                Some(id.clone())
+                TouchSource::Selection(id.clone())
             }
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };

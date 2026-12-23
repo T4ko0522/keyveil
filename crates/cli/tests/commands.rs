@@ -148,9 +148,83 @@ fn config_check_validates_without_daemon_or_history() {
             .unwrap()
     };
     assert!(check().status.success());
+    fs::write(dir.join("config.toml"), "[touch]\nopenpgp_detector=true").unwrap();
+    assert!(check().status.success());
+    fs::write(dir.join("config.toml"), "[touch]\nopenpgp_detector='yes'").unwrap();
+    assert_eq!(check().status.code(), Some(2));
     fs::write(dir.join("config.toml"), "unknown_key=true").unwrap();
     assert_eq!(check().status.code(), Some(2));
     assert!(!tmp.path().join(".local/state").exists());
+}
+
+#[test]
+fn openpgp_wait_withdraws_its_touch_request_on_eof() {
+    use keyveil_daemon::{Command as Request, Event, Kind, read_frame};
+    use std::{
+        io::{BufReader, Write},
+        os::unix::net::UnixListener,
+        process::Stdio,
+        time::Duration,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("keyveil")).unwrap();
+    let listener = UnixListener::bind(tmp.path().join("keyveil/daemon.sock")).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_keyveil"))
+        .env_clear()
+        .env("HOME", tmp.path())
+        .env("XDG_RUNTIME_DIR", tmp.path())
+        .args(["notify", "--openpgp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let start = std::time::Instant::now();
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(10)
+                    && child.try_wait().unwrap().is_none() =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("missing touch request: {error}");
+            }
+        }
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let request: Request = serde_json::from_slice(&read_frame(&mut reader).unwrap()).unwrap();
+    assert!(matches!(
+        request,
+        Request::Request {
+            kind: Kind::Touch,
+            ..
+        }
+    ));
+    drop(child.stdin.take());
+    loop {
+        writeln!(stream, "{}", serde_json::to_string(&Event::Queued).unwrap()).unwrap();
+        match read_frame(&mut reader) {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Ok(frame) if start.elapsed() < Duration::from_secs(10) => {
+                assert!(matches!(
+                    serde_json::from_slice(&frame).unwrap(),
+                    Request::Poll
+                ));
+            }
+            _ => panic!("queued notification was not withdrawn"),
+        }
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success() && output.stdout.is_empty());
 }
 
 #[test]

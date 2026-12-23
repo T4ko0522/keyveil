@@ -4,6 +4,10 @@
 
 `cargo test --manifest-path poc/Cargo.toml -p keyveil-daemon-poc` の 3 件も成功。試験用ファイルの inotify IN_OPEN と IN_CLOSE を Waiting/Ended として取得し、終了がタッチ確認にならないことを確認した。
 
+## OpenPGP の待機通知
+
+`nix develop -c cargo run --locked --offline --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin notifications -- target/debug/keyveild` で専用バスの実デーモンに模擬検出器を接続した。GPG 待機で通知子を起動し、終了・切断・設定無効化で標準入力が閉じた。U2F の開始だけでは起動せず、同時に開いた待機ファイルの通知は GPG 待機の終了後も続いた。通知子は Rust の試験用プロセスに置き換えた。
+
 ## 通常の sudo
 
 2026-12-19、通常の sudo の PAM 設定をリンク先まで確認し、pam_u2f.so が有効であることを確認した。既定の待機ファイルは root 所有の 0644 で、非特権の keyveild が起動を拒否した。[Issue #8](https://github.com/T4ko0522/keyveil/issues/8)

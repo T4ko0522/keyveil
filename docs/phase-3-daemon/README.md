@@ -1,5 +1,7 @@
 # Phase 3　常駐処理とタッチ通知
 
+[OpenPGP の待機通知](daemon.md#openpgp-のタッチ待機)を任意で有効にできる。[隔離試験](../poc/p07-touch/implementation.md#openpgp-の待機通知)で切断・設定変更と sudo の待機通知との共存を確認した。実カードと検出器の組み合わせは未検証。
+
 OpenPGP と SSH のタッチ待機用に表示権の種別を追加した。対話の対象テスト 5 件が通過。入力中は表示を維持し、送信後の処理中表示はタッチ待ちに、タッチ待ちは再入力に譲る。いずれも返却か切断を待って次を表示する。
 
 Unix ソケット、表示権管理、クライアント、systemd user service と Home Manager モジュールを実装した。[実装と制約](daemon.md)

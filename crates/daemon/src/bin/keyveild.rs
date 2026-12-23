@@ -2,6 +2,8 @@
 mod bus;
 #[path = "keyveild/control.rs"]
 mod control;
+#[path = "keyveild/openpgp.rs"]
+mod openpgp;
 #[path = "keyveild/reminders.rs"]
 mod reminders;
 #[path = "keyveild/session.rs"]
@@ -226,13 +228,19 @@ impl Notification {
             let _ = child.wait();
         }
     }
-    fn update(&mut self, waiting: bool, executable: &std::path::Path) -> io::Result<()> {
+    fn update(
+        &mut self,
+        waiting: bool,
+        executable: &std::path::Path,
+        args: &[&str],
+    ) -> io::Result<()> {
         if !waiting {
             self.stop();
         } else if self.0.is_none() {
             self.0 = Some(
                 Process::new(executable)
                     .arg("notify")
+                    .args(args)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -371,7 +379,7 @@ mod tests {
             .unwrap();
         let mut notification = Notification(Some(child));
         notification
-            .update(false, std::path::Path::new("unused"))
+            .update(false, std::path::Path::new("unused"), &[])
             .unwrap();
         assert!(notification.0.is_none());
     }

@@ -57,15 +57,32 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
     state.details = format!("{}\n{:?}", inv.impact.escape_debug(), inv.cwd);
     state
 }
-pub fn notification(theme: Theme, output: keyveil_core::Overlay, source: Option<String>) -> u8 {
+pub enum TouchSource {
+    WaitingFile,
+    OpenPgp,
+    Selection(String),
+}
+
+pub fn notification(theme: Theme, output: keyveil_core::Overlay, source: TouchSource) -> u8 {
     let mut state = OverlayState::new(Scene::Touch);
     state.theme = theme;
     state.japanese = japanese();
     let (tx, rx) = mpsc::channel();
-    let id = source.clone().unwrap_or_else(request_id);
+    let (id, kind) = match &source {
+        TouchSource::OpenPgp => {
+            state.heading = Some(if state.japanese {
+                "OpenPGP · タッチ待ちの可能性".into()
+            } else {
+                "OpenPGP · Touch may be required".into()
+            });
+            (request_id(), Kind::Touch)
+        }
+        TouchSource::WaitingFile => (request_id(), Kind::Notification),
+        TouchSource::Selection(id) => (id.clone(), Kind::Notification),
+    };
     thread::spawn(move || {
         let mut input = std::io::stdin().lock();
-        if let Some(id) = source {
+        if let TouchSource::Selection(id) = source {
             if touch::confirmed(input, &id) {
                 let _ = tx.send(keyveil_overlay::Event::TouchConfirmed);
                 return;
@@ -75,13 +92,13 @@ pub fn notification(theme: Theme, output: keyveil_core::Overlay, source: Option<
         }
         let _ = tx.send(keyveil_overlay::Event::Close);
     });
-    match show(id, state, output, Request::Notification(rx)).reason {
+    match show(id, state, output, Request::Notification(rx, kind)).reason {
         Some(Reason::User) => 0,
         _ => 1,
     }
 }
 pub enum Request {
-    Notification(mpsc::Receiver<keyveil_overlay::Event>),
+    Notification(mpsc::Receiver<keyveil_overlay::Event>, Kind),
     Sudo(Box<Execution>),
 }
 fn dismiss(
@@ -92,7 +109,7 @@ fn dismiss(
 ) -> bool {
     if closed && completed.is_none() {
         *completed = Some(match request {
-            Request::Notification(_) => Report::interrupted(Reason::User, true),
+            Request::Notification(..) => Report::interrupted(Reason::User, true),
             Request::Sudo(exec) => exec.stop(Reason::User),
         });
     }
@@ -112,10 +129,9 @@ pub fn show(
     let Ok(mut client) = Client::connect(&socket) else {
         return Report::interrupted(Reason::Unavailable, true);
     };
-    let kind = if matches!(request, Request::Notification(_)) {
-        Kind::Notification
-    } else {
-        Kind::AgentSudo
+    let kind = match &request {
+        Request::Notification(_, kind) => *kind,
+        Request::Sudo(_) => Kind::AgentSudo,
     };
     if let Request::Sudo(exec) = &request {
         let inv = exec.invocation();
@@ -132,7 +148,7 @@ pub fn show(
         if now_ms() >= deadline_ms {
             return Report::interrupted(Reason::Deadline, true);
         }
-        if let Request::Notification(rx) = &request
+        if let Request::Notification(rx, _) = &request
             && let Ok(event) = rx.try_recv()
         {
             if !matches!(event, keyveil_overlay::Event::TouchConfirmed) {
@@ -184,7 +200,7 @@ pub fn show(
                     Ok(Event::Focus { id: owner }) if owner == id => ui::focus(&handle),
                     _ => break Reason::LeaseLost,
                 }
-                if let Request::Notification(rx) = &request {
+                if let Request::Notification(rx, _) = &request {
                     if let Ok(event) = rx.try_recv() {
                         if matches!(event, keyveil_overlay::Event::TouchConfirmed) {
                             confirmed_at = Some(Instant::now());
@@ -314,7 +330,7 @@ pub fn show(
                 thread::sleep(Duration::from_millis(35));
             };
             let report = completed.unwrap_or_else(|| match &mut request {
-                Request::Notification(_) => Report::interrupted(reason, true),
+                Request::Notification(..) => Report::interrupted(reason, true),
                 Request::Sudo(exec) => exec.stop(reason),
             });
             handle.close();
@@ -445,7 +461,7 @@ mod dismissal_tests {
     #[test]
     fn closing_a_completed_request_keeps_its_result_while_animating() {
         let (_, rx) = mpsc::channel();
-        let mut request = Request::Notification(rx);
+        let mut request = Request::Notification(rx, Kind::Notification);
         let mut completed = Some(Report {
             result: keyveil_core::Outcome::Success,
             code: Some(0),

@@ -473,6 +473,7 @@ dependencies = [
  "getrandom",
  "keyveil-core",
  "libc",
+ "rustix",
  "serde",
  "serde_json",
  "uuid",

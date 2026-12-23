@@ -240,6 +240,7 @@ pub fn japanese() -> bool {
 #[serde(default, deny_unknown_fields)]
 pub struct Touch {
     pub waiting_file: Option<PathBuf>,
+    pub openpgp_detector: bool,
 }
 
 #[cfg(test)]

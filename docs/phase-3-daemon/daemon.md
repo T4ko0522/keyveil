@@ -14,6 +14,12 @@ logind の対象セッションで Lock、LockedHint、Active の変更を購読
 
 配布時に `systemd/keyveild.service` の起動先をパッケージ内の絶対パスに置換する。Home Manager はその unit をユーザー設定と graphical-session.target の起動対象に登録する。
 
+## OpenPGP のタッチ待機
+
+`[touch]` の `openpgp_detector = true` で [yubikey-touch-detector の Unix ソケット](https://github.com/max-baz/yubikey-touch-detector#notifierunix_socket)を購読する。既定は無効。接続先は `$XDG_RUNTIME_DIR/yubikey-touch-detector.socket` に固定し、同一 UID の相手から 5 バイト単位で読み取る。切断や不正なフレームで待機を破棄し、1 秒後に再接続を試す。
+
+`GPG_1` で `keyveil notify --openpgp` を起動し、`GPG_0`、ロック、設定の無効化、120 秒の期限で閉じる。U2F と HMAC のイベントは無視する。検出器はカード操作の保留から待機を推定するため、操作元やタッチ成功を断定せず、PIN 入力との関連付けも行わない。
+
 ## 状態購読と設定
 
 `keyveil status --watch --json` は初回と変更時に状態、要求種別、後続件数、経過ミリ秒（秒単位）を返す。購読接続は操作を受け付けない。未配信が 32 件を超えた購読は終了し、再接続時に現在値を返す。

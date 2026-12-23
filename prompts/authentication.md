@@ -44,6 +44,11 @@ Git 署名には Git も必要です。対象リポジトリで `git config --sh
 
 利用者の立ち会いで、選んだ機能の通常操作と、入力画面での Esc による取消を確認してください。署名は一時リポジトリ、接続は利用者が指定した検証先を使ってください。キャッシュで入力が省略されたら未確認とし、無断で消去しないでください。元に戻す場合は先に認証先の設定を復元して再読込し、元の経路で確認してから Keyveil を停止してください。
 
+### OpenPGP と SSH のタッチ待ち表示
+
+- OpenPGP は [yubikey-touch-detector](https://github.com/max-baz/yubikey-touch-detector#detecting-gpg-operations) のサービスまたはソケットが有効な環境で使えます。検出器は gpg-agent の通信を仲介する場合があるため、無断で導入・起動しないでください。Keyveil の `config.toml` の `[touch]` に `openpgp_detector = true` を設定し、`keyveil config check` の後に `keyveil reload` を実行してください。両コマンドの成功だけでは検出器への接続を確認できません。次に利用者がカードで署名・復号するときに表示と終了を確認してください。待機は推定のため、タッチ不要の処理でも表示されることがあります。
+- SSH は上表の AskPass 設定を使います。OpenSSH が端末に直接案内する場合や、署名を担当する ssh-agent に設定が渡っていない場合は表示されません。
+
 ### 一般の sudo の設定と確認
 
 #### YubiKey のタッチ待ち表示

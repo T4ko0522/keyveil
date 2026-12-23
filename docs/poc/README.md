@@ -12,7 +12,7 @@ P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は�
 | P04 | [表示完了と起動順序](p04-presentation/summary.md) | P0 | P02 | 部分検証 | [手順](p04-presentation/implementation.md) |
 | P05 | [sudo の実行と取消](p05-sudo-lifecycle/summary.md) | P0 | なし | 部分検証 | [手順](p05-sudo-lifecycle/implementation.md) |
 | P06 | [sudo 認証キャッシュ](p06-sudo-cache/summary.md) | P0 | P05 | 部分検証 | [手順](p06-sudo-cache/implementation.md) |
-| P07 | [YubiKey タッチ検出](p07-touch/summary.md) | P0 | なし | 部分検証 | [手順](p07-touch/implementation.md) |
+| P07 | [YubiKey タッチ検出](p07-touch/summary.md) | P0 | なし | 実機で sudo と OpenPGP ・ SSH 署名の待機表示を確認 | [手順](p07-touch/implementation.md) |
 | P08 | [エージェント識別](p08-agent-identity/summary.md) | P1 | なし | 実 CLI と模擬 API で部分検証 | [手順](p08-agent-identity/implementation.md) |
 | P09 | [Rune アニメーション](p09-animation/summary.md) | P1 | P02 | 伸縮中のクリック配送を確認 | [手順](p09-animation/implementation.md) |
 | P10 | [Rune 秘密入力](p10-secret-input/summary.md) | P1 | P01 | 隔離 Sway で失効とクリップボード・要求間の分離を確認 | [手順](p10-secret-input/implementation.md) |

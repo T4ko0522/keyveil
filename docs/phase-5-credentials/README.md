@@ -1,6 +1,6 @@
 # Phase 5　Pinentry と SSH
 
-[SSH のタッチ待機](credentials.md#ssh-のタッチ待機)を実装。模擬した OpenSSH の通知で鍵情報を含まない表示、待機列での終了、標準出力への応答がないことを確認した。実際のセキュリティキーを使った SSH 署名は未検証。
+[SSH のタッチ待機](credentials.md#ssh-のタッチ待機)を実装。[実機での SSH 署名](../poc/p07-touch/implementation.md#ssh-の待機通知)で待機表示とタッチ後の消去を確認した。模擬した OpenSSH の通知で鍵情報を含まない表示、待機列での終了、標準出力への応答がないことを確認した。
 
 実機の Niri 上で OpenPGP カードによる Git タグ署名と、SSH AskPass を使ったループバック接続に成功した。Pinentry と SSH AskPass の両方で、[認証元の切断後に表示待ちを取り消す修正](https://github.com/T4ko0522/keyveil/issues/37)を一時ソケットで検証した。実機での[ロックと応答先切断](credentials.md#実機のロックと応答先切断)も確認した。PIN の残り試行回数の取得は未接続。
 

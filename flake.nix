@@ -81,6 +81,7 @@
         };
     in
     {
+      nixosModules.default = import ./nix/nixos.nix { inherit self; };
       homeManagerModules.default =
         {
           config,

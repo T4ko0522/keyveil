@@ -1,5 +1,15 @@
 # Phase 2　Rune UI
 
+CPU 描画と Vulkan 描画の[表示中の負荷と提示間隔](../poc/p13-performance/implementation.md#表示中の負荷と提示間隔)を Niri 実機で比較。360 Hz のパネル開閉で CPU 使用率が増えるため [#50](https://github.com/T4ko0522/keyveil/issues/50) に記録した。
+
+[#49](https://github.com/T4ko0522/keyveil/issues/49) の Wayland レイヤーを CPU 描画に切り替え、[Niri で初回とコマンドの提示を再計測](../poc/p13-performance/implementation.md#wayland-レイヤーの-cpu-描画)。背面のフォーカスを維持し、終了後にレイヤーが消えた。隔離 Sway で全画面切替、入力領域の境界、秘密入力の再フォーカス、模擬ロック時の失効を確認。起動許可の検証は [#48](https://github.com/T4ko0522/keyveil/issues/48) のディレクトリ名だけを一時コピーで合わせ、古い許可の失効と検証用プロセスの単一起動を確認した。
+
+[#49](https://github.com/T4ko0522/keyveil/issues/49) の初回提示に 1 秒以上かかるケースを Niri で再現し、[パイプライン作成中の CPU 時間とページ待ちを計測](../poc/p13-performance/implementation.md#初回提示が-1-秒以上かかる場合)した。
+
+[初回のシェーダー準備 #49](https://github.com/T4ko0522/keyveil/issues/49) を短縮。主描画と文字描画のシェーダーを事前に最適化し、[Niri で起動と表示アニメーションを再計測](../poc/p13-performance/implementation.md#シェーダーの事前最適化)した。Vulkan で描画した画像 8 枚は変更前後で一致した。
+
+[GPU の二重初期化 #46](https://github.com/T4ko0522/keyveil/issues/46) を解消し、[Niri で再計測](../poc/p13-performance/implementation.md#二重初期化の修正後)。模擬 Agent 画面の表示中も背面のフォーカスを維持し、終了後にレイヤーが消えた。隔離 Sway では[試験ディレクトリ名の不一致 #48](https://github.com/T4ko0522/keyveil/issues/48) を一時コピーで合わせ、古い起動許可の失効と検証用プロセスの単一起動を確認した。
+
 OpenPGP、SSH、Agent sudo、通常の sudo を含む 8 種類を 0.5〜2.0 倍まで 0.25 刻みで模擬操作した。Rune のヘッドレス録画 56 件で表示幅は期待値と一致し、中央のずれは最大 0.5 px。実認証は対象外。
 
 UI 全体の倍率とモニター別の上書きを実装。設定と認証 UI の対象テスト 12 件が通過し、0.5〜2.0 倍の 4 段階で配置とクリックを確認した。実機表示は未確認。

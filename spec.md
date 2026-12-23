@@ -27,7 +27,8 @@ Linux の Wayland ユーザーセッションを対象とし、初期検証は N
 | Git HTTPS、一般の `sudo -A` のパスワード入力 | [GIT_ASKPASS](https://git-scm.com/book/en/v2/Git-Internals-Environment-Variables.html) と [SUDO_ASKPASS](https://www.man7.org/linux/man-pages/man8/sudoedit.8.html) を個別に有効化。AI Sudo とは分離 | 3 |
 | GUI の管理操作、サービス変更、パッケージ管理 | [Polkit 認証エージェント](https://freedesktop.org/software/polkit/docs/latest/polkit-agents.html) として認証対象の選択と認証会話を処理 | 3 |
 | ログイン後のディスク解除・サービス起動時の秘密情報要求 | [systemd Password Agent](https://systemd.io/PASSWORD_AGENTS/) に届く要求のみ。権限と応答経路を検証してから有効化 | 3 |
-| ブラウザの WebAuthn ・パスキー・ U2F | 検出可能な外部キーのタッチ通知。サイト確認、PIN、アカウント選択はブラウザに任せる | 1 で検証 |
+| ブラウザの U2F | 検出可能な外部キーのタッチ通知。サイト確認、PIN、アカウント選択はブラウザに任せる | 1 で検証 |
+| WebAuthn ・パスキー | ブラウザ由来のタッチ待機通知を含む連携 | 対応予定なし |
 | age-plugin-yubikey ・ agenix、PIV ・ PKCS#11、VPN、KeePassXC のチャレンジレスポンス | 各クライアントが公開する連携経路を調査。検出だけなら通知に限定 | 4 候補 |
 | OATH、TOTP ・ HOTP、OTP | 認証元から求められたワンタイムコードの入力を検討。シード管理・コード生成・キーボード入力の監視は対象外 | 4 候補 |
 

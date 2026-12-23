@@ -726,7 +726,9 @@ pub fn launch(
     spec.poll = Some(poll_overlay);
     spec.fonts = fonts()?;
     spec.families = FONT_FAMILIES;
-    rune::try_run_windows_with_args(Default::default(), [], move |displays| {
+    // Keyveil opens only an overlay. Skip Rune's main-window GPU prewarm.
+    let options = rune::RunOptions { accessory: true };
+    rune::try_run_windows_with_args(options, [], move |displays| {
         let mut app = rune::App::new(spec).windowless();
         let target = output_target(output.as_deref(), displays);
         let overlay = Panel::new(&mut app, state, target.clone());

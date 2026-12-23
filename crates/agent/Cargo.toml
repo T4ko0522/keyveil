@@ -1,7 +1,11 @@
 [package]
 name = "keyveil-agent"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Command contracts and agent integration for Keyveil"
 
 [dependencies]
 http = "1"

@@ -1,7 +1,11 @@
 [package]
 name = "keyveil-core"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Shared configuration and authentication contracts for Keyveil"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

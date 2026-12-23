@@ -2,3 +2,10 @@
 resolver = "3"
 members = ["crates/*"]
 exclude = ["poc"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/T4ko0522/keyveil"
+homepage = "https://github.com/T4ko0522/keyveil"

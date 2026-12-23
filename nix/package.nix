@@ -12,12 +12,13 @@
 }:
 rustPlatform.buildRustPackage {
   pname = if preview then "keyveil-preview" else "keyveil";
-  version = "0.1.0";
+  version = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version;
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
       ../Cargo.toml
       ../Cargo.lock
+      ../LICENSE
       ../crates
       ../skills
       ../integrations
@@ -53,6 +54,8 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     test -s ${fontPaths.KEYVEIL_FONT}
     test -s ${fontPaths.KEYVEIL_CODE_FONT}
+    install -Dm644 LICENSE "$out/share/licenses/keyveil/LICENSE"
+    install -Dm644 crates/overlay/assets/vendor/t3code.LICENSE "$out/share/licenses/keyveil/t3code/LICENSE"
     install -Dm644 crates/overlay/assets/lobe/LICENSE "$out/share/licenses/keyveil/lobe-icons/LICENSE"
     ln -s ${fontPaths.licenses} "$out/share/licenses/keyveil/fonts"
     for bin in "$out/bin/"*; do
@@ -79,5 +82,18 @@ rustPlatform.buildRustPackage {
     install -Dm644 systemd/keyveild.service "$out/lib/systemd/user/keyveild.service"
     sed -i "s|^ExecStart=keyveild$|ExecStart=$out/bin/keyveild|" "$out/lib/systemd/user/keyveild.service"
   '';
-  meta.mainProgram = if preview then "keyveil-preview" else "keyveil";
+  meta = {
+    description =
+      if preview then
+        "Preview the Keyveil authentication overlay"
+      else
+        "Unified authentication overlay for Wayland";
+    homepage = "https://github.com/T4ko0522/keyveil";
+    license = lib.licenses.asl20;
+    mainProgram = if preview then "keyveil-preview" else "keyveil";
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
+  };
 }

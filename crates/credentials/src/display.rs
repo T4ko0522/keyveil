@@ -335,6 +335,44 @@ fn wait_for_signature(
 }
 
 impl RuneUi {
+    fn agent_dialog(
+        &self,
+        scene: Scene,
+        source: &str,
+        prompt: &str,
+        cancelled: impl Fn() -> bool + Send,
+    ) -> Option<CredentialAnswer> {
+        let state = self.prepare(scene, source, askpass_prompt(prompt));
+        lease::agent(&self.socket, cancelled, |signals| {
+            (self.render)(state, self.output.clone(), signals)
+        })
+    }
+
+    /// The caller checks request validity until the display lease is returned.
+    pub fn agent_input(
+        &self,
+        source: &str,
+        prompt: &str,
+        cancelled: impl Fn() -> bool + Send,
+    ) -> Option<SecretString> {
+        match self.agent_dialog(Scene::Secret, source, prompt, cancelled)? {
+            CredentialAnswer::Secret(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn agent_confirm(
+        &self,
+        source: &str,
+        prompt: &str,
+        cancelled: impl Fn() -> bool + Send,
+    ) -> bool {
+        matches!(
+            self.agent_dialog(Scene::Confirm, source, prompt, cancelled),
+            Some(CredentialAnswer::Confirmed)
+        )
+    }
+
     pub fn askpass_input(&self, source: askpass::Source, prompt: &str) -> Option<SecretString> {
         let label = match source {
             askpass::Source::Git => "Git",

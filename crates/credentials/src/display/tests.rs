@@ -462,3 +462,95 @@ fn desktop_askpass_identifies_the_caller_and_returns_only_the_answer() {
         assert_eq!(output, b"dummy\n");
     }
 }
+
+#[test]
+fn agent_cancellation_during_finish_discards_the_answer() {
+    let (cancel, cancelled) = mpsc::channel();
+    let (dir, server) = peer(move |mut p| {
+        let Command::Request { id, .. } = command(&mut p) else {
+            panic!()
+        };
+        reply(&mut p, Event::Granted { id: id.clone() });
+        loop {
+            match command(&mut p) {
+                Command::Poll => reply(&mut p, Event::Granted { id: id.clone() }),
+                Command::FinishInteraction { .. } => break,
+                _ => panic!(),
+            }
+        }
+        cancel.send(()).unwrap();
+        reply(&mut p, Event::Idle);
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |state, _, _| {
+        assert!(state.heading.unwrap().starts_with("systemd · "));
+        assert_eq!(state.details, "Unlock");
+        Some(CredentialAnswer::Secret("discard".into()))
+    };
+    assert!(
+        ui.agent_input("systemd", "Unlock", move || cancelled.try_recv().is_ok())
+            .is_none()
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn agent_disconnection_while_queued_prevents_display() {
+    let (cancel, cancelled) = mpsc::channel::<()>();
+    let (dir, server) = peer(move |mut p| {
+        assert!(matches!(command(&mut p), Command::Request { .. }));
+        drop(cancel);
+        reply(&mut p, Event::Queued);
+        assert_eq!(
+            read_frame(&mut p).unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |_, _, _| panic!("request was withdrawn");
+    assert!(!ui.agent_confirm("Polkit", "Authorize", move || !matches!(
+        cancelled.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    )));
+    server.join().unwrap();
+}
+
+#[test]
+fn shared_agent_cancellation_prevents_confirmation() {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker = stop.clone();
+    let (dir, server) = peer(move |mut p| {
+        let Command::Request { id, .. } = command(&mut p) else {
+            panic!()
+        };
+        reply(&mut p, Event::Granted { id: id.clone() });
+        assert!(matches!(command(&mut p), Command::Poll));
+        worker.store(true, Ordering::Release);
+        reply(&mut p, Event::Granted { id });
+        assert!(matches!(command(&mut p), Command::Release { .. }));
+        reply(&mut p, Event::Idle);
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |_, _, signals| {
+        let start = std::time::Instant::now();
+        while !signals.revoked.load(Ordering::Acquire) {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            thread::sleep(Duration::from_millis(5));
+        }
+        Some(CredentialAnswer::Confirmed)
+    };
+    assert!(!ui.agent_confirm("Polkit", "Authorize", || stop.load(Ordering::Acquire)));
+    server.join().unwrap();
+}

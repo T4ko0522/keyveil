@@ -38,15 +38,33 @@ pub(super) fn interact<T>(
     response: impl AsFd + Send,
     render: impl FnOnce(Arc<LeaseSignals>) -> Option<T>,
 ) -> Option<T> {
-    with_lease(path, Kind::Interaction, timeout, Some(response), render)
+    with_lease(
+        path,
+        Kind::Interaction,
+        timeout,
+        Some(move || fd_disconnected(&response)),
+        render,
+    )
 }
 
-fn disconnected(response: &Option<impl AsFd>) -> bool {
-    response.as_ref().is_some_and(|fd| {
-        // Only observe errors and hangups. Never write a probe to the response.
-        let mut fds = [PollFd::new(fd, PollFlags::empty())];
-        !matches!(poll(&mut fds, Some(&Timespec::default())), Ok(0))
-    })
+pub(super) fn agent<T>(
+    path: &Path,
+    cancelled: impl Fn() -> bool + Send,
+    render: impl FnOnce(Arc<LeaseSignals>) -> Option<T>,
+) -> Option<T> {
+    with_lease(
+        path,
+        Kind::Interaction,
+        Duration::from_secs(120),
+        Some(cancelled),
+        render,
+    )
+}
+
+fn fd_disconnected(fd: &impl AsFd) -> bool {
+    // Only observe errors and hangups. Never write a probe to the response.
+    let mut fds = [PollFd::new(fd, PollFlags::empty())];
+    !matches!(poll(&mut fds, Some(&Timespec::default())), Ok(0))
 }
 
 pub(super) fn notify(path: &Path, render: impl FnOnce(Arc<LeaseSignals>)) {
@@ -54,7 +72,7 @@ pub(super) fn notify(path: &Path, render: impl FnOnce(Arc<LeaseSignals>)) {
         path,
         Kind::Notification,
         Duration::from_secs(5),
-        None::<std::io::Stdout>,
+        None::<fn() -> bool>,
         |signals| {
             render(signals);
             None::<()>
@@ -66,9 +84,12 @@ fn with_lease<T>(
     path: &Path,
     kind: Kind,
     timeout: Duration,
-    mut response: Option<impl AsFd + Send>,
+    mut response: Option<impl Fn() -> bool + Send>,
     render: impl FnOnce(Arc<LeaseSignals>) -> Option<T>,
 ) -> Option<T> {
+    fn disconnected(response: &Option<impl Fn() -> bool>) -> bool {
+        response.as_ref().is_some_and(|check| check())
+    }
     let deadline = Instant::now().checked_add(timeout)?;
     let end = SystemTime::now()
         .checked_add(timeout)?

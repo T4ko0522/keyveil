@@ -53,3 +53,14 @@ KEYVEIL_SYSTEMD_AGENT="$PWD/target/debug/keyveil-systemd-agent" nix develop -c c
 ```
 
 一時ディレクトリで実際の `systemd-ask-password --user` と本体のエージェントを起動し、表示権の管理だけを模擬した。表示待ちで要求を削除すると接続が閉じた。次の要求で表示を拒否すると、入力値を返さずに要求が終了し、エージェントは監視を継続した。
+
+## 本体の Polkit 登録と認証元の終了
+
+libpolkit-agent と GLib を読み込める環境で次を実行する。Nix の場合は両パッケージのライブラリディレクトリを試験プロセスの `LD_LIBRARY_PATH` に含める。
+
+```sh
+nix develop -c cargo build -p keyveil-credentials --bin keyveil-polkit-agent
+KEYVEIL_POLKIT_AGENT="$PWD/target/debug/keyveil-polkit-agent" nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test polkit keyveil_registers -- --ignored
+```
+
+隔離バスに logind と起動済みの Authority を模擬した。起動定義のない Authority に本体が登録し、複数 UID の選択画面を待つ間に Authority が名前を解放すると、要求が失敗して本体も終了した。PAM は起動していない。

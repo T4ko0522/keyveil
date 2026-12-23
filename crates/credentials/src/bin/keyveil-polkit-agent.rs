@@ -12,6 +12,7 @@ use std::{
 };
 use zbus::{message::Header, zvariant::OwnedValue};
 const PATH: &str = "/org/keyveil/AuthenticationAgent";
+const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
 struct Agent {
     authority: String,
     active: Mutex<Option<(String, Arc<AtomicBool>)>>,
@@ -156,17 +157,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("An active local session owned by the current user is required".into());
     }
     let bus = zbus::blocking::fdo::DBusProxy::new(&connection)?;
-    let activator = zbus::blocking::Proxy::new(
-        &connection,
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-    )?;
-    let _: u32 = activator.call("StartServiceByName", &("org.freedesktop.PolicyKit1", 0u32))?;
+    if !bus.name_has_owner(AUTHORITY.try_into()?)? {
+        bus.start_service_by_name(AUTHORITY.try_into()?, 0)?;
+    }
     let owner_changes = bus.receive_name_owner_changed()?;
-    let authority = bus
-        .get_name_owner("org.freedesktop.PolicyKit1".try_into()?)?
-        .to_string();
+    let authority = bus.get_name_owner(AUTHORITY.try_into()?)?.to_string();
     connection.object_server().at(
         PATH,
         Agent {
@@ -176,7 +171,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let proxy = zbus::blocking::Proxy::new(
         &connection,
-        "org.freedesktop.PolicyKit1",
+        AUTHORITY,
         "/org/freedesktop/PolicyKit1/Authority",
         "org.freedesktop.PolicyKit1.Authority",
     )?;
@@ -193,7 +188,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let guard = agent.get();
     for signal in owner_changes {
         match signal.args() {
-            Ok(args) if args.name().as_str() != "org.freedesktop.PolicyKit1" => continue,
+            Ok(args) if args.name().as_str() != AUTHORITY => continue,
             _ => break,
         }
     }

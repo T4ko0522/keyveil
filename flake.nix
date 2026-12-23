@@ -2,6 +2,10 @@
   description = "Keyveil development tools";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs.home-manager = {
+    url = "github:nix-community/home-manager/3c830b3ed879d0919da958ec9f3e30ab54e736bc";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
   outputs =
     { self, nixpkgs, ... }:
@@ -114,6 +118,7 @@
           preview = package.override { preview = true; };
         }
       );
+      checks = forLinux (system: import ./nix/checks.nix { inherit self system; });
       formatter = forLinux (system: formatter nixpkgs.legacyPackages.${system});
       devShells = forLinux (
         system:

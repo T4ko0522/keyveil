@@ -1,0 +1,19 @@
+#[test]
+fn installs_default_package() {
+    assert_eq!(env!("PACKAGE"), "true");
+}
+
+#[cfg(home_manager)]
+#[test]
+fn home_manager_activates_the_packaged_user_service() {
+    assert_eq!(env!("ASSERTIONS"), "true");
+    assert_eq!(env!("UNIT"), "true");
+    assert_eq!(env!("AUTOSTART"), "true");
+}
+
+#[cfg(nixos)]
+#[test]
+fn nixos_leaves_startup_to_the_user() {
+    assert_eq!(env!("SYSTEM_SERVICE"), "false");
+    assert_eq!(env!("USER_SERVICE"), "false");
+}

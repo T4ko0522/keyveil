@@ -1,0 +1,63 @@
+{ self, system }:
+let
+  inherit (self.inputs) nixpkgs home-manager;
+  pkgs = nixpkgs.legacyPackages.${system};
+  packages = self.packages.${system};
+  home =
+    (home-manager.lib.homeManagerConfiguration {
+      inherit pkgs;
+      modules = [
+        self.homeManagerModules.default
+        {
+          home.username = "keyveil";
+          home.homeDirectory = "/home/keyveil";
+          home.stateVersion = "26.05";
+          services.keyveil.enable = true;
+        }
+      ];
+    }).config;
+  os =
+    (nixpkgs.lib.nixosSystem {
+      inherit system;
+      modules = [
+        self.nixosModules.default
+        {
+          system.stateVersion = "26.05";
+          services.keyveil.enable = true;
+        }
+      ];
+    }).config;
+  # Pass only evaluation results to the sandbox, without building a user profile or OS.
+  moduleCheck =
+    name: values:
+    pkgs.runCommandCC "keyveil-${name}"
+      (builtins.mapAttrs (_: builtins.toJSON) values // { nativeBuildInputs = [ pkgs.rustc ]; })
+      ''
+        rustc --edition 2024 --test --cfg ${name} ${./modules.rs} -o check
+        ./check
+        touch "$out"
+      '';
+in
+{
+  inherit (packages)
+    default
+    linux
+    preview
+    appimage
+    ;
+  home-manager = moduleCheck "home_manager" {
+    PACKAGE = builtins.elem packages.default home.home.packages;
+    UNIT =
+      toString home.xdg.configFile."systemd/user/keyveild.service".source
+      == "${packages.default}/lib/systemd/user/keyveild.service";
+    AUTOSTART =
+      toString home.xdg.configFile."systemd/user/graphical-session.target.wants/keyveild.service".source
+      == "${packages.default}/lib/systemd/user/keyveild.service";
+    ASSERTIONS = builtins.all (a: a.assertion) home.assertions;
+  };
+  nixos = moduleCheck "nixos" {
+    PACKAGE = builtins.elem packages.default os.environment.systemPackages;
+    SYSTEM_SERVICE = os.systemd.services ? keyveild;
+    USER_SERVICE = os.systemd.user.services ? keyveild;
+  };
+}

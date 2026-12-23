@@ -8,7 +8,7 @@ fn generic_linux_selects_host_compatible_package() {
         .current_dir(repo)
         .args(["eval", "--json", "--impure", "--expr", r#"
 let
- hm = builtins.getFlake "github:nix-community/home-manager/3c830b3ed879d0919da958ec9f3e30ab54e736bc";
+ hm = project.inputs.home-manager;
  project = builtins.getFlake ("git+file://" + toString ./.);
  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
  evaluate = generic: (hm.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
@@ -39,7 +39,7 @@ fn home_manager_service_and_skill_are_independent() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let expression = r#"
 let
- hm = builtins.getFlake "github:nix-community/home-manager/3c830b3ed879d0919da958ec9f3e30ab54e736bc";
+ hm = project.inputs.home-manager;
  project = builtins.getFlake ("git+file://" + toString ./.);
  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
  keyveil = project.packages.${builtins.currentSystem}.default;
@@ -124,7 +124,7 @@ fn desktop_askpass_integrations_are_opt_in_and_independent() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let expression = r#"
 let
- hm = builtins.getFlake "github:nix-community/home-manager/3c830b3ed879d0919da958ec9f3e30ab54e736bc";
+ hm = project.inputs.home-manager;
  project = builtins.getFlake ("git+file://" + toString ./.);
  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
  evaluate = enable: gitAskpass: sudoAskpass: existing:
@@ -200,7 +200,7 @@ fn credential_integrations_can_be_disabled_individually() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let expression = r#"
 let
- hm = builtins.getFlake "github:nix-community/home-manager/3c830b3ed879d0919da958ec9f3e30ab54e736bc";
+ hm = project.inputs.home-manager;
  project = builtins.getFlake ("git+file://" + toString ./.);
  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
  evaluate = gitSigning: pinentry: sshAskpass:

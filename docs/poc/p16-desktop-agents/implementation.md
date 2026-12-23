@@ -44,3 +44,12 @@ nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc 
 ネットワークを無効にした使い捨ての NixOS ゲスト内で、各一般ユーザーが専用の疑似端末を開き、同じ UID の pkttyagent を登録する。登録完了後、内蔵エージェントを無効にした pkexec で `id -u` を実行する。パスワード要求は端末で、実行結果は別の標準出力で確認する。
 
 UID 1001 に別ユーザーのパスワードを渡すと終了コード 127 で標準出力は空だった。UID 1001 と 1002 が各自のパスワードで認証すると、両方とも終了コード 0 で標準出力は `0` と改行だけだった。
+
+## 本体の systemd ユーザー要求
+
+```sh
+nix develop -c cargo build -p keyveil-credentials --bin keyveil-systemd-agent
+KEYVEIL_SYSTEMD_AGENT="$PWD/target/debug/keyveil-systemd-agent" nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test password_agent keyveil_withdraws -- --ignored
+```
+
+一時ディレクトリで実際の `systemd-ask-password --user` と本体のエージェントを起動し、表示権の管理だけを模擬した。表示待ちで要求を削除すると接続が閉じた。次の要求で表示を拒否すると、入力値を返さずに要求が終了し、エージェントは監視を継続した。

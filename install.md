@@ -28,7 +28,7 @@ KDE Plasma（KWin）、COSMIC、River、Wayfire、Labwc、GNOME（Mutter）な�
 
 ## 2. 利用する機能を選ぶ
 
-[認証の準備と連携](prompts/authentication.md)を読み、一般の sudo、AI Sudo、GPG、Git 署名、Git HTTPS、SSH のうち必要なものと、YubiKey を使う場面を確認してください。希望が不明な場合はまとめて尋ねてください。セキュリティキーは任意です。
+[認証の準備と連携](prompts/authentication.md)を読み、一般の sudo、AI Sudo、GPG、Git 署名、Git HTTPS、SSH のうち必要なものと、YubiKey を使う場面を確認してください。一般の sudo では、通常の `sudo` でのタッチ待ち表示と `sudo -A` でのパスワード入力を個別に選べます。希望が不明な場合はまとめて尋ねてください。セキュリティキーは任意です。
 
 ## 3. Keyveil なしで事前準備する
 
@@ -48,4 +48,6 @@ OS 別の配布物と起動方法を確認してください。未提供なら�
 
 ## 5. 連携して検証する
 
-[認証の準備と連携](prompts/authentication.md#導入後の切り替え)に従い、選択した機能を一つずつ反映してください。対象の作業ディレクトリで `keyveil integrations` を実行し、[診断結果](docs/phase-6-desktop/desktop.md#診断)と実際の入力・取消の結果を分けて報告してください。失敗時は該当する変更を戻し、従来の経路が使えることを確認してください。
+[認証の準備と連携](prompts/authentication.md#導入後の切り替え)に従い、選択した機能を一つずつ反映してください。一般の sudo を選んだ場合は、[タッチ待ち表示とパスワード入力の設定・確認](prompts/authentication.md#一般の-sudo-の設定と確認)まで進めてください。
+
+対象の端末と作業ディレクトリで `keyveil integrations` と `keyveil doctor` を実行してください。終了コードだけでは未設定の連携を見落とすため、選択した機能ごとに[診断結果](docs/phase-6-desktop/desktop.md#診断)と実際の表示・入力・取消の結果を分けて報告してください。失敗時は該当する変更を戻し、従来の経路が使えることを確認してください。

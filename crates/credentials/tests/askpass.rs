@@ -166,3 +166,22 @@ fn rejects_embedded_line_terminators_before_writing() {
         assert!(output.is_empty());
     }
 }
+
+#[test]
+fn only_openssh_user_presence_notifications_are_touch_requests() {
+    for prompt in [
+        "Confirm user presence for key ED25519-SK SHA256:dummy",
+        "Confirm user presence for key ECDSA384-SK MD5:dummy",
+        "Confirm user presence for key ECDSA-SK SHA256:dummy\npublic key authentication request",
+    ] {
+        assert!(askpass::touch_requested(prompt));
+    }
+    for prompt in [
+        "Touch key",
+        "User presence confirmed",
+        "Confirm user presence for key ",
+        "Confirm user presence for key RSA SHA256:dummy",
+    ] {
+        assert!(!askpass::touch_requested(prompt));
+    }
+}

@@ -80,6 +80,28 @@ pub(super) fn notify(path: &Path, render: impl FnOnce(Arc<LeaseSignals>)) {
     );
 }
 
+pub(super) fn notice(
+    path: &Path,
+    touch: bool,
+    cancelled: impl Fn() -> bool + Send,
+    render: impl FnOnce(Arc<LeaseSignals>),
+) {
+    with_lease(
+        path,
+        if touch {
+            Kind::Touch
+        } else {
+            Kind::Notification
+        },
+        Duration::from_secs(120),
+        Some(cancelled),
+        |signals| {
+            render(signals);
+            None::<()>
+        },
+    );
+}
+
 fn with_lease<T>(
     path: &Path,
     kind: Kind,

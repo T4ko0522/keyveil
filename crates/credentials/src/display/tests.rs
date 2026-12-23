@@ -554,3 +554,108 @@ fn shared_agent_cancellation_prevents_confirmation() {
     assert!(!ui.agent_confirm("Polkit", "Authorize", || stop.load(Ordering::Acquire)));
     server.join().unwrap();
 }
+
+#[test]
+fn ssh_touch_is_a_notification_without_key_context_or_answer() {
+    let (dir, server) = peer(|mut p| {
+        let Command::Request {
+            id,
+            kind: Kind::Touch,
+            ..
+        } = command(&mut p)
+        else {
+            panic!("expected touch notification");
+        };
+        reply(&mut p, Event::Granted { id: id.clone() });
+        loop {
+            match command(&mut p) {
+                Command::Poll => reply(&mut p, Event::Granted { id: id.clone() }),
+                Command::Release { id: owner } if owner == id => break,
+                _ => panic!("notification cannot submit an answer"),
+            }
+        }
+        reply(&mut p, Event::Idle);
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |state, _, _| {
+        assert_eq!(state.scene, Scene::Touch);
+        assert!(state.heading.unwrap().starts_with("SSH · "));
+        assert!(state.details.is_empty());
+        assert!(state.secret.is_empty());
+        assert_eq!(state.touch, keyveil_overlay::Touch::Waiting);
+        None
+    };
+    ui.ssh_notification(
+        "Confirm user presence for key ED25519-SK SHA256:private-canary\nprivate-host",
+        || false,
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn ended_ssh_notification_is_discarded_while_queued() {
+    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = ended.clone();
+    let (dir, server) = peer(move |mut p| {
+        assert!(matches!(
+            command(&mut p),
+            Command::Request {
+                kind: Kind::Touch,
+                ..
+            }
+        ));
+        flag.store(true, Ordering::Release);
+        reply(&mut p, Event::Queued);
+        assert!(keyveil_daemon::read_frame(&mut p).is_err());
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |_, _, _| panic!("ended touch must not be replayed");
+    ui.ssh_notification(
+        "Confirm user presence for key ED25519-SK SHA256:dummy",
+        || ended.load(Ordering::Acquire),
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn other_ssh_notifications_do_not_claim_a_touch() {
+    let (dir, server) = peer(|mut p| {
+        let Command::Request {
+            id,
+            kind: Kind::Notification,
+            ..
+        } = command(&mut p)
+        else {
+            panic!("expected informational notification");
+        };
+        reply(&mut p, Event::Granted { id: id.clone() });
+        loop {
+            match command(&mut p) {
+                Command::Poll => reply(&mut p, Event::Granted { id: id.clone() }),
+                Command::Release { id: owner } if owner == id => break,
+                _ => panic!(),
+            }
+        }
+        reply(&mut p, Event::Idle);
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |state, _, _| {
+        assert_ne!(state.scene, Scene::Touch);
+        assert_eq!(state.details, "Information");
+        None
+    };
+    ui.ssh_notification("Information", || false);
+    server.join().unwrap();
+}

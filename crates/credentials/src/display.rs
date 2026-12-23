@@ -52,6 +52,30 @@ pub struct RuneUi {
 }
 
 impl RuneUi {
+    /// Display an OpenSSH notification until its caller cancels it.
+    pub fn ssh_notification(&self, prompt: &str, cancelled: impl Fn() -> bool + Send) {
+        let touch = askpass::touch_requested(prompt);
+        let scene = if touch { Scene::Touch } else { Scene::Running };
+        let mut state = self.prepare(scene, "SSH", Prompt::default());
+        if touch {
+            state.heading = Some(if state.japanese {
+                "SSH · キーにタッチ".into()
+            } else {
+                "SSH · Touch your security key".into()
+            });
+        } else {
+            state.heading = Some(if state.japanese {
+                "SSH · 通知".into()
+            } else {
+                "SSH · Notification".into()
+            });
+            state.details = prompt.into();
+        }
+        lease::notice(&self.socket, touch, cancelled, |signals| {
+            (self.render)(state, self.output.clone(), signals);
+        });
+    }
+
     pub fn load() -> std::io::Result<Self> {
         let socket = keyveil_daemon::socket_path()?;
         let config = keyveil_core::Config::load()?;
@@ -397,7 +421,7 @@ impl askpass::Ui for RuneUi {
         )
     }
     fn notify(&mut self, prompt: &str) {
-        self.show(Scene::Touch, "SSH", askpass_prompt(prompt));
+        self.ssh_notification(prompt, || false);
     }
 }
 fn askpass_prompt(prompt: &str) -> Prompt {

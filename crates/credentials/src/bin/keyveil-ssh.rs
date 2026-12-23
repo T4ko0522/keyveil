@@ -16,6 +16,11 @@ use std::{
 fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
+
+fn send_completion(panel: Option<std::os::unix::net::UnixStream>) -> bool {
+    panel.is_some_and(|mut stream| stream.write_all(b"S").is_ok())
+}
+
 fn main() -> io::Result<ExitCode> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == "--keyveil-connected" {
@@ -67,18 +72,15 @@ fn main() -> io::Result<ExitCode> {
                     match byte[0] {
                         b'A' => panel = Some(stream),
                         b'S' => {
-                            if let Some(mut stream) = panel.take() {
-                                let _ = stream.write_all(b"S");
-                            } else {
-                                if let Ok(mut notification) = Command::new(&executable)
+                            if !send_completion(panel.take())
+                                && let Ok(mut notification) = Command::new(&executable)
                                     .arg("--keyveil-connected")
                                     .stdin(Stdio::null())
                                     .stdout(Stdio::null())
                                     .stderr(Stdio::null())
                                     .spawn()
-                                {
-                                    thread::spawn(move || notification.wait());
-                                }
+                            {
+                                thread::spawn(move || notification.wait());
                             }
                             let _ = stream.write_all(b"A");
                             // Authentication is complete. Do not poll for the
@@ -105,6 +107,12 @@ fn main() -> io::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn completed_connection_needs_its_own_notice_after_progress_yields_to_touch() {
+        let (wrapper, panel) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(panel);
+        assert!(!send_completion(Some(wrapper)));
+    }
     #[test]
     fn local_command_quotes_shell_metacharacters() {
         assert_eq!(quote("/tmp/a b'c"), "'/tmp/a b'\\''c'");

@@ -1,12 +1,22 @@
 use keyveil_credentials::{askpass, display::RuneUi, pinentry::Prompt, signing};
 use keyveil_overlay::CredentialOperation;
-use std::{env, process::ExitCode};
 use std::{
+    env,
     fs::File,
     io::{self, Write},
     os::fd::{AsFd, AsRawFd},
-    sync::Arc,
+    process::ExitCode,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+
+static NOTIFICATION_ENDED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn notification_ended(_: libc::c_int) {
+    NOTIFICATION_ENDED.store(true, Ordering::Release);
+}
 
 fn main() -> ExitCode {
     if run().is_ok() {
@@ -58,6 +68,29 @@ fn run() -> Result<(), ()> {
         Err(env::VarError::NotPresent) => None,
         _ => return Err(()),
     };
+    if mode.as_deref() == Some("none") {
+        // notify_start's stdout may be inherited from a terminal, not a response pipe.
+        // OpenSSH terminates the notifier on completion and on failed attempts.
+        let parent = unsafe { libc::getppid() };
+        // SAFETY: the handler only stores to a lock-free atomic. Install it
+        // before starting any UI threads and leave it active until exit.
+        let previous = unsafe {
+            libc::signal(
+                libc::SIGTERM,
+                notification_ended as *const () as libc::sighandler_t,
+            )
+        };
+        if previous == libc::SIG_ERR {
+            return Err(());
+        }
+        let ui = RuneUi::load().map_err(|_| ())?;
+        ui.ssh_notification(&prompt, || {
+            NOTIFICATION_ENDED.load(Ordering::Acquire)
+                || unsafe { libc::getppid() } != parent
+                || parent <= 1
+        });
+        return Ok(());
+    }
     let mut ui = RuneUi::load().map_err(|_| ())?;
     if mode.is_none()
         && let Ok(pid) = env::var("KEYVEIL_SSH_PID")

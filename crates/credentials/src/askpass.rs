@@ -61,3 +61,25 @@ pub fn respond(secret: SecretString, output: &mut impl Write) -> Result<(), Erro
         output.flush().map_err(Error::Output)
     })
 }
+
+/// OpenSSH's user-presence notification. Other `none` hints remain informational.
+pub fn touch_requested(prompt: &str) -> bool {
+    let Some(rest) = prompt.strip_prefix("Confirm user presence for key ") else {
+        return false;
+    };
+    let Some((kind, fingerprint)) = rest.split_once(' ') else {
+        return false;
+    };
+    matches!(
+        kind,
+        "ED25519-SK"
+            | "ECDSA-SK"
+            | "ED25519-SK-CERT"
+            | "ECDSA-SK-CERT"
+            | "ECDSA384-SK"
+            | "ECDSA384-SK-CERT"
+    ) && fingerprint
+        .lines()
+        .next()
+        .is_some_and(|line| !line.trim().is_empty())
+}

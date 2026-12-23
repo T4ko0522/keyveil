@@ -32,6 +32,12 @@ OpenSSH 10.6p2 の専用 sshd をループバックに限定して起動。初�
 
 2026-12-20、専用の gpg-agent から開発環境の描画ライブラリを使えるようにし、実機の Niri 上で Keyveil の確認画面と PIN 入力を試した。一時リポジトリで `git tag -s` が成功し、`git verify-tag` で Git の設定と署名鍵の一致を確認した。カードの署名カウンターは 103 から 104 に増え、`gpg --card-status` で確認した PIN の残り試行回数は前後とも 3 回だった。
 
+## SSH のタッチ待機
+
+OpenSSH が `keyveil-ssh-askpass` に `SSH_ASKPASS_PROMPT=none` で渡す通知のうち、[ユーザーの操作を求める署名](https://github.com/openssh/openssh-portable/blob/master/sshconnect2.c)の定型文とセキュリティキーの鍵種が一致した場合にタッチ待ちを表示する。鍵の指紋や接続先は表示しない。[通知の終了](https://github.com/openssh/openssh-portable/blob/master/readpass.c)を示す SIGTERM、親の終了、ロック、120 秒の期限で閉じる。通知を閉じても SSH には回答を返さない。
+
+OpenSSH が端末に直接案内する場合は検出できない。[ssh-agent](https://github.com/openssh/openssh-portable/blob/master/ssh-agent.c) が署名する場合はエージェント自身が AskPass を呼べる必要がある。
+
 ## 実機の SSH 接続
 
 `keyveil-ssh <接続先>` で接続すると、入力後に「接続中」を表示し、OpenSSH の認証後に「接続完了」へ切り替える。ssh-agent で入力が省略されると完了だけを表示する。通常の `ssh` で AskPass だけを指定した場合、完了表示は出ない。

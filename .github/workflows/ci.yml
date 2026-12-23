@@ -90,3 +90,13 @@ jobs:
           cargo test --locked -p keyveil-daemon --bin keyveild -- sudo_guard::tests session::tests
           cargo build --locked -p keyveil-cli --bin keyveil -p keyveil-daemon --bin keyveild
           cargo run --locked --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin session -- target/debug/keyveild target/debug/keyveil
+
+  publish:
+    needs: [format, rust, preview, linux]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/publish-cache.yml
+    secrets:
+      CACHE_PRIVATE_KEY: ${{ secrets.CACHE_PRIVATE_KEY }}
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

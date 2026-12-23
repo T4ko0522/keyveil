@@ -9,9 +9,12 @@ description = "Wayland authentication overlay for Keyveil"
 
 [features]
 default = []
-rune-ui = ["dep:rune", "dep:rune-kit-core", "dep:zbus", "keyveil-core/zbus"]
+rune-ui = ["dep:rune", "dep:rune-kit-core", "dep:rune-host", "dep:rune-gpu", "dep:rune-window", "dep:zbus", "keyveil-core/zbus"]
 
 [dependencies]
+rune-host = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", optional = true, default-features = false }
+rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", optional = true, default-features = false }
+rune-window = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", optional = true, default-features = false }
 zbus = { version = "5.13.2", optional = true }
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", optional = true, default-features = false, features = ["syntax"] }
 keyveil-core = { path = "../core" }

@@ -497,7 +497,10 @@ version = "0.1.0"
 dependencies = [
  "keyveil-core",
  "rune",
+ "rune-gpu",
+ "rune-host",
  "rune-kit-core",
+ "rune-window",
  "zbus",
 ]
 

@@ -7,6 +7,7 @@ pub(crate) mod keyboard;
 pub(crate) mod shaders;
 mod style;
 mod waiting;
+mod wayland;
 pub use rune::PresentedOutcome;
 use rune::{Color, Cx, El, col, el, row, text};
 use style::*;
@@ -734,6 +735,7 @@ pub fn launch(
         let mut app = rune::App::new(spec).windowless();
         let target = output_target(output.as_deref(), displays);
         let overlay = Panel::new(&mut app, state, target.clone());
+        wayland::install(&mut app);
         app = app.on_displays(outputs::watch(
             overlay.clone(),
             target,

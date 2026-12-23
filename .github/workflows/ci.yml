@@ -51,6 +51,9 @@ jobs:
       - uses: ./.github/actions/setup-nix
       - run: nix develop -c cargo clippy --locked --workspace --all-targets ${{ matrix.args }} -- -D warnings
       - run: nix develop -c cargo test --locked --workspace ${{ matrix.args }}
+      - name: Verify bundled Vulkan shaders
+        if: matrix.workspace == 'Keyveil'
+        run: nix develop -c cargo run --locked -p keyveil-overlay --features rune-ui --example optimize_shaders
 
   preview:
     name: Nix packages and modules

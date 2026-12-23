@@ -52,6 +52,7 @@ writeShellApplication {
     install -Dm644 ${../LICENSE} "$app/usr/share/licenses/keyveil/LICENSE"
     install -Dm644 ${../crates/overlay/assets/vendor/t3code.LICENSE} "$app/usr/share/licenses/t3code/LICENSE"
     install -Dm644 ${../crates/overlay/assets/lobe/LICENSE} "$app/usr/share/licenses/lobe-icons/LICENSE"
+    install -Dm644 ${../crates/overlay/assets/rune/LICENSE} "$app/usr/share/licenses/rune/LICENSE"
     image=Keyveil-${arch}.AppImage
     mksquashfs "$app" "$tmp/payload" -noappend -no-progress -all-root -comp zstd
     cat ${runtime} "$tmp/payload" > "$tmp/$image"

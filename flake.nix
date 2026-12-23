@@ -142,6 +142,7 @@
               rustc
               rustfmt
               clippy
+              spirv-tools
               # Tools called by the isolated session, unit, keyboard and OpenCode probes.
               (lib.getBin dbus)
               (lib.getBin systemd)

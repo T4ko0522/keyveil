@@ -4,6 +4,7 @@ mod confirm;
 mod devices;
 mod drag;
 pub(crate) mod keyboard;
+pub(crate) mod shaders;
 mod style;
 mod waiting;
 pub use rune::PresentedOutcome;
@@ -709,6 +710,7 @@ pub fn launch(
 ) -> Result<(), String> {
     // The CLI must persist the result and return the observed exit status after quit.
     rune::orderly_exit();
+    shaders::register();
     let placement = placement::Placement::prepare(policy, &mut state);
     let output = placement.policy.output.clone();
     let hidden = state.hidden;

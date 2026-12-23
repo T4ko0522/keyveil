@@ -59,6 +59,7 @@ rustPlatform.buildRustPackage {
     install -Dm644 LICENSE "$out/share/licenses/keyveil/LICENSE"
     install -Dm644 crates/overlay/assets/vendor/t3code.LICENSE "$out/share/licenses/keyveil/t3code/LICENSE"
     install -Dm644 crates/overlay/assets/lobe/LICENSE "$out/share/licenses/keyveil/lobe-icons/LICENSE"
+    install -Dm644 crates/overlay/assets/rune/LICENSE "$out/share/licenses/keyveil/rune/LICENSE"
     ln -s ${fontPaths.licenses} "$out/share/licenses/keyveil/fonts"
     for bin in "$out/bin/"*; do
       extraLibs=""

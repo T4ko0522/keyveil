@@ -25,3 +25,7 @@ required-features = ["rune-ui"]
 [[example]]
 name = "presentation"
 required-features = ["rune-ui"]
+
+[[example]]
+name = "optimize_shaders"
+required-features = ["rune-ui"]

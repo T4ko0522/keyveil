@@ -194,6 +194,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
         .iter()
         .any(|arg| matches!(arg.as_str(), "--snap" | "--frames" | "--at" | "--start"));
     let fonts = crate::ui::fonts()?;
+    crate::ui::shaders::register();
     rune::App::new(AppSpec::<OverlayState> {
         families: crate::ui::FONT_FAMILIES,
         fonts,
@@ -390,6 +391,7 @@ mod tests {
 
     #[test]
     fn command_corner_stays_dark_during_panel_expansion() {
+        crate::ui::shaders::register();
         // Rune falls back to CPU without an adapter. Reproducing #18 requires a GPU.
         let mut state = overlay_state("agent").unwrap();
         state.collapsed = true;

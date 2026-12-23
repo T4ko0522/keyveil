@@ -1,6 +1,19 @@
 { config, lib, ... }:
 let
   cfg = config.services.keyveil;
+  agent = name: args: {
+    Unit = {
+      Description = "Keyveil ${name} authentication agent";
+      PartOf = [ "graphical-session.target" ];
+      After = [ "keyveild.service" ];
+      Requires = [ "keyveild.service" ];
+    };
+    Service = {
+      ExecStart = (lib.getExe' cfg.package "keyveil-${name}-agent") + args;
+      UMask = "0077";
+    };
+    Install.WantedBy = [ "graphical-session.target" ];
+  };
 in
 {
   options.services.keyveil = {
@@ -11,6 +24,8 @@ in
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
     gitAskpass = lib.mkEnableOption "Keyveil AskPass for Git HTTPS";
     sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
+    polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
+    systemdPasswordAgent = lib.mkEnableOption "Keyveil systemd user password agent";
     package = lib.mkOption {
       type = lib.types.package;
       description = "Keyveil package containing keyveild and keyveil";
@@ -21,6 +36,10 @@ in
       source = "${cfg.package}/share/keyveil/skills/keyveil-sudo/SKILL.md";
     };
     home.packages = [ cfg.package ];
+    systemd.user.services = {
+      keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");
+      keyveil-systemd-agent = lib.mkIf cfg.systemdPasswordAgent (agent "systemd" " --user");
+    };
     programs.git = lib.mkIf cfg.gitSigning {
       enable = true;
       includes = lib.mkAfter [

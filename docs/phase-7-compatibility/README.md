@@ -26,3 +26,5 @@ NixOS の[標準導入](../../prompts/distribution/nixos.md)を Home Manager 単
 `nix flake check` に配布パッケージ 4 種と Home Manager ・ NixOS の検証を追加した。両アーキテクチャで評価し、x86_64 でモジュール 4 件と関連テスト 7 件の成功を確認した。配布パッケージの一括ビルドは CI で実行する。
 
 [cf-edgeNix への公開](../../.github/workflows/publish-cache.yml)を main の CI 成功後と手動実行に限定した。actionlint、設定状況ごとの分岐、公開対象と `packages.x86_64-linux.default` のビルド定義の一致を確認した。初回公開は production の設定後に確認する。
+
+[AppImage の手動 CI](https://github.com/T4ko0522/keyveil/actions/runs/51326579939) で Debian 12 でのビルド、チェックサム、展開実行と成果物の保存に成功した。追加認証の同梱と FUSE 起動は後続の変更で確認する。

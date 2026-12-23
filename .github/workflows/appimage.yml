@@ -23,7 +23,14 @@ jobs:
           nix run .#appimage -- target/release
           sha256sum -c Keyveil-x86_64.AppImage.sha256
           rustc --edition 2024 --test poc/daemon/tests/appimage.rs -o "$RUNNER_TEMP/test-image"
-          KEYVEIL_TEST_IMAGE="$PWD/Keyveil-x86_64.AppImage" "$RUNNER_TEMP/test-image" --ignored
+          KEYVEIL_TEST_IMAGE="$PWD/Keyveil-x86_64.AppImage" "$RUNNER_TEMP/test-image" --ignored appimage_dispatches
+      - name: Test regular FUSE startup when available
+        run: |
+          if [[ -r /dev/fuse && -w /dev/fuse ]]; then
+            KEYVEIL_TEST_IMAGE="$PWD/Keyveil-x86_64.AppImage" "$RUNNER_TEMP/test-image" --ignored appimage_starts_with_fuse
+          else
+            echo "::notice::FUSE unavailable on this runner"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: Keyveil-x86_64

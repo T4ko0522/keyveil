@@ -28,14 +28,15 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 標準の Linux 環境で `cargo build --locked --release --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials` を実行し、同じ CPU 向けの環境で `nix run .#appimage -- target/release` に渡す。Nix 用の実行ファイルは使えない。作業ディレクトリに AppImage と SHA-256 ファイルを出力する。
 
-[配布用ワークフロー](../../.github/workflows/appimage.yml)は手動実行または `v*` タグで Debian 12 上の x86_64 版をビルドし、展開実行を検証して成果物を保存する。公開は別途行う。[導入と復旧](../../prompts/distribution/appimage.md)を参照。
+[配布用ワークフロー](../../.github/workflows/appimage.yml)は手動実行または `v*` タグで Debian 12 上の x86_64 版をビルドし、展開実行を検証し、FUSE を利用できるランナーでは通常起動も試して成果物を保存する。公開は別途行う。[導入と復旧](../../prompts/distribution/appimage.md)を参照。
 
 ## 検証範囲
 
 | 対象 | 確認した範囲 |
 | --- | --- |
-| Git Flake | 資格情報の入力 7 件のうち 3 件が未追跡で欠落。追加予定に登録後は全件を認識 |
+| Git Flake | Polkit ・ systemd を含む認証関連のソース 9 件を認識 |
 | Home Manager | 一般 Linux と NixOS のパッケージ選択、個別連携、配布版 unit の参照を評価。ホストには未適用 |
+| AppImage（x86_64） | [Debian 12 のビルドと展開実行](https://github.com/T4ko0522/keyveil/actions/runs/51326579939)で CLI ・ Pinentry ・固定リンクを検証。実セッションでの常駐と認証は未確認 |
 | Debian Bookworm | Nix のないコンテナでコマンド配置、実行前プレビュー、CLI、診断、デーモンの対象 50 件と隔離 D-Bus でのセッション試験が成功。実機 D-Bus 用 2 件は対象外 |
 | Niri | 実セッションで出力・全画面状態、配列、layer shell、presentation を照会 |
 | Sway | 隔離した Sway 1.12 で [SSH AskPass のフォーカス・失効・クリップボード](../poc/p10-secret-input/implementation.md#実-cli-からのフォーカス要求と失効)を検証 |

@@ -7,6 +7,8 @@
   programs ? { },
   gnupg,
   openssh,
+  polkit,
+  glib,
   systemd,
   preview ? false,
 }:
@@ -59,10 +61,19 @@ rustPlatform.buildRustPackage {
     install -Dm644 crates/overlay/assets/lobe/LICENSE "$out/share/licenses/keyveil/lobe-icons/LICENSE"
     ln -s ${fontPaths.licenses} "$out/share/licenses/keyveil/fonts"
     for bin in "$out/bin/"*; do
+      extraLibs=""
+      if [ "$bin" = "$out/bin/keyveil-polkit-agent" ]; then
+        extraLibs=":${
+          lib.makeLibraryPath [
+            polkit
+            glib
+          ]
+        }"
+      fi
       wrapProgram "$bin" \
         --set-default KEYVEIL_FONT ${fontPaths.KEYVEIL_FONT} \
         --set-default KEYVEIL_CODE_FONT ${fontPaths.KEYVEIL_CODE_FONT} \
-        --prefix LD_LIBRARY_PATH : ${runtimeLibraryPath} --prefix PATH : ${
+        --prefix LD_LIBRARY_PATH : "${runtimeLibraryPath}$extraLibs" --prefix PATH : ${
           lib.makeBinPath [
             gnupg
             openssh
@@ -72,7 +83,7 @@ rustPlatform.buildRustPackage {
     done
   ''
   + lib.optionalString (!preview) ''
-    for program in keyveil keyveild keyveil-gpg keyveil-pinentry keyveil-ssh keyveil-{ssh,git,sudo}-askpass; do
+    for program in keyveil keyveild keyveil-gpg keyveil-pinentry keyveil-ssh keyveil-{ssh,git,sudo}-askpass keyveil-{polkit,systemd}-agent; do
       test -x "$out/bin/$program" || { echo "missing $program" >&2; exit 1; }
     done
     install -Dm644 integrations/claude/settings.json "$out/share/keyveil/integrations/claude/settings.json"

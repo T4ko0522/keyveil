@@ -2,7 +2,7 @@
 set -eu
 name=${ARGV0##*/}
 case "$name" in
-    keyveild|keyveil-gpg|keyveil-pinentry|keyveil-ssh|keyveil-ssh-askpass|keyveil-git-askpass|keyveil-sudo-askpass) ;;
+    keyveild|keyveil-gpg|keyveil-pinentry|keyveil-ssh|keyveil-ssh-askpass|keyveil-git-askpass|keyveil-sudo-askpass|keyveil-polkit-agent|keyveil-systemd-agent) ;;
     *) name=keyveil ;;
 esac
 export KEYVEIL_APPIMAGE="$APPIMAGE"

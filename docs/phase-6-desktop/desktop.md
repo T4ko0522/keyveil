@@ -26,7 +26,13 @@
 | `sshAskpass` | SSH の AskPass を指定し、利用を優先する |
 | `gitAskpass` | Git HTTPS 用に `GIT_ASKPASS` を設定する |
 | `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。AI Sudo は対象外 |
+| `polkitAgent` | グラフィカルセッションで `keyveil-polkit-agent` を起動する。既存のエージェントと登録が競合すると起動に失敗する |
+| `systemdPasswordAgent` | `keyveil-systemd-agent --user` を起動し、同じユーザーの systemd パスワード要求に応答する |
 | `installSkill` | Keyveil のデータディレクトリに AI Sudo の Skill を配置する |
+
+Polkit にはローカルのアクティブなセッションを示す `XDG_SESSION_ID` と libpolkit-agent が必要。認証候補が複数ある場合は表示された UID から 1 つを入力する。既存エージェントの停止や復元は自動で行わない。
+
+systemd は `$XDG_RUNTIME_DIR/systemd/ask-password` 内の要求だけを扱う。入力文字数の非表示が必要な `Silent=yes` の要求には応答しない。同一 UID のプロセスも要求を作成できるため、発行元を確認できない要求には応答しない。システム全体の要求は [PoC](../poc/p16-desktop-agents/summary.md) に限る。
 
 ## Home Manager を使わない場合
 

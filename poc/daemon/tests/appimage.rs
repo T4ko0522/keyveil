@@ -1,4 +1,4 @@
-//! Exercise the release artifact without mounting FUSE or changing user settings.
+//! Exercise the release artifact without changing user settings.
 use std::{fs, os::unix::fs::symlink, path::PathBuf, process::Command};
 
 #[test]
@@ -47,5 +47,39 @@ fn appimage_dispatches_helpers_and_exports_stable_paths() {
     }
     let out = run("keyveil-pinentry", &[]);
     assert!(out.stdout.starts_with(b"OK"), "{out:?}");
+    // No session ID or --user flag: neither helper may register or start watching.
+    for (name, diagnostic) in [
+        ("keyveil-polkit-agent", "keyveil-polkit-agent:"),
+        (
+            "keyveil-systemd-agent",
+            "systemd password agent unavailable",
+        ),
+    ] {
+        symlink("Keyveil.AppImage", dir.join(name)).unwrap();
+        let out = run(name, &[]);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(diagnostic),
+            "{out:?}"
+        );
+    }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "requires a FUSE capable Linux runner and KEYVEIL_TEST_IMAGE"]
+fn appimage_starts_with_fuse() {
+    let image = fs::canonicalize(std::env::var_os("KEYVEIL_TEST_IMAGE").unwrap()).unwrap();
+    let dir = std::env::temp_dir().join(format!("keyveil-fuse-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let out = Command::new(image)
+        .arg("integrations")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &dir)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(out.status.success(), "{out:?}");
 }

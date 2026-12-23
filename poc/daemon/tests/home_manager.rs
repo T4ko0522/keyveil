@@ -283,3 +283,50 @@ in {
         );
     }
 }
+
+#[test]
+#[ignore = "evaluates agent services without activating them"]
+fn desktop_agents_are_independently_opted_in() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = Command::new("nix").current_dir(repo).args(["eval", "--json", "--impure", "--expr", r#"
+let
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ evaluate = options:
+ let c = (project.inputs.home-manager.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
+   home.username = "keyveil-eval";
+   home.homeDirectory = "/tmp/keyveil-eval";
+   home.stateVersion = "26.05";
+   services.keyveil = { enable = true; } // options;
+ } ]; }).config;
+ in builtins.mapAttrs (_: v: { inherit (v.Service) ExecStart; inherit (v.Install) WantedBy; })
+   (pkgs.lib.filterAttrs (n: _: pkgs.lib.hasPrefix "keyveil-" n) c.systemd.user.services);
+in {
+ default = evaluate {};
+ disabled = evaluate { enable = false; polkitAgent = true; systemdPasswordAgent = true; };
+ polkit = evaluate { polkitAgent = true; };
+ systemd = evaluate { systemdPasswordAgent = true; };
+ package = toString project.packages.${builtins.currentSystem}.default;
+}
+"#]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    for case in ["default", "disabled"] {
+        assert_eq!(v[case], serde_json::json!({}));
+    }
+    for (kind, args) in [("polkit", ""), ("systemd", " --user")] {
+        let name = format!("keyveil-{kind}-agent");
+        let package = v["package"].as_str().unwrap();
+        assert_eq!(
+            v[kind],
+            serde_json::json!({(name.clone()): {
+                "ExecStart": [format!("{package}/bin/{name}{args}")],
+                "WantedBy": ["graphical-session.target"]
+            }})
+        );
+    }
+}

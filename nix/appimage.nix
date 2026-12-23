@@ -33,7 +33,7 @@ writeShellApplication {
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     app="$tmp/AppDir"
-    for name in keyveil keyveild keyveil-gpg keyveil-pinentry keyveil-ssh keyveil-{ssh,git,sudo}-askpass; do
+    for name in keyveil keyveild keyveil-gpg keyveil-pinentry keyveil-ssh keyveil-{ssh,git,sudo}-askpass keyveil-{polkit,systemd}-agent; do
       readelf -l "$bin/$name" | grep -E 'interpreter: /lib(64)?/ld-linux-${
         builtins.replaceStrings [ "_" ] [ "-" ] arch
       }\.so\.' >/dev/null || {

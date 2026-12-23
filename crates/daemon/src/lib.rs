@@ -37,6 +37,8 @@ pub fn new_request_id() -> io::Result<String> {
 pub enum Kind {
     AgentSudo,
     Notification,
+    /// Waiting for physical presence, never an input or an approval.
+    Touch,
     Interaction,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +92,7 @@ struct Lease {
     owner: u64,
     id: String,
     kind: Kind,
+    continued: bool,
     deadline: u64,
     started: u64,
     revoked: Option<RevocationReason>,
@@ -149,6 +152,7 @@ impl Manager {
                     owner,
                     id: id.clone(),
                     kind,
+                    continued: false,
                     deadline: deadline_ms,
                     started: now,
                     revoked: None,
@@ -174,6 +178,7 @@ impl Manager {
                     return Event::Rejected;
                 };
                 lease.kind = Kind::Notification;
+                lease.continued = true;
                 Event::Granted { id }
             }
             Command::FinishInteraction { id } => {
@@ -219,6 +224,18 @@ impl Manager {
             }
             Command::Poll => match self.active.as_mut().filter(|l| l.owner == owner) {
                 Some(l) if l.revoked.is_some() => Event::Revoked { id: l.id.clone() },
+                // A signature may be waiting for physical presence after PIN entry.
+                // Yield only the progress panel, never the PIN entry itself. A
+                // touch hint must in turn yield to input (e.g. a PIN retry).
+                Some(l)
+                    if self.queue.iter().any(|next| {
+                        (l.continued && next.kind == Kind::Touch)
+                            || (l.kind == Kind::Touch && next.kind == Kind::Interaction)
+                    }) =>
+                {
+                    l.revoked = Some(RevocationReason::Cancelled);
+                    Event::Revoked { id: l.id.clone() }
+                }
                 Some(l) => {
                     if !l.announced {
                         l.announced = true;

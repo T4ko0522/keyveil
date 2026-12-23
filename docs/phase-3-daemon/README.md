@@ -1,5 +1,7 @@
 # Phase 3　常駐処理とタッチ通知
 
+OpenPGP と SSH のタッチ待機用に表示権の種別を追加した。対話の対象テスト 5 件が通過。入力中は表示を維持し、送信後の処理中表示はタッチ待ちに、タッチ待ちは再入力に譲る。いずれも返却か切断を待って次を表示する。
+
 Unix ソケット、表示権管理、クライアント、systemd user service と Home Manager モジュールを実装した。[実装と制約](daemon.md)
 
 実機で [短時間ロック・サスペンド時の通知終了と復帰後の再表示防止](../poc/p12-session-lock/implementation.md#実機での短時間ロックとサスペンド)、[YubiKey の選択要求とタッチ応答、通常 sudo の待機通知](../poc/p07-touch/implementation.md) を確認した。

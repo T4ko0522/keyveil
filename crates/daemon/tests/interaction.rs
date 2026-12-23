@@ -1,6 +1,66 @@
 use keyveil_daemon::{Command, Event, Kind, Manager};
 
 #[test]
+fn touch_wait_can_replace_progress_only_after_input_and_release() {
+    let mut manager = Manager::default();
+    let request = |id: &str, kind| Command::Request {
+        id: id.into(),
+        kind,
+        deadline_ms: 100,
+    };
+    let id = String::from("pin");
+    manager.command(1, request(&id, Kind::Interaction), 1);
+    assert_eq!(
+        manager.command(2, request("touch", Kind::Touch), 2),
+        Event::Queued
+    );
+    assert!(matches!(
+        manager.command(1, Command::Poll, 3),
+        Event::Granted { .. }
+    ));
+    let transfer = Command::ContinueNotification { id: id.clone() };
+    assert!(matches!(
+        manager.command(1, transfer, 4),
+        Event::Granted { .. }
+    ));
+    assert_eq!(
+        manager.command(1, Command::Poll, 5),
+        Event::Revoked { id: id.clone() }
+    );
+    assert_eq!(manager.command(2, Command::Poll, 6), Event::Queued);
+    manager.command(1, Command::Release { id }, 7);
+    assert_eq!(
+        manager.command(2, Command::Poll, 8),
+        Event::Granted { id: "touch".into() }
+    );
+}
+
+#[test]
+fn a_touch_hint_cannot_hold_up_a_pin_retry() {
+    let mut manager = Manager::default();
+    let request = |kind| Command::Request {
+        id: "same-id-different-owner".into(),
+        kind,
+        deadline_ms: 100,
+    };
+    manager.command(1, request(Kind::Touch), 1);
+    assert_eq!(
+        manager.command(2, request(Kind::Interaction), 2),
+        Event::Queued
+    );
+    assert!(matches!(
+        manager.command(1, Command::Poll, 3),
+        Event::Revoked { .. }
+    ));
+    assert_eq!(manager.command(2, Command::Poll, 4), Event::Queued);
+    manager.disconnect(1);
+    assert!(matches!(
+        manager.command(2, Command::Poll, 5),
+        Event::Granted { .. }
+    ));
+}
+
+#[test]
 fn only_a_live_interaction_can_commit_at_release() {
     for (locked, now, expected) in [
         (true, 2, Event::Rejected),

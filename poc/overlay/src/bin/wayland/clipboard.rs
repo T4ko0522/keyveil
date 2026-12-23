@@ -178,6 +178,14 @@ pub(super) fn exercise(
     desktop: impl Desktop,
     trace: click::Trace,
 ) {
+    let password_only = env::args().nth(4).as_deref() == Some("--password-only");
+    if password_only {
+        assert!(
+            fs::read_dir("/sys").unwrap().next().is_none(),
+            "password-only probe requires an empty /sys mount"
+        );
+    }
+    let pinentry = Path::new(askpass.get_program()).file_name().unwrap() == "keyveil-pinentry";
     let (conn, kb) = keyboard(socket, root);
     let session = focus::Fixture::start(root, &askpass, &client, false);
     let mut selections = [
@@ -213,10 +221,12 @@ pub(super) fn exercise(
         desktop.click();
         thread::sleep(Duration::from_millis(180));
     };
-    askpass
-        .arg("Fixture")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    askpass.stdout(Stdio::piped()).stderr(Stdio::null());
+    if pinentry {
+        askpass.stdin(Stdio::piped());
+    } else {
+        askpass.arg("Fixture");
+    }
     let input = || askpass_frame(&client, &desktop);
     #[derive(Debug, Clone, Copy)]
     enum Round {
@@ -236,7 +246,9 @@ pub(super) fn exercise(
     }
     let mut missed_click = false;
     let lifecycle = env::args().nth(4).as_deref() == Some("--lifecycle");
-    let rounds = if lifecycle {
+    let rounds = if password_only {
+        &[Round::Escape, Round::Next, Round::Revoke, Round::Next][..]
+    } else if lifecycle {
         &[Round::Escape, Round::Expire, Round::Next][..]
     } else {
         &[
@@ -252,6 +264,15 @@ pub(super) fn exercise(
             move_to(50, 500);
         }
         let mut dialog = Process(askpass.spawn().unwrap());
+        if pinentry {
+            dialog
+                .0
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"SETDESC Fixture\nGETPIN\nBYE\n")
+                .unwrap();
+        }
         let protocol = Arc::new(Mutex::new(Protocol::default()));
         let reader = dialog.0.stderr.take().map(|stderr| {
             let protocol = protocol.clone();
@@ -367,15 +388,27 @@ pub(super) fn exercise(
             .unwrap()
             .read_to_end(&mut output)
             .unwrap();
-        match expected {
-            Some(text) => assert!(
-                status.success() && matches_answer(&output, text),
-                "unexpected response in round {round:?}"
-            ),
-            None => assert!(
-                status.code() == Some(1) && output.is_empty(),
-                "revoked response"
-            ),
+        if pinentry {
+            assert!(status.success());
+            let result = match expected {
+                Some(text) => format!(
+                    "OK ready\nOK\nD {}\nOK\nOK\n",
+                    std::str::from_utf8(text).unwrap()
+                ),
+                None => "OK ready\nOK\nERR 83886179 canceled\nOK\n".into(),
+            };
+            assert_eq!(output, result.as_bytes());
+        } else {
+            match expected {
+                Some(text) => assert!(
+                    status.success() && matches_answer(&output, text),
+                    "unexpected response in round {round:?}"
+                ),
+                None => assert!(
+                    status.code() == Some(1) && output.is_empty(),
+                    "revoked response"
+                ),
+            }
         }
         check();
         session.verify_return(&client);

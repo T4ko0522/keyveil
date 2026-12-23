@@ -90,3 +90,11 @@ Wayland layer-shell の Overlay 層で `ExclusiveZone::Ignore` を指定し、�
 隔離検証は `poc/target/debug/wayland target/debug/keyveil-ssh-askpass --hyprland --shortcut` と、`--hyprland` を `--niri` に替えた呼び出しを使う。Hyprland は KWin の仮想出力と仮想キーボード、Niri は Xvfb と xdotool を必要とする。Niri の追加ライブラリ探索先は [既存の隔離手順](../poc/p02-layer-shell/implementation.md)に従う。`TMPDIR=/dev/shm` は Nix シェルに入った後の実行環境に指定する。
 
 専用の F12 バインドから実 CLI を起動し、要求なしは終了コード 1、表示中は 0 とキーボードの enter、模擬スリープ中は 1 を確認する。実機のキーバインド設定と物理入力は対象外。
+
+## キーのない環境での入力
+
+`poc/target/debug/wayland` に対象バイナリ、`--askpass --clipboard --password-only` を指定する。Sway 1.12 と foot、grim、libxkbcommon、wl-clipboard、bubblewrap が必要。実行時は bubblewrap の `--unshare-user --bind / / --dev /dev --tmpfs /sys --die-with-parent` で専用のデバイスと空の sysfs を用意する。Sway は `sway-unwrapped` の実行ファイルを PATH の先頭で選ぶ。検証は `/sys` にエントリーがあれば開始を拒否する。
+
+sudo AskPass、SSH AskPass、Pinentry をそれぞれ直接起動し、各 4 要求で Esc 取消、新規入力、模擬 logind のロックによる破棄、次の要求の新規入力を確認した。取消とロックでは入力値を返さず、復旧後は今回の値だけを返した。クリップボードと primary selection は変わらず、表示権返却後のフォーカス要求は拒否された。
+
+USB とキーの着脱を観測できる sysfs は公開しない。キーの実機状態に依存せず、タッチを要求しない入力要求が完了した。PAM 認証、GPG の鍵操作、SSH サーバーへのログインはこの試験の対象外。

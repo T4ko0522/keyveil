@@ -36,7 +36,7 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | --- | --- |
 | Git Flake | Polkit ・ systemd を含む認証関連のソース 9 件を認識 |
 | Home Manager | 一般 Linux と NixOS のパッケージ選択、個別連携、配布版 unit の参照を評価。ホストには未適用 |
-| AppImage（x86_64） | [Debian 12 のビルドと展開実行](https://github.com/T4ko0522/keyveil/actions/runs/51326579939)で CLI ・ Pinentry ・固定リンクを検証。実セッションでの常駐と認証は未確認 |
+| AppImage（x86_64） | [CI で FUSE 起動](https://github.com/T4ko0522/keyveil/actions/runs/51330341440)を確認。Debian 12 ・ Ubuntu 24.04.5 ・ Fedora 45 ・ Arch Linux のコンテナで展開実行し、CLI、Pinentry、固定リンク、Polkit ・ systemd への振り分けを確認。実セッションでの常駐と認証は未確認 |
 | Debian Bookworm | Nix のないコンテナでコマンド配置、実行前プレビュー、CLI、診断、デーモンの対象 50 件と隔離 D-Bus でのセッション試験が成功。実機 D-Bus 用 2 件は対象外 |
 | Niri | 実セッションで出力・全画面状態、配列、layer shell、presentation を照会 |
 | Sway | 隔離した Sway 1.12 で [SSH AskPass のフォーカス・失効・クリップボード](../poc/p10-secret-input/implementation.md#実-cli-からのフォーカス要求と失効)を検証 |

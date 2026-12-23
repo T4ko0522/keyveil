@@ -27,4 +27,4 @@ NixOS の[標準導入](../../prompts/distribution/nixos.md)を Home Manager 単
 
 [cf-edgeNix への公開](../../.github/workflows/publish-cache.yml)を main の CI 成功後と手動実行に限定した。actionlint、設定状況ごとの分岐、公開対象と `packages.x86_64-linux.default` のビルド定義の一致を確認した。初回公開は production の設定後に確認する。
 
-[AppImage の手動 CI](https://github.com/T4ko0522/keyveil/actions/runs/51326579939) で Debian 12 でのビルド、チェックサム、展開実行と成果物の保存に成功した。追加認証の同梱と FUSE 起動は後続の変更で確認する。
+[追加認証を含む AppImage](https://github.com/T4ko0522/keyveil/actions/runs/51330341440) の通常起動と展開実行が CI で成功した。成果物の SHA-256 を確認し、ネットワークを切った [4 環境](compatibility.md#検証範囲) で同じ Rust 試験を実行した。実セッションの認証は未検証。

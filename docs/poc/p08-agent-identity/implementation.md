@@ -27,3 +27,11 @@
 ## 作業場所と実行元の再検証
 
 `opencode_plugin` の Rust テストで空白・引用符を含むパスの引数と並行要求の出力先を確認した。CLI の `broker_cross_process_scope_and_lifetime` で、ストア外のラッパー風の実行名には前回の比較情報を返さないことを確認した。[Issue #38](https://github.com/T4ko0522/keyveil/issues/38)
+
+## OpenCode と DeepSeek の識別
+
+上記の `opencode_plugin` を OpenCode 2.6.6 で再実行した。`run --standalone --auto` から OpenAI 互換の模擬 API に `deepseek-v4-flash` を要求し、shell の子プロセスでセッションと選択モデルの一致を確認した。プラグインが伝えるプロバイダー名は deepseek だが、接続先はループバックのため Keyveil の送信先は不明となる。
+
+[単独起動時の識別漏れ #43](https://github.com/T4ko0522/keyveil/issues/43) は引数解析を修正し、DeepSeek 直接・ OpenCode 経由・ OpenRouter 経由を単体試験で区別した。OpenCode の無料枠への実要求は HTTP 429 で、実モデルの応答は未確認。
+
+Codex セッション内で `nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test codex_session -- --ignored` を実行し、祖先から Codex を検出し、申告なしに OpenAI を推定した。

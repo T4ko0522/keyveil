@@ -193,7 +193,7 @@ pub(super) fn resolve(id: &mut Identity, args: &[String], ctx: &Context<'_>) {
                 }
                 models.push(value);
             }
-            "--print-logs" | "--continue" | "-c" => {}
+            "--standalone" | "--auto" | "--print-logs" | "--continue" | "-c" => {}
             "--log-level" | "--agent" | "--session" | "-s" | "--title" | "--variant"
             | "--format" | "--file" | "-f" => {
                 if inline.is_none() && args.next().is_none() {

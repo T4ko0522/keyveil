@@ -184,3 +184,43 @@ fn v2_explicit_model_and_per_model_route_override() {
     assert_eq!(id.provider.value, None);
     assert_eq!(id.model.value.as_deref(), Some("gpt-5"));
 }
+
+#[test]
+fn standalone_run_keeps_deepseek_model_separate_from_the_api_service() {
+    let root = tempfile::tempdir().unwrap();
+    for (route, service, model) in [
+        (
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode",
+            "deepseek-v4.1-flash-free",
+        ),
+        (
+            "deepseek/deepseek-v4-flash",
+            "deepseek",
+            "deepseek-v4-flash",
+        ),
+        (
+            "openrouter/deepseek/deepseek-v4-flash",
+            "openrouter",
+            "deepseek/deepseek-v4-flash",
+        ),
+    ] {
+        let identity = identify(
+            root.path(),
+            root.path(),
+            &[
+                "run",
+                "--standalone",
+                "--auto",
+                "--format",
+                "json",
+                "-m",
+                route,
+                "prompt",
+            ],
+            &[],
+        );
+        assert_eq!(identity.provider.value.as_deref(), Some(service));
+        assert_eq!(identity.model.value.as_deref(), Some(model));
+    }
+}

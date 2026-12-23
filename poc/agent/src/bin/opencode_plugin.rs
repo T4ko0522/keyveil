@@ -37,6 +37,27 @@ fn loopback() {
     }
 }
 fn probe(path: &Path) {
+    if env::args().nth(3).as_deref() == Some("--deepseek") {
+        let invocation = keyveil_agent::Invocation::parse(
+            &["--impact", "identity probe", "--", "/bin/true"].map(String::from),
+            env::current_dir().unwrap(),
+        )
+        .unwrap();
+        let id = keyveil_agent::identify_current(&invocation);
+        assert_eq!(id.harness.value.as_deref(), Some("opencode"));
+        assert_eq!(id.model.value.as_deref(), Some("deepseek-v4-flash"));
+        assert_eq!(id.provider.source, keyveil_agent::Source::Unknown);
+        assert_eq!(
+            env::var("KEYVEIL_OPENCODE_PROVIDER").as_deref(),
+            Ok("deepseek")
+        );
+        assert_eq!(
+            env::var("KEYVEIL_OPENCODE_SESSION").unwrap(),
+            env::var("OPENCODE_SESSION_ID").unwrap()
+        );
+        fs::write(path, "deepseek model verified; local endpoint unknown").unwrap();
+        return;
+    }
     let parallel = env::args().any(|arg| arg == "--parallel");
     let names = [
         "HOME",
@@ -187,7 +208,26 @@ fn response(command: &str, tools: bool) -> String {
     result += &event("message_stop", r#"{"type":"message_stop"}"#);
     result
 }
-fn http(mut socket: TcpStream, command: &str) {
+fn chat_response(command: &str, tools: bool) -> String {
+    use serde_json::json;
+    let chunk = |delta: serde_json::Value, finish: Option<&str>| {
+        let event = json!({"id":"chatcmpl-fixture", "object":"chat.completion.chunk",
+            "created":1, "model":"deepseek-v4-flash",
+            "choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+        format!("data: {event}\n\n")
+    };
+    let (delta, reason) = if tools {
+        (
+            json!({"role":"assistant","tool_calls":[{"index":0,"id":"call_fixture","type":"function",
+            "function":{"name":"shell","arguments":tool_input(command,"Check model selection")}}]}),
+            "tool_calls",
+        )
+    } else {
+        (json!({"role":"assistant","content":"Done"}), "stop")
+    };
+    chunk(delta, None) + &chunk(json!({}), Some(reason)) + "data: [DONE]\n\n"
+}
+fn http(mut socket: TcpStream, command: &str, deepseek: bool) {
     socket
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
@@ -225,10 +265,24 @@ fn http(mut socket: TcpStream, command: &str) {
         }
     }
     let request = String::from_utf8_lossy(&bytes);
-    let body = response(
-        command,
-        request.contains("\"tools\"") && !request.contains("tool_result"),
-    );
+    let body = if deepseek {
+        let json: serde_json::Value =
+            serde_json::from_slice(&bytes[header_end.unwrap()..]).unwrap();
+        assert!(request.starts_with("POST /v1/chat/completions "));
+        assert_eq!(json["model"], "deepseek-v4-flash");
+        let tools = json["tools"].is_array()
+            && !json["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["role"] == "tool");
+        chat_response(command, tools)
+    } else {
+        response(
+            command,
+            request.contains("\"tools\"") && !request.contains("tool_result"),
+        )
+    };
     let reply = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -245,14 +299,11 @@ fn run(root: &Path, opencode: &Path, plugin: &Path) {
             .all(|line| line.split_whitespace().next() == Some("lo")),
         "non-loopback network route in isolated probe"
     );
-    for (enabled, parallel) in [(false, false), (true, false), (true, true)] {
-        let dir = root.join(if parallel {
-            "parallel"
-        } else if enabled {
-            "on"
-        } else {
-            "off"
-        });
+    for scenario in ["off", "on", "parallel", "deepseek"] {
+        let enabled = scenario != "off";
+        let parallel = scenario == "parallel";
+        let deepseek = scenario == "deepseek";
+        let dir = root.join(scenario);
         fs::create_dir_all(dir.join("config/opencode/plugins")).unwrap();
         fs::create_dir_all(dir.join("work")).unwrap();
         if enabled {
@@ -260,17 +311,41 @@ fn run(root: &Path, opencode: &Path, plugin: &Path) {
         }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        fs::write(dir.join("config/opencode/opencode.json"),format!(r#"{{"model":"anthropic/claude-opus-4-6","small_model":"anthropic/claude-opus-4-6","enabled_providers":["anthropic"],"provider":{{"anthropic":{{"npm":"@ai-sdk/anthropic","name":"Isolated","options":{{"baseURL":"http://{address}/v1","apiKey":"dummy"}},"models":{{"claude-sonnet-4-6":{{"name":"Plugin model","limit":{{"context":10000,"output":1000}}}},"claude-opus-4-6":{{"name":"Fallback model","limit":{{"context":10000,"output":1000}}}}}}}}}},"permission":{{"*":"allow"}},"share":"disabled","snapshot":false}}"#)).unwrap();
+        if deepseek {
+            let config = serde_json::json!({
+                "enabled_providers": ["deepseek"],
+                "model":"deepseek/deepseek-v4-flash","small_model":"deepseek/deepseek-v4-flash",
+                "provider": {"deepseek": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "options": {"baseURL":format!("http://{address}/v1"),"apiKey":"dummy"},
+                    "models": {"deepseek-v4-flash":{"name":"DeepSeek","limit":{"context":64000,"output":2000}}}
+                }},
+                "permission":{"*":"allow"}, "share":"disabled","snapshot":false
+            });
+            fs::write(
+                dir.join("config/opencode/opencode.json"),
+                config.to_string(),
+            )
+            .unwrap();
+        } else {
+            fs::write(dir.join("config/opencode/opencode.json"),format!(r#"{{"model":"anthropic/claude-opus-4-6","small_model":"anthropic/claude-opus-4-6","enabled_providers":["anthropic"],"provider":{{"anthropic":{{"npm":"@ai-sdk/anthropic","name":"Isolated","options":{{"baseURL":"http://{address}/v1","apiKey":"dummy"}},"models":{{"claude-sonnet-4-6":{{"name":"Plugin model","limit":{{"context":10000,"output":1000}}}},"claude-opus-4-6":{{"name":"Fallback model","limit":{{"context":10000,"output":1000}}}}}}}}}},"permission":{{"*":"allow"}},"share":"disabled","snapshot":false}}"#)).unwrap();
+        };
         let result = dir.join("result");
         let command = format!(
             "{} --probe {}{}",
             shell_word(&env::current_exe().unwrap()),
             shell_word(&result),
-            if parallel { " --parallel" } else { "" }
+            if parallel {
+                " --parallel"
+            } else if deepseek {
+                " --deepseek"
+            } else {
+                ""
+            }
         );
         let api = std::thread::spawn(move || {
             for stream in listener.incoming().take(10).flatten() {
-                http(stream, &command);
+                http(stream, &command, deepseek);
             }
         });
         let log = fs::File::create(dir.join("output")).unwrap();
@@ -282,7 +357,11 @@ fn run(root: &Path, opencode: &Path, plugin: &Path) {
                 "--format",
                 "json",
                 "-m",
-                "anthropic/claude-sonnet-4-6",
+                if deepseek {
+                    "deepseek/deepseek-v4-flash"
+                } else {
+                    "anthropic/claude-sonnet-4-6"
+                },
                 "Run the local metadata probe tool now",
             ])
             .env_clear()
@@ -299,7 +378,7 @@ fn run(root: &Path, opencode: &Path, plugin: &Path) {
             .spawn()
             .unwrap();
         let started = Instant::now();
-        while child.try_wait().unwrap().is_none() && started.elapsed() < Duration::from_secs(25) {
+        while child.try_wait().unwrap().is_none() && started.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(50));
         }
         unsafe {
@@ -309,6 +388,11 @@ fn run(root: &Path, opencode: &Path, plugin: &Path) {
         assert!(status.success(), "isolated OpenCode failed");
         drop(api);
         let value = fs::read_to_string(&result).expect("shell did not invoke the metadata probe");
+        if deepseek {
+            assert_eq!(value, "deepseek model verified; local endpoint unknown");
+            println!("{value}");
+            continue;
+        }
         if parallel {
             for path in [&result, &result.with_file_name("result-peer")] {
                 let value = fs::read_to_string(path).unwrap();

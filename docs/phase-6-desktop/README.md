@@ -7,7 +7,7 @@ Home Manager に `inputs.keyveil.homeManagerModules.default` を読み込み、`
 Home Manager でサービスと Git ・ sudo の設定の全 8 通りを評価し、無効時に既存設定が維持されることも確認した。一時ソケットで両経路の表示待ち中に応答先が切断されると要求が終了し、表示拒否時に `git credential fill` が認証情報を返さないことを確認した。両方の AskPass について、[隔離 Sway での入力・取消・復旧](desktop.md#askpass-の隔離検証)を確認した。実機の認証元との連携は未検証。
 
 - [作業項目と完了条件](desktop.md)
-- [関連する製品仕様](../../keyveil-spec.md)
+- [関連する製品仕様](../../spec.md)
 
 ## 追加機能の実装計画
 

@@ -8,7 +8,7 @@ Keyveil は Linux の Wayland 環境で、sudo、GPG、SSH から委譲された
 
 連携は個別に有効にでき、セキュリティキーがなくても使えます。一般の sudo でパスワードを入力するには、[sudoAskpass を有効にして](docs/phase-6-desktop/desktop.md) `sudo -A` を使います。[実機での検証状況](docs/phase-6-desktop/README.md)も確認してください。
 
-[仕様書](keyveil-spec.md) · [開発状況](docs/implementation.md)
+[仕様書](spec.md) · [開発状況](docs/implementation.md)
 
 ## NixOS で Home Manager から導入する
 

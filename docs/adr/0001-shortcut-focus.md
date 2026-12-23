@@ -6,7 +6,7 @@
 
 ## 背景
 
-[製品仕様](../../keyveil-spec.md) は on-demand とショートカットによるフォーカスを求める。[Sway 1.12 での検証](../poc/p10-secret-input/implementation.md#仮想キーボードと表示権の失効)では、表示中の AskPass に模擬 Focus と実 CLI の `keyveil focus` を別々に試し、on-demand の再指定から 850 ms 間はキーボードのフォーカスが移らず、入力欄のクリック後に移った。[Issue #27](https://github.com/T4ko0522/keyveil/issues/27)
+[製品仕様](../../spec.md) は on-demand とショートカットによるフォーカスを求める。[Sway 1.12 での検証](../poc/p10-secret-input/implementation.md#仮想キーボードと表示権の失効)では、表示中の AskPass に模擬 Focus と実 CLI の `keyveil focus` を別々に試し、on-demand の再指定から 850 ms 間はキーボードのフォーカスが移らず、入力欄のクリック後に移った。[Issue #27](https://github.com/T4ko0522/keyveil/issues/27)
 
 Sway 1.12 の [クリック処理](https://github.com/swaywm/sway/blob/1.12/sway/input/seatop_default.c#L242-L245)はレイヤーにフォーカスを渡す。[xdg-activation](https://github.com/swaywm/sway/blob/1.12/sway/xdg_activation_v1.c#L11-L14) は xdg_surface が対象で、[レイヤーの再配置](https://github.com/swaywm/sway/blob/1.12/sway/desktop/layer_shell.c#L110-L136)では on-demand のフォーカス維持を保証できない。
 

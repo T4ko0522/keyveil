@@ -3,7 +3,7 @@
 Keyveil の Rune UI から実 sudo を起動し、受付と終了を履歴に記録する。
 
 - [作業項目と完了条件](agent-sudo.md)
-- [関連する製品仕様](../../keyveil-spec.md)
+- [関連する製品仕様](../../spec.md)
 
 [実行元の判別設計](identity.md) で [Codex Desktop の判別不具合](https://github.com/T4ko0522/keyveil/issues/7) を修正。対象テスト 40 件が通過し、実セッションで OpenAI と設定モデルの推定を確認。Wayland 実画面でも OpenAI アイコンと推定モデルが履歴に一致。推定ラベルを外し、失敗後もモデル名が残ることを実画面で確認した。
 

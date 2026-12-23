@@ -7,7 +7,7 @@
 ホストコマンドの実行、logind の接続情報、コンポジターの選択、Nix ラッパーの識別、Rune の入力制御をそれぞれ集約した。実機での切り替えと追加環境の確認は [移行判断](../adr/0002-host-integration.md) に残した。
 
 - [作業計画と検証範囲](compatibility.md)
-- [関連する製品仕様](../../keyveil-spec.md)
+- [関連する製品仕様](../../spec.md)
 
 [再レビューで見つかった問題](https://github.com/T4ko0522/keyveil/issues/38) を修正し、配布先選択、診断、接続先、実行元判定を再検証した。ホストの PATH を引き継がない開発シェルでセッションと通知、隔離 Sway で SSH AskPass の失効を確認した。
 

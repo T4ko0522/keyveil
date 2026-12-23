@@ -9,6 +9,6 @@
 [ルートの README](../../README.md) にロゴと概要を掲載。ヘッダーはロゴの右に IBM Plex Sans Light で「Keyveil」を配置し、SVG の描画を確認した。
 
 - [作業項目と完了条件](foundation.md)
-- [関連する製品仕様](../../keyveil-spec.md)
+- [関連する製品仕様](../../spec.md)
 
 [CI の隔離 D-Bus 起動失敗 #42](https://github.com/T4ko0522/keyveil/issues/42) に対応。Polkit と公開状態の試験は専用のバス設定を指定し、ホストのセッション設定への依存を外した。対象 2 件はローカルで成功した。

@@ -651,12 +651,12 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 [[package]]
 name = "rune-alloc"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 
 [[package]]
 name = "rune-core"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 dependencies = [
  "js-sys",
  "libc",
@@ -671,7 +671,7 @@ dependencies = [
 [[package]]
 name = "rune-edit"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 dependencies = [
  "js-sys",
  "rune-core",
@@ -681,7 +681,7 @@ dependencies = [
 [[package]]
 name = "rune-motion"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 dependencies = [
  "rune-alloc",
 ]
@@ -689,7 +689,7 @@ dependencies = [
 [[package]]
 name = "rune-text-types"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 dependencies = [
  "rune-core",
  "rune-motion",
@@ -699,17 +699,17 @@ dependencies = [
 [[package]]
 name = "rune-time"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 
 [[package]]
 name = "rune-unicode"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 
 [[package]]
 name = "rune-win32"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=7e4a5140dc494a94978c0487e974cfc56ecbfffb#7e4a5140dc494a94978c0487e974cfc56ecbfffb"
+source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 
 [[package]]
 name = "rustix"

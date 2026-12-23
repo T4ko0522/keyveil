@@ -26,7 +26,7 @@ rustPlatform.buildRustPackage {
   };
   cargoLock = {
     lockFile = ../Cargo.lock;
-    outputHashes."rune-0.0.1" = "sha256-smAEAbmFWEWqjvqgfVg3v9CiRpKtfXClRKFJaDcpuhs=";
+    outputHashes."rune-0.0.1" = "sha256-OvxY2V4a93JNwD0XG11O5oH7q+QPMhi4gRH4F5o54is=";
   };
   nativeBuildInputs = [ makeWrapper ];
   env = programs;

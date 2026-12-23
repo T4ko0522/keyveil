@@ -65,7 +65,7 @@ Linux の Wayland ユーザーセッションを対象とし、初期検証は N
 
 ### 秘密入力と残り試行回数
 
-入力欄を選択してからマスク入力を開始し、Enter でその要求にだけ送信する。Rune の [SecretInput と SecretString](https://github.com/anomalyco/rune/blob/7e4a5140dc494a94978c0487e974cfc56ecbfffb/crates/rune-edit/src/secret.rs) を使い、送信後は保持しない。続く要求がなければ閉じる。再入力は認証元が求めた場合だけ受け付ける。
+入力欄を選択してからマスク入力を開始し、Enter でその要求にだけ送信する。Rune の [SecretInput と SecretString](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune-edit/src/secret.rs) を使い、送信後は保持しない。続く要求がなければ閉じる。再入力は認証元が求めた場合だけ受け付ける。
 
 秘密入力中は Caps Lock が有効なら警告し、現在のキーボード配列を表示する。取得できない状態は推測しない。
 
@@ -155,7 +155,7 @@ CLI がハーネス（エージェントの実行環境）、AI プロバイダ�
 
 ### 起動・取消・完了
 
-1. 展開した実行内容と表示権が同じ要求に属することを確認する。表示アニメーション後の内容に対する Rune の [after_presented](https://github.com/anomalyco/rune/blob/7e4a5140dc494a94978c0487e974cfc56ecbfffb/crates/rune-host/src/overlay/after_presented.rs) で `Presented(Some(timestamp))` を受けてから起動手続きに進む。時刻なし、破棄、タイムアウト、表示権喪失では起動しない。
+1. 展開した実行内容と表示権が同じ要求に属することを確認する。表示アニメーション後の内容に対する Rune の [after_presented](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune-host/src/overlay/after_presented.rs) で `Presented(Some(timestamp))` を受けてから起動手続きに進む。時刻なし、破棄、タイムアウト、表示権喪失では起動しない。
 2. 以下のユーザー設定に従い、追加の承認クリックなしで sudo を起動する。一般ユーザー権限で動作し、権限判定は sudo と PAM に委ねる。タッチ専用構成ではパスワードへの自動切り替えを許さない。
 3. 起動と取消を要求ごとに直列化する。取消が先なら起動しない。起動後は対象の停止を要求し、停止確認まで取消完了と表示しない。実行済みの変更は元に戻せない。停止を確認できない場合は結果不明とする。
 4. コマンドの標準出力と終了コードを呼び出し元へ返し、UI のログを混ぜない。終了コードだけで認証結果を断定しない。実行開始を確認できなければ「実行中」と表示せず、終了時も終了コードを添えて結果不明とする。実行開始を確実に検出する方法は実機検証で確定する。

@@ -1,7 +1,6 @@
 use super::{OverlayState, Panel, Scene, Touch};
-use keyveil_core::usb::{Change, Presence, connected_yubikeys};
+use keyveil_core::usb::{Change, Presence, connected_keys};
 use std::{
-    path::Path,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -11,7 +10,7 @@ pub(super) fn monitor(panel: Panel, stop: mpsc::Receiver<()>) {
         let mut presence = Presence::default();
         let mut clear_at = None;
         loop {
-            let count = connected_yubikeys(Path::new("/sys/bus/usb/devices")).ok();
+            let count = connected_keys().ok();
             let change = presence.observe(count);
             if change.is_some() || clear_at.is_some_and(|end| Instant::now() >= end) {
                 clear_at = change.map(|_| Instant::now() + Duration::from_millis(1500));

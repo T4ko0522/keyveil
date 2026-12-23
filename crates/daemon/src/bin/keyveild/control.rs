@@ -1,6 +1,5 @@
 use super::*;
 use keyveil_core::Notifications;
-use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Runtime {
@@ -108,8 +107,7 @@ pub(super) fn notifications(
             next_scan = Instant::now();
         }
         if config.key_left_after_seconds.is_some() && Instant::now() >= next_scan {
-            connected = reminders::connected_yubikeys(Path::new("/sys/bus/usb/devices"))
-                .is_ok_and(|n| n > 0);
+            connected = keyveil_core::usb::yubikey::connected_count().is_ok_and(|n| n > 0);
             next_scan = Instant::now() + Duration::from_secs(1);
         }
         let (locked, current) = {

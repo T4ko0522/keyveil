@@ -1,9 +1,12 @@
 # 対応環境の拡張
 
 - [ ] Hyprland、Sway、NixOS 以外の環境で同じ操作を確認する。
-- [ ] WebAuthn の検出範囲を追加環境で再検証し、他社製キー、PIV、PKCS#11、age、VPN、KeePassXC、OTP を経路ごとに評価する。
+- [ ] WebAuthn の検出範囲を追加環境で再検証し、PIV、PKCS#11、age、VPN、KeePassXC、OTP を経路ごとに評価する。
 
 ## 完了条件
+
+- キー未接続で、一般の `sudo -A` のパスワードと GPG ・ SSH のパスフレーズを入力・取消できる。
+- YubiKey 5 で、PIN 入力とタッチ待ちを区別し、接続・取り外しを確認できる。
 
 仕様の段階 4 に従い、確認できた機能と制約を環境別に公開する。
 
@@ -50,12 +53,11 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 ## 追加候補の経路別評価
 
-以下は実装と一次資料による評価で、追加環境での実測ではない。現在の接続検出は `crates/core/src/usb.rs` の Yubico VID `1050` に限定される。待機通知は指定ファイルの開閉を監視する。[P07](../poc/p07-touch/summary.md) で確認した FIDO 選択要求は試験プログラム自身が発行したもの。
+以下は実装と一次資料による評価で、追加環境での実測ではない。現在の接続検出は `crates/core/src/usb/yubikey.rs` の Yubico VID `1050` に限定される。待機通知は指定ファイルの開閉を監視する。[P07](../poc/p07-touch/summary.md) で確認した FIDO 選択要求は試験プログラム自身が発行したもの。
 
 | 対象 | 既存経路との関係と次の確認 |
 | --- | --- |
 | WebAuthn | [libfido2 の touch API](https://developers.yubico.com/libfido2/Manuals/fido_dev_get_touch_status.html) は自身が開始した選択要求を観測する。ブラウザの待機通知を得る接続点は未実装。ブラウザ由来の要求と終了を別途検証する |
-| 他社製キー | VID による接続・抜き忘れ検出の対象外。標準 Pinentry ・ SSH AskPass を使うアプリなら入力経路の候補になるが、機種ごとの動作とタッチ検出は未検証 |
 | PIV | [PIN ・タッチの方針](https://docs.yubico.com/yesdk/users-manual/application-piv/pin-touch-policies.html)はキーとスロットに依存する。PIV 用アダプターは未実装。利用アプリが SSH AskPass を呼ぶ構成ではその入力を候補にできる。PIN 入力とタッチ待機の通知を個別に検証する |
 | PKCS#11 | [C_Login](https://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/os/pkcs11-base-v2.40-os.html) の PIN は呼び出しアプリが渡す。Keyveil は PKCS#11 モジュールを提供していない。アプリの入力方法と、トークン自身に入力する protected authentication path の扱いを先に確認する |
 | age | [age-plugin-yubikey](https://github.com/str4d/age-plugin-yubikey#agent-support) は復号用エージェントを使用しない。GnuPG Pinentry への接続を前提にできない。age クライアントとプラグインの入力要求・取消に接続する PoC が必要 |

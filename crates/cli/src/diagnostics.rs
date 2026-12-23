@@ -152,7 +152,7 @@ fn inspect(checks: &mut Report) -> bool {
     );
     checks.insert(
         "yubico.usb",
-        match usb::connected_yubikeys(Path::new("/sys/bus/usb/devices")) {
+        match usb::yubikey::connected_count() {
             Ok(0) => "absent",
             Ok(_) => "present",
             Err(_) => "unknown",

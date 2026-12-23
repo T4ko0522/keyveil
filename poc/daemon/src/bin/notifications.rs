@@ -59,7 +59,7 @@ impl Server {
                 0,
                 "",
                 "Keyveil",
-                "Waiting for a YubiKey touch",
+                "Waiting for a security key touch",
                 0
             )
         );
@@ -271,7 +271,7 @@ fn main() -> io::Result<()> {
                     "--application-name",
                     "Keyveil",
                     "--",
-                    "Waiting for a YubiKey touch"
+                    "Waiting for a security key touch"
                 ]
             );
             "speech"

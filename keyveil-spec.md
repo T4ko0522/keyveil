@@ -2,13 +2,15 @@
 
 草案 v0.2 ｜ Linux ・ Wayland 向け ｜ 対象読者は実装者とデスクトップ環境の管理者
 
-Keyveil は、認証を求めている操作と次に必要な行動を、画面上部の小さなオーバーレイで知らせる。ユーザーは作業を続けながら、必要なときだけセキュリティキーに触れるか、入力欄を選んで PIN などを入力する。認証の要否と成否は各認証元が決める。
+Keyveil は、Linux デスクトップの認証要求を共通のオーバーレイにまとめる。ユーザーは操作の発生元を確認し、パスワード、パスフレーズ、PIN の入力やセキュリティキーへのタッチを行う。認証の要否、方式、成否は各認証元が決める。
 
 本仕様は計画中の機能を含む。実装済みの範囲は [フェーズ別の進捗](docs/implementation.md)、追加機能の作業項目は [実装計画](docs/phase-6-desktop/README.md) を参照する。
 
 ## 対応範囲
 
-Linux の Wayland ユーザーセッションを対象とし、初期検証は NixOS、systemd ユーザーセッション、Niri、YubiKey 5 で行う。ディストリビューションやコンポジター固有の IPC を必須にせず、必要な機能を連携ごとに判定する。Hyprland ・ Sway、他社製キーも実機で確認した組み合わせから対応表に追加する。
+Linux の Wayland ユーザーセッションを対象とし、初期検証は NixOS、systemd ユーザーセッション、Niri、YubiKey 5 で行う。ディストリビューションやコンポジター固有の IPC を必須にせず、必要な機能を連携ごとに判定する。Hyprland ・ Sway は実機で確認した組み合わせから対応表に追加する。
+
+当面はセキュリティキーを使わない環境と YubiKey を使う環境を検証する。共通 UI は認証元が求める操作を扱い、機種固有の検出は専用モジュールに分ける。他社製キーと生体認証は将来の拡張候補とする。
 
 連携ごとに以下の権限を区別する。
 
@@ -22,7 +24,7 @@ Linux の Wayland ユーザーセッションを対象とし、初期検証は N
 | AI エージェントからの管理操作 | AI Sudo で実行元・影響・コマンドを表示。既定は毎回認証 | 1 |
 | Git ・ Lazygit の OpenPGP 署名、GPG の署名・復号、pass ・ gopass ・ SOPS の GPG 利用 | [GnuPG Pinentry](https://www.gnupg.org/documentation/manuals/gnupg/Agent-Options.html) で PIN ・パスフレーズ・確認に応答。タッチ通知は検出できる場合のみ | 2 |
 | SSH 接続・ ssh-add ・ Git の SSH 署名・エージェントの使用確認 | [SSH_ASKPASS](https://man.openbsd.org/ssh) に委譲された入力・確認。セキュリティキーのタッチは別途検出 | 2 |
-| Git HTTPS、一般の sudo パスワード入力 | [GIT_ASKPASS](https://git-scm.com/book/en/v2/Git-Internals-Environment-Variables.html) と [SUDO_ASKPASS](https://www.man7.org/linux/man-pages/man8/sudoedit.8.html) を個別に有効化。AI Sudo とは分離 | 3 |
+| Git HTTPS、一般の `sudo -A` のパスワード入力 | [GIT_ASKPASS](https://git-scm.com/book/en/v2/Git-Internals-Environment-Variables.html) と [SUDO_ASKPASS](https://www.man7.org/linux/man-pages/man8/sudoedit.8.html) を個別に有効化。AI Sudo とは分離 | 3 |
 | GUI の管理操作、サービス変更、パッケージ管理 | [Polkit 認証エージェント](https://freedesktop.org/software/polkit/docs/latest/polkit-agents.html) として認証対象の選択と認証会話を処理 | 3 |
 | ログイン後のディスク解除・サービス起動時の秘密情報要求 | [systemd Password Agent](https://systemd.io/PASSWORD_AGENTS/) に届く要求のみ。権限と応答経路を検証してから有効化 | 3 |
 | ブラウザの WebAuthn ・パスキー・ U2F | 検出可能な外部キーのタッチ通知。サイト確認、PIN、アカウント選択はブラウザに任せる | 1 で検証 |

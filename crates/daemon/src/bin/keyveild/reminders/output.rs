@@ -215,9 +215,9 @@ impl NotificationSink for Bus {
 
 fn message(index: usize, japanese: bool) -> &'static str {
     match (index, japanese) {
-        (0, true) => "YubiKey のタッチを待っています",
+        (0, true) => "セキュリティキーのタッチを待っています",
         (1, true) => "YubiKey が接続されたままです",
-        (0, false) => "Waiting for a YubiKey touch",
+        (0, false) => "Waiting for a security key touch",
         _ => "A YubiKey is still connected",
     }
 }
@@ -280,6 +280,14 @@ fn run(program: &str, args: &[&str]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn touch_wait_does_not_assume_a_device_brand() {
+        assert_eq!(
+            super::message(0, true),
+            "セキュリティキーのタッチを待っています"
+        );
+        assert_eq!(super::message(0, false), "Waiting for a security key touch");
+    }
     use super::*;
     use std::{sync::mpsc, time::Duration};
     #[test]

@@ -20,6 +20,27 @@ systemd と dbus-daemon が PATH に必要。試験コードは Rust のみ。�
 
 対象 3 試験が成功。systemd 2 試験は約 2 秒、Polkit 1 試験は約 20 ms。要求ソケットと実行時ディレクトリの所有 UID は一致した。
 
-## 次の検証
+## user namespace での実 Authority と system-wide 要求
 
-Polkit の実 Authority による subject ・送信元の検証、既存 Agent との競合、PolkitAgentSession の特権 helper と PAM を隔離環境で確認する。systemd の system-wide 要求に対する権限取得も未検証。今回の成功から、これらの権限や認証の成功は判断できない。
+非特権 user/mount namespace 内に tmpfs の `/run` を作り、systemd 259 の system-wide 要求を実行した。応答・取消・ 2 秒の期限切れ、要求ファイル・ソケットの回収、削除後の応答拒否を確認した。ホストの `/run` は変更しない。mount 前に起動元と実行先の namespace の識別子が異なることを検証する。
+
+Polkit 128 は private D-Bus と tmpfs の `/etc`・`/var` を使って実 Authority を起動した。サービスの所有名取得を待ち、unix-process の登録、同じ接続からの重複拒否、別接続からの登録・解除拒否、元の接続からの解除と再登録を確認した。試験用の root と polkituser は同じ namespace UID を使うため、サービスユーザーの権限分離や非特権ユーザーの認証成功はこの試験の対象外。
+
+```sh
+nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test system_wide -- --ignored --nocapture
+KEYVEIL_POLKITD=/絶対パス/lib/polkit-1/polkitd nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test real_authority -- --ignored --nocapture
+```
+
+Polkit の試験は Nix パッケージの polkituser を使用する構成を対象とする。
+
+## VM でのユーザー認証
+
+x86_64 Linux の KVM と Nix を使い、リポジトリのルートで次を実行する。
+
+```sh
+nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test vm -- --ignored
+```
+
+ネットワークを無効にした使い捨ての NixOS ゲスト内で、各一般ユーザーが専用の疑似端末を開き、同じ UID の pkttyagent を登録する。登録完了後、内蔵エージェントを無効にした pkexec で `id -u` を実行する。パスワード要求は端末で、実行結果は別の標準出力で確認する。
+
+UID 1001 に別ユーザーのパスワードを渡すと終了コード 127 で標準出力は空だった。UID 1001 と 1002 が各自のパスワードで認証すると、両方とも終了コード 0 で標準出力は `0` と改行だけだった。

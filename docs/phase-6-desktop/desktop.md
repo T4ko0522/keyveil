@@ -1,7 +1,7 @@
 # デスクトップ統合
 
 - [x] Git HTTPS と一般の sudo の AskPass を個別に有効化する。
-- [ ] [Polkit と systemd Password Agent の PoC](../poc/p16-desktop-agents/summary.md) で実 Authority の権限とシステム全体の要求への応答を確認する。
+- [x] [Polkit と systemd Password Agent の PoC](../poc/p16-desktop-agents/summary.md) で実 Authority の権限とシステム全体の要求への応答を確認する。
 - [x] Git ・ sudo AskPass で取消、期限、切断、画面ロック、復旧を隔離検証する。
 
 ## 状態連携と操作支援

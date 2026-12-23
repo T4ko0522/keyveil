@@ -419,7 +419,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     } else if s.plan_open && !s.command_open {
         132.
     } else if code.is_some() {
-        3. * line_height
+        measured_height.ceil().min(3. * line_height)
     } else {
         104.
     };

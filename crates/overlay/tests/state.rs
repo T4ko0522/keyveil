@@ -113,11 +113,13 @@ fn close_button_is_interactive_and_background_does_not_close() {
 }
 #[cfg(feature = "rune-ui")]
 #[test]
-fn details_scroll_without_a_button_only_when_the_text_overflows() {
-    for (details, overflow) in [
-        ("one\ntwo\nthree".to_owned(), false),
-        ("one\ntwo\nthree\nfour".to_owned(), true),
-        ("長い詳細文 ".repeat(150), true),
+fn command_details_fit_up_to_three_lines_then_scroll() {
+    for (details, lines, overflow) in [
+        ("one".to_owned(), 1., false),
+        ("one\ntwo".to_owned(), 2., false),
+        ("one\ntwo\nthree".to_owned(), 3., false),
+        ("one\ntwo\nthree\nfour".to_owned(), 3., true),
+        ("長い詳細文 ".repeat(150), 3., true),
     ] {
         let mut state = OverlayState::new(Scene::Agent);
         state.details = details;
@@ -127,6 +129,12 @@ fn details_scroll_without_a_button_only_when_the_text_overflows() {
             rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
         rt.frame(0.);
         assert!(rt.find("+").is_none());
+        let details = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("details"))
+            .unwrap();
+        assert_eq!(details.rect[3], lines * (rt.state.theme.font_size + 4.));
         assert_eq!(
             rt.scroll_max_f64("details").is_some_and(|(_, y)| y > 0.),
             overflow

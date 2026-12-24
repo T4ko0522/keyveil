@@ -64,6 +64,7 @@ impl From<&str> for SourceLabel {
 pub enum CredentialAnswer {
     Secret(rune::SecretString),
     Confirmed,
+    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +74,14 @@ pub enum CredentialOperation {
     SshSign,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PasswordFeedback {
+    #[default]
+    Masked,
+    Echo,
+    Silent,
+}
+
 #[derive(Debug)]
 pub struct OverlayState {
     permit: Option<LaunchPermit>,
@@ -80,6 +89,8 @@ pub struct OverlayState {
     keyboard: ui::keyboard::State,
     #[cfg(feature = "rune-ui")]
     pub secret: rune::SecretInput,
+    pub password_feedback: PasswordFeedback,
+    pub report_password_cancellation: bool,
     #[cfg(feature = "rune-ui")]
     answer: Option<CredentialAnswer>,
     pub scene: Scene,
@@ -144,6 +155,15 @@ impl OverlayState {
     #[cfg(feature = "rune-ui")]
     pub fn take_answer(&mut self) -> Option<CredentialAnswer> {
         self.answer.take()
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub fn cancel_credential(&mut self) {
+        let credential = matches!(self.scene, Scene::Secret | Scene::Confirm) && !self.closed;
+        self.event(Event::Close);
+        if credential && self.report_password_cancellation {
+            self.answer = Some(CredentialAnswer::Cancelled);
+        }
     }
 
     #[cfg(feature = "rune-ui")]
@@ -258,6 +278,8 @@ impl OverlayState {
             keyboard: Default::default(),
             #[cfg(feature = "rune-ui")]
             secret: rune::SecretInput::empty(),
+            password_feedback: PasswordFeedback::Masked,
+            report_password_cancellation: false,
             #[cfg(feature = "rune-ui")]
             answer: None,
             touch: Touch::Waiting,

@@ -19,6 +19,14 @@ use std::{
     time::Duration,
 };
 
+pub use keyveil_overlay::PasswordFeedback;
+
+#[derive(Debug)]
+pub enum PasswordAnswer {
+    Secret(SecretString),
+    Cancelled,
+}
+
 type Render =
     fn(OverlayState, keyveil_core::Overlay, Arc<lease::LeaseSignals>) -> Option<CredentialAnswer>;
 
@@ -455,6 +463,28 @@ impl RuneUi {
         let scene = if blocked { Scene::Error } else { Scene::Secret };
         match self.agent_dialog(scene, source, prompt, cancelled)? {
             CredentialAnswer::Secret(value) if !blocked => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn password_input(
+        &self,
+        source: &str,
+        prompt: &str,
+        feedback: PasswordFeedback,
+        cancelled: impl Fn() -> bool + Send,
+    ) -> Option<PasswordAnswer> {
+        let mut state = self.prepare(Scene::Secret, source, askpass_prompt(prompt));
+        state.password_feedback = feedback;
+        state.report_password_cancellation = true;
+        state
+            .secret
+            .set_revealed(feedback == PasswordFeedback::Echo);
+        match lease::agent(&self.socket, cancelled, |signals| {
+            (self.render)(state, self.output.clone(), signals)
+        })? {
+            CredentialAnswer::Secret(value) => Some(PasswordAnswer::Secret(value)),
+            CredentialAnswer::Cancelled => Some(PasswordAnswer::Cancelled),
             _ => None,
         }
     }

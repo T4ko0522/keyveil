@@ -746,6 +746,89 @@ fn other_ssh_notifications_do_not_claim_a_touch() {
 }
 
 #[test]
+fn password_feedback_reaches_the_dialog_without_changing_secret_ownership() {
+    for feedback in [
+        PasswordFeedback::Masked,
+        PasswordFeedback::Echo,
+        PasswordFeedback::Silent,
+    ] {
+        let (dir, server) = queued_interaction();
+        let mut ui = RuneUi::new(
+            dir.path().join("daemon.sock"),
+            Theme::default(),
+            Default::default(),
+        );
+        ui.render = |mut state, _, _| {
+            assert_eq!(
+                state.secret.is_revealed(),
+                state.password_feedback == PasswordFeedback::Echo
+            );
+            state.secret.insert("fixture");
+            state.submit_credential();
+            state.take_answer()
+        };
+        let PasswordAnswer::Secret(answer) = ui
+            .password_input("systemd", "Unlock", feedback, || false)
+            .unwrap()
+        else {
+            panic!("expected secret")
+        };
+        assert!(answer.expose_secret(|value| value == "fixture"));
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn password_dialog_distinguishes_user_cancellation_from_revocation() {
+    for user_cancel in [true, false] {
+        let (dir, server) = peer(move |mut p| {
+            let Command::Request { id, .. } = command(&mut p) else {
+                panic!("expected request")
+            };
+            reply(&mut p, Event::Granted { id: id.clone() });
+            loop {
+                match command(&mut p) {
+                    Command::Poll => reply(&mut p, Event::Granted { id: id.clone() }),
+                    Command::FinishInteraction { .. } => {
+                        assert!(user_cancel);
+                        break;
+                    }
+                    Command::Release { .. } => {
+                        assert!(!user_cancel);
+                        break;
+                    }
+                    _ => panic!("unexpected command"),
+                }
+            }
+            reply(&mut p, Event::Idle);
+        });
+        let mut ui = RuneUi::new(
+            dir.path().join("daemon.sock"),
+            Theme::default(),
+            Default::default(),
+        );
+        ui.render = if user_cancel {
+            |mut state, _, _| {
+                state.cancel_credential();
+                state.take_answer()
+            }
+        } else {
+            |mut state, _, _| {
+                state.event(keyveil_overlay::Event::Close);
+                state.take_answer()
+            }
+        };
+        let answer = ui.password_input("systemd", "Unlock", PasswordFeedback::Silent, || false);
+        assert_eq!(
+            matches!(answer, Some(PasswordAnswer::Cancelled)),
+            user_cancel
+        );
+        assert_eq!(answer.is_none(), !user_cancel);
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn agent_pin_stops_before_the_last_attempt_and_never_returns_a_secret() {
     for attempts in [Attempts::Last, Attempts::Locked] {
         let (dir, server) = queued_interaction();

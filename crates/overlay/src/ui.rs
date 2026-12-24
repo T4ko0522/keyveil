@@ -213,7 +213,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .color(close_color)
                 .font(rune::TextStyle::new(17., 500.)),
         )
-        .on_press(|s: &mut OverlayState| s.event(Event::Close));
+        .on_press(|s: &mut OverlayState| s.cancel_credential());
     let compact =
         !s.expanded() || matches!(s.scene, Scene::Touch | Scene::Success | Scene::Running);
     let width = if compact {
@@ -516,7 +516,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         })
         .on_focus_within_change(|s: &mut OverlayState, within, _| s.focused = within)
         // Wayland delivers Escape to the focused surface even if no field has focus.
-        .on_escape(|s: &mut OverlayState, _| s.event(Event::Close));
+        .on_escape(|s: &mut OverlayState, _| s.cancel_credential());
     if s.collapsed {
         body = body.on_hover_change(|s: &mut OverlayState, inside, tx| {
             s.event(Event::Hover(inside));
@@ -637,6 +637,11 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .fill(Color::srgb(if s.focused { 0x363636 } else { 0x202020 }))
                 .child(
                     rune::secret_input(&s.secret, body_font)
+                        .layer_opacity(if s.password_feedback == crate::PasswordFeedback::Silent {
+                            0.
+                        } else {
+                            1.
+                        })
                         .align(rune::Align::Start)
                         .key("secret")
                         .hit()
@@ -661,7 +666,9 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                         .on_secret_edit(|s: &mut OverlayState| &mut s.secret)
                         .on_submit(|s: &mut OverlayState, _| s.submit_credential()),
                 );
-            body = body.child(
+            body = body.child(if s.password_feedback == crate::PasswordFeedback::Silent {
+                field
+            } else {
                 field.child(control(
                     el().key(key)
                         .label(if s.japanese { ja } else { en })
@@ -673,8 +680,8 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                         })
                         .child(rune::icon(icon, 19.).color(fg.alpha(fg.a * 0.85))),
                     false,
-                )),
-            );
+                ))
+            });
         }
     }
     if s.closed {
@@ -1056,6 +1063,52 @@ mod motion_tests {
             rt.frame(0.5);
             assert_eq!(rt.state.remap_on_press, expected);
         }
+    }
+
+    #[test]
+    fn password_escape_reports_user_cancellation_and_wipes_input() {
+        let mut s = OverlayState::new(Scene::Secret);
+        s.theme.animation = false;
+        s.report_password_cancellation = true;
+        s.secret.insert("fixture");
+        let mut rt = rune::Runtime::new(s, view, OVERLAY_SIZE, rune::Env::new(true, 1.));
+        rt.frame(0.);
+        let (x, y) = rt.find("secret").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        rt.key(rune::KeyEvent::from(rune::Key::Escape));
+        rt.frame(0.04);
+        assert!(rt.state.secret.is_empty());
+        assert!(matches!(
+            rt.state.take_answer(),
+            Some(crate::CredentialAnswer::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn silent_password_input_has_no_visibility_control_and_retains_secure_editing() {
+        let mut s = OverlayState::new(Scene::Secret);
+        s.theme.animation = false;
+        s.password_feedback = crate::PasswordFeedback::Silent;
+        let mut rt = rune::Runtime::new(s, view, OVERLAY_SIZE, rune::Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(rt.find("secret").is_some());
+        assert!(rt.find("reveal-secret").is_none());
+        assert!(rt.find("hide-secret").is_none());
+        rt.state.secret.insert("fixture");
+        rt.frame(0.);
+        assert!(rt.find("reveal-secret").is_none());
+        let (x, y) = rt.find("secret").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.04);
+        let Some(crate::CredentialAnswer::Secret(answer)) = rt.state.take_answer() else {
+            panic!("expected secret")
+        };
+        assert!(answer.expose_secret(|value| value == "fixture"));
     }
 
     #[test]

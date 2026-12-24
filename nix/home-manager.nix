@@ -34,6 +34,13 @@ in
         description = "Keyveil nh plugin package with the supported nh executable";
       };
     };
+    plugins.age = {
+      enable = lib.mkEnableOption "Keyveil plugin for age-plugin-yubikey and agenix";
+      package = lib.mkOption {
+        type = lib.types.package;
+        description = "Keyveil age plugin package providing age-plugin-yubikey";
+      };
+    };
     plugins.pkcs11 = {
       enable = lib.mkEnableOption "Keyveil plugin for PIV and PKCS#11 tools";
       package = lib.mkOption {
@@ -54,6 +61,7 @@ in
       cfg.package
     ]
     ++ lib.optional cfg.plugins.nh.enable (lib.hiPrio cfg.plugins.nh.package)
+    ++ lib.optional cfg.plugins.age.enable (lib.hiPrio cfg.plugins.age.package)
     ++ lib.optional cfg.plugins.pkcs11.enable (lib.hiPrio cfg.plugins.pkcs11.package);
     systemd.user.services = {
       keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");

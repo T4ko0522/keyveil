@@ -507,6 +507,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyveil-plugin-age"
+version = "0.1.0"
+dependencies = [
+ "keyveil-plugin-pkcs11",
+ "rune-edit",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "keyveil-plugin-nh"
 version = "0.1.0"
 dependencies = [

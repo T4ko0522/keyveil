@@ -104,6 +104,9 @@
           services.keyveil.plugins.nh.package =
             lib.mkDefault
               self.packages.${pkgs.stdenv.hostPlatform.system}.keyveil-plugin-nh;
+          services.keyveil.plugins.age.package =
+            lib.mkDefault
+              self.packages.${pkgs.stdenv.hostPlatform.system}.keyveil-plugin-age;
           services.keyveil.plugins.pkcs11.package =
             lib.mkDefault
               self.packages.${pkgs.stdenv.hostPlatform.system}.keyveil-plugin-pkcs11;
@@ -126,6 +129,10 @@
             fontPaths = fonts pkgs;
             runtimeLibraryPath = runtimeLibraryPath pkgs;
             programs = hostPrograms pkgs // nixosPrograms;
+          };
+          keyveil-plugin-age = pkgs.callPackage ./plugin/age/package.nix {
+            fontPaths = fonts pkgs;
+            runtimeLibraryPath = runtimeLibraryPath pkgs;
           };
           keyveil-plugin-pkcs11 = pkgs.callPackage ./plugin/pkcs11/package.nix {
             fontPaths = fonts pkgs;

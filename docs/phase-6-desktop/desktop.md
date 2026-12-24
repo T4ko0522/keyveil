@@ -30,6 +30,7 @@
 | `systemdPasswordAgent` | `keyveil-systemd-agent --user` を起動し、同じユーザーの systemd パスワード要求に応答する |
 | `systemdPasswordAgentSystemWide` | `keyveil-systemd-agent --system` を起動し、管理者が許可したユーザーからシステム全体の要求に応答する |
 | `installSkill` | Keyveil のデータディレクトリに AI Sudo の Skill を配置する |
+| `plugins.age.enable` | [age と agenix の YubiKey 復号](../../plugin/age/README.md) で PIN 入力とタッチ待ちを表示する |
 
 Polkit にはローカルのアクティブなセッションを示す `XDG_SESSION_ID` と libpolkit-agent が必要。認証候補が複数ある場合は表示された UID から 1 つを入力する。既存エージェントの停止や復元は自動で行わない。
 

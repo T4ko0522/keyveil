@@ -1,6 +1,156 @@
 use std::process::Command;
 
 #[test]
+#[ignore = "evaluates the optional PIV and PKCS#11 plugin without activating it"]
+fn pkcs11_plugin_is_opt_in_and_composes_with_other_plugins() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new("nix").current_dir(repo).args(["eval", "--json", "--impure", "--expr", r#"
+let
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ evaluate = enable: pkcs11: others:
+ let c = (project.inputs.home-manager.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
+  home.username = "keyveil-eval";
+  home.homeDirectory = "/tmp/keyveil-eval";
+  home.stateVersion = "26.05";
+  services.keyveil = {
+   inherit enable;
+   plugins.pkcs11 = pkgs.lib.optionalAttrs (pkcs11 != null) { enable = pkcs11; };
+   plugins.age.enable = others;
+   plugins.nh.enable = others;
+  };
+  home.sessionVariables = {
+   SSH_ASKPASS = "/existing/ssh-askpass";
+   PINENTRY_PROGRAM = "/existing/pinentry";
+   NH_ELEVATION_STRATEGY = "sudo";
+  };
+ } ]; }).config;
+ in {
+  plugins = builtins.map (p: { name = p.pname; path = toString p; priority = p.meta.priority or 5; })
+   (builtins.filter (p: pkgs.lib.hasPrefix "keyveil-plugin-" (p.pname or "")) c.home.packages);
+  askpass = c.home.sessionVariables.SSH_ASKPASS;
+  pinentry = c.home.sessionVariables.PINENTRY_PROGRAM;
+  elevation = c.home.sessionVariables.NH_ELEVATION_STRATEGY;
+  git = c.programs.git.enable;
+  gpg = c.programs.gpg.enable;
+  agent = c.services.gpg-agent.enable;
+  assertions = builtins.all (a: a.assertion) c.assertions;
+ };
+in {
+ package = toString project.packages.${builtins.currentSystem}.keyveil-plugin-pkcs11;
+ check = toString project.checks.${builtins.currentSystem}.keyveil-plugin-pkcs11;
+ disabled = evaluate false true true;
+ default = evaluate true null false;
+ enabled = evaluate true true false;
+ combined = evaluate true true true;
+ others = evaluate true false true;
+}
+"#]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["package"], value["check"]);
+    let plugin = serde_json::json!({
+        "name": "keyveil-plugin-pkcs11", "path": value["package"], "priority": -10
+    });
+    for name in ["disabled", "default"] {
+        assert_eq!(value[name]["plugins"], serde_json::json!([]));
+    }
+    assert_eq!(
+        value["enabled"]["plugins"],
+        serde_json::json!([plugin.clone()])
+    );
+    let combined = value["combined"]["plugins"].as_array().unwrap();
+    assert_eq!(combined.len(), 3);
+    assert!(combined.contains(&plugin));
+    for name in ["keyveil-plugin-age", "keyveil-plugin-nh"] {
+        assert!(combined.iter().any(|p| p["name"] == name));
+    }
+    let others = value["others"]["plugins"].as_array().unwrap();
+    assert_eq!(others.len(), 2);
+    assert!(!others.contains(&plugin));
+    for name in ["disabled", "default", "enabled", "combined", "others"] {
+        assert_eq!(value[name]["askpass"], "/existing/ssh-askpass");
+        assert_eq!(value[name]["pinentry"], "/existing/pinentry");
+        assert_eq!(value[name]["elevation"], "sudo");
+        for key in ["git", "gpg", "agent"] {
+            assert_eq!(value[name][key], false);
+        }
+        assert_eq!(value[name]["assertions"], true);
+    }
+}
+
+#[test]
+#[ignore = "evaluates the optional age plugin without activating it"]
+fn age_plugin_is_opt_in_and_preserves_other_credentials() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new("nix").current_dir(repo).args(["eval", "--json", "--impure", "--expr", r#"
+let
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ evaluate = enable: age: nh:
+ let c = (project.inputs.home-manager.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
+  home.username = "keyveil-eval";
+  home.homeDirectory = "/tmp/keyveil-eval";
+  home.stateVersion = "26.05";
+  services.keyveil = { inherit enable; plugins.age.enable = age; plugins.nh.enable = nh; };
+  home.sessionVariables.PINENTRY_PROGRAM = "/existing/pinentry";
+  home.sessionVariables.NH_ELEVATION_STRATEGY = "sudo";
+ } ]; }).config;
+ in {
+  plugins = builtins.map (p: { name = p.pname; path = toString p; priority = p.meta.priority or 5; })
+   (builtins.filter (p: pkgs.lib.hasPrefix "keyveil-plugin-" (p.pname or "")) c.home.packages);
+  pinentry = c.home.sessionVariables.PINENTRY_PROGRAM;
+  elevation = c.home.sessionVariables.NH_ELEVATION_STRATEGY;
+  git = c.programs.git.enable;
+  gpg = c.programs.gpg.enable;
+  agent = c.services.gpg-agent.enable;
+  assertions = builtins.all (a: a.assertion) c.assertions;
+ };
+in {
+ agePackage = toString project.packages.${builtins.currentSystem}.keyveil-plugin-age;
+ nhPackage = toString project.packages.${builtins.currentSystem}.keyveil-plugin-nh;
+ disabled = evaluate false true true;
+ default = evaluate true false false;
+ age = evaluate true true false;
+ nh = evaluate true false true;
+ both = evaluate true true true;
+}
+"#]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let age = serde_json::json!({
+        "name": "keyveil-plugin-age", "path": value["agePackage"], "priority": -10
+    });
+    let nh = serde_json::json!({
+        "name": "keyveil-plugin-nh", "path": value["nhPackage"], "priority": -10
+    });
+    for name in ["disabled", "default"] {
+        assert_eq!(value[name]["plugins"], serde_json::json!([]));
+    }
+    assert_eq!(value["age"]["plugins"], serde_json::json!([age.clone()]));
+    assert_eq!(value["nh"]["plugins"], serde_json::json!([nh.clone()]));
+    let both = value["both"]["plugins"].as_array().unwrap();
+    assert_eq!(both.len(), 2);
+    assert!(both.contains(&age) && both.contains(&nh));
+    for name in ["disabled", "default", "age", "nh", "both"] {
+        assert_eq!(value[name]["pinentry"], "/existing/pinentry");
+        assert_eq!(value[name]["elevation"], "sudo");
+        for key in ["git", "gpg", "agent"] {
+            assert_eq!(value[name][key], false);
+        }
+        assert_eq!(value[name]["assertions"], true);
+    }
+}
+
+#[test]
 #[ignore = "evaluates the optional nh plugin without activating it"]
 fn nh_plugin_is_opt_in_and_preserves_the_elevation_environment() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

@@ -45,6 +45,7 @@ in
     preview
     appimage
     keyveil-plugin-nh
+    keyveil-plugin-age
     keyveil-plugin-pkcs11
     ;
   home-manager = moduleCheck "home_manager" {

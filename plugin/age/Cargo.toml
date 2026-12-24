@@ -1,0 +1,19 @@
+[package]
+name = "keyveil-plugin-age"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Keyveil dialogs for age-plugin-yubikey and agenix"
+
+[dependencies]
+keyveil-plugin-pkcs11 = { path = "../pkcs11" }
+rustix = { version = "1", features = ["process", "event"] }
+
+[dev-dependencies]
+rune-edit = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
+tempfile = "3"
+
+[[test]]
+name = "bridge"
+harness = false

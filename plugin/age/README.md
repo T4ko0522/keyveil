@@ -1,0 +1,18 @@
+# age と agenix で YubiKey を使う
+
+Wayland セッションで、YubiKey の identity を使った復号時に PIV PIN とタッチ待ちを Keyveil に表示する。実機での復号は[未検証](../../docs/phase-7-compatibility/README.md)。
+
+[Home Manager](../../README.md) で次の設定を有効にする。
+
+```nix
+services.keyveil = {
+  enable = true;
+  plugins.age.enable = true;
+};
+```
+
+適用後、`readlink -f "$(command -v age-plugin-yubikey)"` で `keyveil-plugin-age` 配下の実行ファイルが選ばれることを確認する。既存の age または rage、agenix、YubiKey の identity と PC/SC の設定をそのまま使う。GnuPG の Pinentry 設定は不要。
+
+[agenix CLI](https://github.com/ryantm/agenix/blob/main/pkgs/agenix.sh) と [agenix-rekey](https://github.com/oddlama/agenix-rekey/blob/main/modules/agenix-rekey.nix) では、復号に使う age クライアントが `PATH` からこのプラグインを選ぶと連携する。agenix-rekey の `age.rekey.agePlugins` は既存の `PATH` より優先度が低い。別のプラグインが優先される環境や、ログイン前の自動復号は対象外。
+
+[age-plugin-yubikey 0.6.0](https://github.com/str4d/age-plugin-yubikey/blob/v0.6.0/src/key.rs) が PIN を要求したときだけ入力画面を開く。取消や表示失敗時に端末で再入力を求めない。タッチ案内はスロットのポリシーとキャッシュに基づく。案内を閉じても復号は続く。成否は元のコマンドで確認する。

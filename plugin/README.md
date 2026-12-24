@@ -2,6 +2,7 @@
 
 プラグインはツールごとに導入する。常駐プロセスはプラグインを探索しない。
 
+- [age と agenix の YubiKey 認証](age/README.md)
 - [PIV ・ PKCS#11 の PIN 入力とタッチ通知](pkcs11/README.md)
 - [nh のローカルシステム切り替え](nh/README.md)
 

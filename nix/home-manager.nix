@@ -27,6 +27,13 @@ in
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
     systemdPasswordAgent = lib.mkEnableOption "Keyveil systemd user password agent";
     systemdPasswordAgentSystemWide = lib.mkEnableOption "Keyveil for system-wide systemd password requests";
+    plugins.nh = {
+      enable = lib.mkEnableOption "Keyveil plugin for local nh os switch";
+      package = lib.mkOption {
+        type = lib.types.package;
+        description = "Keyveil nh plugin package with the supported nh executable";
+      };
+    };
     plugins.pkcs11 = {
       enable = lib.mkEnableOption "Keyveil plugin for PIV and PKCS#11 tools";
       package = lib.mkOption {
@@ -46,6 +53,7 @@ in
     home.packages = [
       cfg.package
     ]
+    ++ lib.optional cfg.plugins.nh.enable (lib.hiPrio cfg.plugins.nh.package)
     ++ lib.optional cfg.plugins.pkcs11.enable (lib.hiPrio cfg.plugins.pkcs11.package);
     systemd.user.services = {
       keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");

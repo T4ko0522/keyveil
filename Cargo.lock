@@ -507,6 +507,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyveil-plugin-nh"
+version = "0.1.0"
+dependencies = [
+ "keyveil-agent",
+ "keyveil-cli",
+ "keyveil-core",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "keyveil-plugin-pkcs11"
 version = "0.1.0"
 dependencies = [

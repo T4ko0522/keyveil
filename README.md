@@ -30,6 +30,8 @@ modules = [
 
 `home-manager switch` で適用し、Wayland セッションで `keyveil doctor` を実行します。この構成で本体と常駐サービスが有効になります。[認証連携](docs/phase-6-desktop/desktop.md#home-manager-の個別設定)は必要なものだけ有効にしてください。
 
+ツールごとの[プラグイン](plugin/README.md)も選べます。ローカルの `nh os switch` で適用前にパッケージ差分を確認するには、[nh プラグイン](plugin/nh/README.md)を有効にしてください。
+
 ### バイナリキャッシュを利用する（任意）
 
 `x86_64-linux` の標準パッケージは、ビルド結果がキャッシュにあればダウンロードできます。`nix.t4ko.pet` の署名鍵を信頼する場合は、初回の `home-manager switch` の前に次の設定を NixOS のシステム構成に追加して反映してください。この鍵の信頼は Keyveil 以外のパッケージにも及びます。

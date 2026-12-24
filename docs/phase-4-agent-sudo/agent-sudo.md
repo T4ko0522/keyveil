@@ -13,7 +13,7 @@
 - Agent は [Skill](../../skills/keyveil-sudo/SKILL.md) の `--plan-json` を未検証の申告として表示する。
 - Native は既知の実行名と実体を照合する。通常ファイル 1 件の chmod は数値モード、chown ・ chgrp は `+42` 形式の ID を現在値と並べる。rm は通常ファイル 32 件までのサイズとリンク数を表示する。再帰指定や一部だけ取得できる場合は表示せず、解放容量は推定しない。
 - systemctl の start ・ stop ・ restart ・ reload は単一の `.service` が対象。system bus の GetUnit と ActiveState の読み取りに 200 ms を割り当て、未ロード・取得失敗時には状態を表示しない。
-- Provider は連携元が決まるまで、要求 ID ・実行ファイル・引数・作業場所を照合する契約までとする。Agent の申告を Provider の情報として扱わない。
+- [Provider プラグイン](../../plugin/README.md) は要求 ID ・実行ファイル・引数・作業場所を照合する。[nh](../../plugin/nh/README.md) のローカル切り替えでは、ビルド済みの構成間のパッケージ差分を表示する。
 
 前回との差分はハーネスの PID ・開始時刻・セッション ID と作業ディレクトリのパス・デバイス・ inode が一致したときだけ表示する。専用ソケットを使い、親終了時に破棄する。Node 経由などハーネスを特定できない場合や Codex app-server では表示しない。Git の表示は作業ツリー内の通常の `.git/HEAD` からブランチ名を取得できる場合に限る。
 

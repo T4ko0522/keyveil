@@ -44,6 +44,7 @@ in
     linux
     preview
     appimage
+    keyveil-plugin-nh
     keyveil-plugin-pkcs11
     ;
   home-manager = moduleCheck "home_manager" {

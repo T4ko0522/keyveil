@@ -1,5 +1,7 @@
 # Phase 4　AI Sudo と実行履歴
 
+[nh プラグイン](../../plugin/nh/README.md) を任意導入できるようにした。実機での既存世代間の比較を含む対象テスト 41 件と Home Manager の有効・無効を確認。模擬の nh で表示要求が拒否されるところまで検証した。実際の昇格と構成の適用は未検証。
+
 Keyveil の Rune UI から実 sudo を起動し、受付と終了を履歴に記録する。
 
 - [作業項目と完了条件](agent-sudo.md)
@@ -37,7 +39,7 @@ app-server の `-c` とユーザー設定を併用する回帰テストを追加
 
 所有者・グループ変更と削除の表示を追加。[coreutils の誤認 #26](https://github.com/T4ko0522/keyveil/issues/26) を再現し、実行名と実体を照合するよう修正。agent 11 件と CLI 4 件、Clippy が成功した。
 
-systemctl の変更予定と取得した現在の状態を区別した。実 system bus でロード済みの dbus.service を読み取り、サービスや認証状態は変更していない。実行前プレビューの Provider の外部接続は連携元が決まるまで保留する。
+systemctl の変更予定と取得した現在の状態を区別した。実 system bus でロード済みの dbus.service を読み取り、サービスや認証状態は変更していない。
 
 [別の仮想端末からの再利用拒否と 5 分の境界](../poc/p06-sudo-cache/implementation.md#呼び出し元の分離)を確認。session の 6 件と Clippy が通過した。
 

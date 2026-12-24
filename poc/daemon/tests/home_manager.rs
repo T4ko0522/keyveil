@@ -1,6 +1,57 @@
 use std::process::Command;
 
 #[test]
+#[ignore = "evaluates the optional nh plugin without activating it"]
+fn nh_plugin_is_opt_in_and_preserves_the_elevation_environment() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new("nix").current_dir(repo).args(["eval", "--json", "--impure", "--expr", r#"
+let
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ evaluate = enable: plugin:
+ let c = (project.inputs.home-manager.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
+  home.username = "keyveil-eval";
+  home.homeDirectory = "/tmp/keyveil-eval";
+  home.stateVersion = "26.05";
+  programs.nh.enable = true;
+  services.keyveil = { inherit enable; plugins.nh.enable = plugin; };
+  home.sessionVariables.NH_ELEVATION_STRATEGY = "sudo";
+ } ]; }).config;
+ in {
+  plugins = builtins.map (p: { path = toString p; priority = p.meta.priority or 5; })
+   (builtins.filter (p: (p.pname or "") == "keyveil-plugin-nh") c.home.packages);
+  elevation = c.home.sessionVariables.NH_ELEVATION_STRATEGY;
+  assertions = builtins.all (a: a.assertion) c.assertions;
+ };
+in {
+ package = toString (pkgs.lib.hiPrio project.packages.${builtins.currentSystem}.keyveil-plugin-nh);
+ disabled = evaluate false true;
+ default = evaluate true false;
+ enabled = evaluate true true;
+}
+"#]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for name in ["disabled", "default"] {
+        assert_eq!(value[name]["plugins"], serde_json::json!([]));
+    }
+    assert_eq!(
+        value["enabled"]["plugins"],
+        serde_json::json!([{
+            "path": value["package"], "priority": -10
+        }])
+    );
+    for name in ["disabled", "default", "enabled"] {
+        assert_eq!(value[name]["elevation"], "sudo");
+        assert_eq!(value[name]["assertions"], true);
+    }
+}
+
+#[test]
 #[ignore = "evaluates Home Manager package selection without activating it"]
 fn generic_linux_selects_host_compatible_package() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

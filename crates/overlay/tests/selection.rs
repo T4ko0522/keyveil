@@ -13,13 +13,75 @@ fn overlay(command: &str) -> Runtime<OverlayState> {
 }
 
 #[test]
-fn a_folded_command_centers_the_text_and_controls() {
-    let rt = overlay("first\nsecond");
-    let center = rt.find("command-block").unwrap().1;
-    for key in ["command-text", "command-copy", "command-toggle"] {
-        let y = rt.find(key).unwrap().1;
-        assert!((y - center).abs() <= 0.5, "{key} at {y}, center {center}");
+fn the_original_command_expands_to_sudo_and_copies_what_is_shown() {
+    let original = "nh os switch --ask .#desktop";
+    let actual = r#"sudo "-k" "-A" "--" "/bin/nh" "__privileged" "{}""#;
+    let mut rt = overlay(actual);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|s, _| s.provider_command = Some(original.into()));
+    rt.frame(0.02);
+    for (open, expected) in [(false, original), (true, actual), (false, original)] {
+        assert_eq!(rt.state.held(), open);
+        let elements = rt.elements();
+        let find = |key| elements.iter().find(|e| e.key.as_deref() == Some(key));
+        let shown = find("command-text").unwrap();
+        assert_eq!(shown.text.as_deref(), Some(expected));
+        assert!(find("command-host").is_none());
+        let center = rt.find("command-block").unwrap().1;
+        for key in ["command-text", "command-copy", "command-toggle"] {
+            let y = rt.find(key).unwrap().1;
+            assert!((y - center).abs() <= 0.5, "{key} at {y}, center {center}");
+        }
+        if open {
+            let block = find("command-block").unwrap();
+            assert!(block.rect[3] <= 48., "a single line should stay compact");
+        }
+        for button in ["command-copy", "command-toggle"] {
+            let (x, y) = rt.find(button).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+        }
+        assert_eq!(
+            clipboard.text().as_deref().map(String::as_str),
+            Some(expected)
+        );
+        assert_eq!(rt.state.command, actual);
     }
+}
+
+#[test]
+fn a_long_flake_path_leaves_room_for_controls_and_copies_in_full() {
+    let mut rt = overlay("sudo /bin/nh");
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let original = format!(
+        "nh os switch /home/{}/flake#desktop",
+        "directory/".repeat(10)
+    );
+    rt.update(|s, _| {
+        s.theme.width = 380.;
+        s.theme.font_size = 20.;
+        s.provider_command = Some(original.clone());
+    });
+    rt.frame(0.02);
+    let elements = rt.elements();
+    let find = |key| {
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let command = find("command-text");
+    assert!(command.text_cut && command.rect[2] > 0.);
+    assert!(command.rect[0] + command.rect[2] < find("command-copy").rect[0]);
+    assert!(find("command-toggle").rect[0] > find("command-copy").rect[0]);
+    let (x, y) = rt.find("command-copy").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(clipboard.text().as_deref(), Some(&original));
 }
 
 #[test]

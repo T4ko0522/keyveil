@@ -70,7 +70,13 @@ fn provider_requires_matching_request_and_command() {
     struct Adapter(Binding);
     impl ProviderAdapter for Adapter {
         fn preview(&self, _: &Binding) -> Option<ProviderPlan> {
-            ProviderPlan::packages(&self.0, "tool", vec![])
+            ProviderPlan::packages(
+                &self.0,
+                "tool",
+                vec!["tool".into()],
+                vec![],
+                ProviderMetrics::default(),
+            )
         }
     }
     assert!(ProviderPlan::bind(&expected, &Adapter(Binding::new("b", &inv))).is_none());
@@ -84,6 +90,34 @@ fn provider_requires_matching_request_and_command() {
     other.executable = "/other".into();
     assert!(ProviderPlan::bind(&expected, &Adapter(Binding::new("a", &other))).is_none());
     assert!(ProviderPlan::bind(&expected, &Adapter(expected.clone())).is_some());
+}
+#[test]
+fn provider_keeps_the_original_arguments_separate_from_the_tool_name() {
+    let binding = Binding::new("a", &invocation(Path::new("/missing")));
+    let command = ["nh", "os", "switch", "./two words#desktop", "-a"]
+        .map(str::to_owned)
+        .to_vec();
+    let metrics = ProviderMetrics {
+        size: Some((1234, 5678)),
+        elapsed: Some(std::time::Duration::from_secs(83)),
+    };
+    let plan =
+        ProviderPlan::packages(&binding, "nh os switch", command.clone(), vec![], metrics).unwrap();
+    assert_eq!(
+        plan.preview.source,
+        Source::Provider {
+            tool: "nh os switch".into(),
+            command,
+            metrics,
+        }
+    );
+    for invalid in [
+        vec![],
+        vec!["".into()],
+        vec!["tool".into(), "one\ntwo".into()],
+    ] {
+        assert!(ProviderPlan::packages(&binding, "tool", invalid, vec![], metrics).is_none());
+    }
 }
 #[test]
 fn agent_plan_is_request_local_and_excluded_from_serialized_invocation() {

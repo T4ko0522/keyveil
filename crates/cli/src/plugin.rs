@@ -76,12 +76,14 @@ mod tests {
             ProviderPlan::packages(
                 binding,
                 "fixture",
+                vec!["fixture".into(), "private-origin".into()],
                 vec![PackageChange {
                     name: "private-package".into(),
                     before: vec![],
                     after: vec!["1".into()],
                     size: None,
                 }],
+                Default::default(),
             )
         }
     }

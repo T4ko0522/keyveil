@@ -155,7 +155,7 @@ fn run_sudo(
     store.record(row.clone())?;
     let mut state = display::agent(&inv, &row.identity, cache, config.theme);
     if row.identity.harness.source == keyveil_agent::Source::Unknown
-        && let Some(keyveil_agent::preview::Source::Provider { tool }) =
+        && let Some(keyveil_agent::preview::Source::Provider { tool, .. }) =
             plan.as_ref().map(|plan| &plan.source)
     {
         state.heading = Some(tool.clone());

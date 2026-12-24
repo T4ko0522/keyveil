@@ -136,6 +136,8 @@ pub struct OverlayState {
     /// Harness and provider display names, including provenance when applicable.
     pub sources: Option<(SourceLabel, SourceLabel)>,
     pub command: String,
+    /// Original provider invocation shown while the elevation command is folded.
+    pub provider_command: Option<String>,
     pub command_open: bool,
     pub plan: Option<(String, String)>,
     plan_open: bool,
@@ -322,6 +324,7 @@ impl OverlayState {
             operation: None,
             sources: None,
             command: String::new(),
+            provider_command: None,
             command_open: false,
             plan: None,
             plan_open: false,

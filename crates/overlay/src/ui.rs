@@ -105,6 +105,10 @@ fn highlighted(shown: &str, warnings: &[std::ops::Range<usize>]) -> std::rc::Rc<
     result.into()
 }
 
+fn folded_provider_command(s: &OverlayState) -> Option<&str> {
+    s.provider_command.as_deref().filter(|_| !s.command_open)
+}
+
 fn command_block(
     s: &OverlayState,
     animate: bool,
@@ -119,14 +123,21 @@ fn command_block(
     let available = width - 40. - 28. - (side + gap);
     let with_toggle = available - (side + gap);
     let font = body_font.mono();
+    let original = folded_provider_command(s);
     let line_break = s.command.find(['\n', '\r']);
-    let shown = match line_break {
-        Some(end) if !s.command_open => format!("{}…", &s.command[..end]),
+    let shown = match (original, line_break) {
+        (Some(command), _) => command.to_owned(),
+        (_, Some(end)) if !s.command_open => format!("{}…", &s.command[..end]),
         _ => s.command.clone(),
     };
-    let spans = highlighted(&shown, &s.warnings);
-    let expandable =
-        line_break.is_some() || rune::text::measure(&shown, &spans, font, None).0 > available;
+    let spans = if original.is_some() {
+        command_spans(&shown)
+    } else {
+        highlighted(&shown, &s.warnings)
+    };
+    let expandable = s.provider_command.is_some()
+        || line_break.is_some()
+        || rune::text::measure(&shown, &spans, font, None).0 > available;
     let expanded = expandable && s.command_open;
     let line_height = font.line_px().ceil();
     let text_height = if expanded {
@@ -155,7 +166,9 @@ fn command_block(
         .font(font)
         .self_start()
         .max_w(if expandable { with_toggle } else { available });
-    let content = if expanded {
+    let content = if original.is_some() {
+        content.truncate_middle()
+    } else if expanded {
         content.wrap_anywhere()
     } else {
         content.truncate()
@@ -190,11 +203,15 @@ fn command_block(
     block = block.child(control(
         button(COPY.name, copy_label)
             .child(rune::icon(&COPY, icon_size).color(Color::WHITE))
-            .on_press(|s: &mut OverlayState, tx: &mut rune::Tx| tx.copy(s.command.clone())),
+            .on_press(|s: &mut OverlayState, tx: &mut rune::Tx| {
+                tx.copy(folded_provider_command(s).unwrap_or(&s.command).to_owned())
+            }),
         animate,
     ));
     if expandable {
         let label = match (s.japanese, expanded) {
+            (true, false) if original.is_some() => "昇格時のコマンドを表示",
+            (false, false) if original.is_some() => "Show elevation command",
             (true, false) => "展開",
             (true, true) => "縮小",
             (false, false) => "Expand",

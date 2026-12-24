@@ -14,6 +14,14 @@ pub struct PackageChange {
     pub size: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProviderMetrics {
+    /// Bytes added and removed, respectively, before the UI limits the displayed rows.
+    pub size: Option<(u64, u64)>,
+    /// Time from launching the original tool until its comparison is ready.
+    pub elapsed: Option<std::time::Duration>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AgentPlan {
@@ -60,7 +68,12 @@ pub enum ServiceAction {
 pub enum Source {
     Native,
     Agent,
-    Provider { tool: String },
+    Provider {
+        tool: String,
+        /// Original tool invocation for display only. Elevation uses the bound request.
+        command: Vec<String>,
+        metrics: ProviderMetrics,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
@@ -211,12 +224,16 @@ impl ProviderPlan {
     pub fn packages(
         binding: &Binding,
         tool: &'static str,
+        command: Vec<String>,
         changes: Vec<PackageChange>,
+        metrics: ProviderMetrics,
     ) -> Option<Self> {
         if binding.request_id.is_empty()
             || tool.is_empty()
             || tool.len() > 128
             || tool.chars().any(char::is_control)
+            || command.first().is_none_or(String::is_empty)
+            || command.iter().any(|arg| arg.chars().any(char::is_control))
         {
             return None;
         }
@@ -236,7 +253,11 @@ impl ProviderPlan {
             binding: binding.clone(),
             preview: Preview {
                 request_id: binding.request_id.clone(),
-                source: Source::Provider { tool: tool.into() },
+                source: Source::Provider {
+                    tool: tool.into(),
+                    command,
+                    metrics,
+                },
                 warnings: vec![Warning::StateMayChange],
                 changes,
             },

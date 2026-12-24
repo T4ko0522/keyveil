@@ -46,6 +46,25 @@ pub(super) fn command(
     text
 }
 
+fn provider_command(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            // A leading # starts a shell comment. Within a flake reference it separates the host.
+            if !arg.is_empty()
+                && !arg.starts_with('#')
+                && arg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_+-./:@#".contains(&b))
+            {
+                arg.clone()
+            } else {
+                format!("'{}'", arg.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn git_context(cwd: &Path) -> Option<String> {
     let root = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
     let git = root.join(".git");
@@ -194,7 +213,8 @@ pub(crate) fn attach(
         let source = match &plan.source {
             Origin::Native => "Native".to_owned(),
             Origin::Agent => if ja { "AI による申告" } else { "AI claim" }.into(),
-            Origin::Provider { tool } => {
+            Origin::Provider { tool, command, .. } => {
+                state.provider_command = Some(provider_command(command));
                 let count = plan.changes.len();
                 summary = Some(if ja {
                     format!("パッケージ差分 {count} 件")
@@ -387,11 +407,39 @@ mod provider_tests {
     use preview::{Binding, PackageChange, ProviderAdapter, ProviderPlan};
 
     struct Fixture;
+    #[test]
+    fn provider_command_quotes_paths_for_copying_and_keeps_argument_order() {
+        for (args, expected) in [
+            (vec!["nh", "os", "switch"], "nh os switch"),
+            (
+                vec!["nh", "os", "switch", "/tmp/flake#desktop", "-a"],
+                "nh os switch /tmp/flake#desktop -a",
+            ),
+            (
+                vec!["nh", "os", "switch", "--ask", "./two words#desktop"],
+                "nh os switch --ask './two words#desktop'",
+            ),
+            (
+                vec!["nh", "os", "switch", "./it's $(pwd)"],
+                r"nh os switch './it'\''s $(pwd)'",
+            ),
+            (vec!["nh", "os", "switch", "#host"], "nh os switch '#host'"),
+        ] {
+            assert_eq!(
+                provider_command(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()),
+                expected
+            );
+        }
+    }
+
     impl ProviderAdapter for Fixture {
         fn preview(&self, binding: &Binding) -> Option<ProviderPlan> {
             ProviderPlan::packages(
                 binding,
                 "example",
+                ["nh", "os", "switch", "--ask", ".#desktop"]
+                    .map(str::to_owned)
+                    .to_vec(),
                 vec![
                     PackageChange {
                         name: "one".into(),
@@ -418,6 +466,10 @@ mod provider_tests {
                         size: Some("-10 KiB".into()),
                     },
                 ],
+                preview::ProviderMetrics {
+                    size: Some((18_874_368, 5_872_026)),
+                    elapsed: Some(std::time::Duration::from_secs(83)),
+                },
             )
         }
     }

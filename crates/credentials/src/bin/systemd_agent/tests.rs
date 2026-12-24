@@ -178,21 +178,208 @@ fn full_reply_queue_returns_an_error_without_blocking() {
 }
 
 #[test]
-fn silent_input_requests_are_not_presented_with_visible_feedback() {
+fn silent_input_requests_never_allow_visible_feedback_even_with_echo() {
     let root = tempfile::tempdir().unwrap();
     let socket = root.path().join("socket");
     let _receiver = UnixDatagram::bind(&socket).unwrap();
     let file = root.path().join("ask.fixture");
-    for value in ["1", "yes", "true", "on"] {
+    for value in ["1", "yes", "true", "on", "YES"] {
         fs::write(
             &file,
             format!(
-                "[Ask]\nPID={}\nSocket={}\nMessage=fixture\nSilent={value}\n",
+                "[Ask]\nPID={}\nSocket={}\nMessage=fixture\nSilent = {value}\nEcho=1\n",
                 std::process::id(),
                 socket.display()
             ),
         )
         .unwrap();
+        let query = request::Request::load(&file).unwrap();
+        assert_eq!(query.feedback, keyveil_overlay::PasswordFeedback::Silent);
+    }
+}
+
+#[test]
+fn system_reply_is_bound_to_the_validated_request() {
+    use std::{os::unix::net::UnixStream, thread, time::Duration};
+
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("socket");
+    let receiver = UnixDatagram::bind(&socket).unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    let file = root.path().join("ask.fixture");
+    let owner = rustix::process::geteuid().as_raw();
+    for (answer, expected) in [
+        (Some("fixture"), b"+fixture".as_slice()),
+        (None, b"-".as_slice()),
+    ] {
+        fs::write(
+            &file,
+            format!(
+                "[Ask]\nPID={}\nSocket={}\nMessage=fixture\n",
+                std::process::id(),
+                socket.display()
+            ),
+        )
+        .unwrap();
+        let (client, server) = UnixStream::pair().unwrap();
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| super::relay::serve(server, root.path()));
+            let request = request::Request::via_relay(&file, client, owner).unwrap();
+            request.reply(answer).unwrap();
+            worker.join().unwrap().unwrap();
+        });
+        let mut data = [0; 64];
+        let size = receiver.recv(&mut data).unwrap();
+        assert_eq!(&data[..size], expected);
+    }
+}
+
+#[test]
+fn discovery_handles_late_directory_creation_and_atomic_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("ask-password");
+    let mut watcher = super::watch::Watcher::default();
+    assert!(watcher.pending(&directory).unwrap().is_empty());
+    fs::create_dir(&directory).unwrap();
+    watcher.wait().unwrap();
+
+    let first = directory.join("ask.1");
+    let second = directory.join("ask.2");
+    let temp = directory.join("tmp");
+    fs::write(&second, "two").unwrap();
+    fs::write(&first, "one").unwrap();
+    fs::write(&temp, "replacement").unwrap();
+    assert_eq!(
+        watcher.pending(&directory).unwrap(),
+        [first.clone(), second]
+    );
+    assert!(watcher.pending(&directory).unwrap().is_empty());
+    fs::rename(temp, &first).unwrap();
+    watcher.wait().unwrap();
+    assert_eq!(watcher.pending(&directory).unwrap(), [first]);
+}
+
+#[test]
+fn relay_startup_race_retries_the_pending_request_without_a_new_file_event() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("ask.1");
+    fs::write(&path, "fixture").unwrap();
+    let mut watcher = super::watch::Watcher::default();
+    assert_eq!(watcher.pending(root.path()).unwrap(), [path.clone()]);
+    watcher.retry(&path);
+    watcher.wait().unwrap();
+    assert_eq!(watcher.pending(root.path()).unwrap(), [path]);
+    assert!(watcher.pending(root.path()).unwrap().is_empty());
+}
+
+#[test]
+fn optional_prompt_and_extension_fields_preserve_the_requested_feedback() {
+    use keyveil_overlay::PasswordFeedback;
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("socket");
+    let _receiver = UnixDatagram::bind(&socket).unwrap();
+    let file = root.path().join("ask.fixture");
+    let base = format!(
+        "[Ask]\nPID={}\nSocket={}\nExtension=a\nExtension=b\nAcceptCached=yes\nId=cryptsetup:fixture\n",
+        std::process::id(),
+        socket.display()
+    );
+    for (options, expected) in [
+        ("", PasswordFeedback::Masked),
+        ("Echo=off", PasswordFeedback::Masked),
+        ("Echo=yes\nSilent=0", PasswordFeedback::Echo),
+    ] {
+        fs::write(&file, format!("{base}{options}\n")).unwrap();
+        let request = request::Request::load(&file).unwrap();
+        assert_eq!(request.feedback, expected);
+        assert_eq!(request.message, "cryptsetup:fixture");
+    }
+    for options in [
+        "Silent=maybe",
+        "Echo=yes\nEcho=no",
+        "Silent=yes\nSilent =no",
+        "Echo=invalid",
+    ] {
+        fs::write(&file, format!("{base}Message=fixture\n{options}\n")).unwrap();
         assert!(request::Request::load(&file).is_err());
     }
+}
+
+#[test]
+fn relay_withdrawal_and_invalid_frames_never_send_a_datagram() {
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixStream,
+        thread,
+        time::Duration,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("socket");
+    let receiver = UnixDatagram::bind(&socket).unwrap();
+    receiver.set_nonblocking(true).unwrap();
+    let file = root.path().join("ask.fixture");
+    fs::write(
+        &file,
+        format!(
+            "[Ask]\nPID={}\nSocket={}\nMessage=fixture\n",
+            std::process::id(),
+            socket.display()
+        ),
+    )
+    .unwrap();
+    for packet in [
+        b"".as_slice(),
+        b"\0\x02--",
+        b"\0\x03+\0a",
+        b"\0\x04+ab",
+        b"\0\x01?",
+        b"\0\x02+x",
+    ] {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| super::relay::serve(server, root.path()));
+            client.write_all(b"ask.fixture\n").unwrap();
+            let mut snapshot = vec![0; request::Request::load(&file).unwrap().snapshot().len()];
+            client.read_exact(&mut snapshot).unwrap();
+            if packet == b"\0\x02+x" {
+                fs::remove_file(&file).unwrap();
+            }
+            client.write_all(packet).unwrap();
+            drop(client);
+            let outcome = worker.join().unwrap();
+            assert_eq!(outcome.is_ok(), packet.is_empty());
+            assert_eq!(
+                receiver.recv(&mut [0; 32]).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+    }
+}
+
+#[test]
+fn relay_refuses_paths_and_untrusted_peers() {
+    use std::{io::Write, os::unix::net::UnixStream};
+    let root = tempfile::tempdir().unwrap();
+    for name in [
+        "/tmp/ask.fixture",
+        "ask.x/../ask.fixture",
+        "unrelated",
+        "ask.",
+    ] {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        writeln!(client, "{name}").unwrap();
+        assert_eq!(
+            super::relay::serve(server, root.path()).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
+    let (client, _server) = UnixStream::pair().unwrap();
+    let wrong = rustix::process::geteuid().as_raw() ^ 1;
+    let result = request::Request::via_relay(&root.path().join("ask.fixture"), client, wrong);
+    assert!(matches!(result, Err(e) if e.kind() == std::io::ErrorKind::InvalidData));
 }

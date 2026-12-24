@@ -1,15 +1,16 @@
+#[path = "systemd_agent/relay.rs"]
+mod relay;
 #[path = "systemd_agent/request.rs"]
 mod request;
+#[path = "systemd_agent/watch.rs"]
+mod watch;
 
-use keyveil_credentials::display::RuneUi;
+use keyveil_credentials::display::{PasswordAnswer, RuneUi};
 use std::{
-    collections::HashSet,
     fs, io,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::PathBuf,
-    process::ExitCode,
-    thread,
-    time::Duration,
+    process::{Command, ExitCode},
 };
 
 fn directory() -> io::Result<PathBuf> {
@@ -43,42 +44,124 @@ fn directory() -> io::Result<PathBuf> {
     Ok(directory)
 }
 
-fn run() -> io::Result<()> {
-    if std::env::args().skip(1).collect::<Vec<_>>() != ["--user"] {
-        return Err(io::Error::other("expected --user"));
+const RETRY: u8 = 75;
+
+fn request_directory(system: bool) -> io::Result<PathBuf> {
+    if system {
+        Ok(PathBuf::from(relay::DIRECTORY))
+    } else {
+        directory()
+    }
+}
+
+fn prompt(system: bool, watcher: &std::ffi::OsStr) -> io::Result<ExitCode> {
+    rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM))?;
+    // The watcher can exit between spawning this process and setting PDEATHSIG.
+    let parent = rustix::process::getppid().ok_or_else(request::invalid)?;
+    if watcher != std::ffi::OsStr::new(&parent.to_string()) {
+        return Err(request::invalid());
+    }
+    let path = fs::read_link("/proc/self/fd/0")?;
+    let directory = request_directory(system)?;
+    if path.parent() != Some(directory.as_path())
+        || !path
+            .file_name()
+            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"ask."))
+    {
+        return Err(request::invalid());
+    }
+    let load = if system {
+        relay::connect
+    } else {
+        request::Request::load
+    };
+    let request = match load(&path) {
+        Ok(request) => request,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::ConnectionRefused
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::WouldBlock
+                    | io::ErrorKind::TimedOut
+                    | io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::Interrupted
+            ) =>
+        {
+            return Ok(RETRY.into());
+        }
+        Err(_) => return Ok(ExitCode::SUCCESS),
+    };
+    if !request.matches(&fs::metadata("/proc/self/fd/0")?) {
+        return Ok(ExitCode::SUCCESS);
     }
     let ui = RuneUi::load()?;
-    let mut handled = HashSet::new();
-    let directory = directory()?;
+    let source = match (system, keyveil_core::japanese()) {
+        (true, true) => "systemd（システム）",
+        (true, false) => "systemd (system)",
+        (false, true) => "systemd（ユーザー）",
+        (false, false) => "systemd (user)",
+    };
+    let answer = ui.password_input(source, &request.message, request.feedback, || {
+        !request.valid()
+    });
+    match answer {
+        Some(PasswordAnswer::Secret(value)) => {
+            let _ = value.expose_secret(|value| request.reply(Some(value)));
+        }
+        // A session unable to show the dialog must not cancel other sessions' requests.
+        None if system => {}
+        Some(PasswordAnswer::Cancelled) | None => {
+            let _ = request.reply(None);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run() -> io::Result<ExitCode> {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let system = match args.as_slice() {
+        [arg] if arg == "--reply" => return relay::run().map(|()| ExitCode::SUCCESS),
+        [scope, arg, parent] if scope == "--user" && arg == "--prompt" => {
+            return prompt(false, parent);
+        }
+        [scope, arg, parent] if scope == "--system" && arg == "--prompt" => {
+            return prompt(true, parent);
+        }
+        [arg] if arg == "--system" => true,
+        [arg] if arg == "--user" => false,
+        _ => return Err(io::Error::other("expected --user or --system")),
+    };
+    let mut watcher = watch::Watcher::default();
     loop {
-        let paths = fs::read_dir(&directory)?
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"ask."))
-            .map(|entry| entry.path())
-            .collect::<HashSet<_>>();
-        handled.retain(|path| paths.contains(path));
-        for path in paths {
-            if handled.contains(&path) {
-                continue;
-            }
-            let Ok(request) = request::Request::load(&path) else {
+        for path in watcher.pending(&request_directory(system)?)? {
+            // Rune's quit state lives for the process lifetime. Pin the selected file
+            // on stdin and keep dialog state and all answers out of the watcher.
+            let Ok(file) = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(&path)
+            else {
                 continue;
             };
-            handled.insert(path);
-            let answer = ui.agent_input("systemd", &request.message, || !request.valid());
-            if let Some(answer) = answer {
-                let _ = answer.expose_secret(|value| request.reply(Some(value)));
-            } else {
-                let _ = request.reply(None);
+            let status = Command::new("/proc/self/exe")
+                .args(&args)
+                .arg("--prompt")
+                .arg(std::process::id().to_string())
+                .stdin(file)
+                .status()?;
+            if status.code() == Some(RETRY.into()) {
+                watcher.retry(&path);
             }
         }
-        thread::sleep(Duration::from_millis(100));
+        watcher.wait()?;
     }
 }
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => status,
         Err(_) => {
             eprintln!("systemd password agent unavailable");
             ExitCode::FAILURE

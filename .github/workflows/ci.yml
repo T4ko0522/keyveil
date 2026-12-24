@@ -87,7 +87,7 @@ jobs:
           test ! -e /run/current-system
           cargo test --locked -p keyveil-core --features zbus --lib host::tests
           cargo test --locked -p keyveil-agent --lib preview::
-          cargo test --locked -p keyveil-cli --bin keyveil -- session::tests sudo::tests display::review
+          cargo test --locked -p keyveil-cli --lib -- session::tests sudo::tests display::review
           cargo test --locked -p keyveil-cli --test commands --test diagnostics
           cargo test --locked -p keyveil-credentials --bin keyveil-gpg --test git_signing
           cargo test --locked -p keyveil-daemon --bin keyveild -- sudo_guard::tests session::tests

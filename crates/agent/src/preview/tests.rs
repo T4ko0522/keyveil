@@ -40,6 +40,7 @@ fn observes_permissions_without_reading_or_changing_contents() {
 fn plans_reject_content_source_spoofing_and_unsupported_modes() {
     for json in [
         r#"{"changes":[],"source":"Provider"}"#,
+        r#"{"changes":[{"target":"test","operation":{"type":"package","before":[],"after":["1"]}}]}"#,
         r#"{"changes":[{"target":"a","operation":{"type":"permissions","mode":"0600","content":"SECRET"}}]}"#,
         r#"{"changes":[{"target":"a","operation":{"type":"permissions","mode":"u+x"}}]}"#,
     ] {
@@ -66,29 +67,23 @@ fn unsupported_commands_missing_targets_and_symlinks_are_not_guessed() {
 fn provider_requires_matching_request_and_command() {
     let inv = invocation(Path::new("/missing"));
     let expected = Binding::new("a", &inv);
-    let plan = || {
-        AgentPlan::parse(r#"{"changes":[{"target":"/missing","operation":{"type":"remove"}}]}"#)
-            .unwrap()
-    };
-    struct Adapter(Binding, AgentPlan);
+    struct Adapter(Binding);
     impl ProviderAdapter for Adapter {
-        fn tool(&self) -> &str {
-            "tool"
-        }
-        fn generated_for(&self) -> &Binding {
-            &self.0
-        }
-        fn plan(&self) -> &AgentPlan {
-            &self.1
+        fn preview(&self, _: &Binding) -> Option<ProviderPlan> {
+            ProviderPlan::packages(&self.0, "tool", vec![])
         }
     }
-    assert!(ProviderPlan::bind(&expected, &Adapter(Binding::new("b", &inv), plan())).is_none());
+    assert!(ProviderPlan::bind(&expected, &Adapter(Binding::new("b", &inv))).is_none());
     let mut different = inv.clone();
     different.arguments.push("other".into());
-    assert!(
-        ProviderPlan::bind(&expected, &Adapter(Binding::new("a", &different), plan())).is_none()
-    );
-    assert!(ProviderPlan::bind(&expected, &Adapter(expected.clone(), plan())).is_some());
+    assert!(ProviderPlan::bind(&expected, &Adapter(Binding::new("a", &different))).is_none());
+    let mut other = inv.clone();
+    other.cwd = "/another".into();
+    assert!(ProviderPlan::bind(&expected, &Adapter(Binding::new("a", &other))).is_none());
+    other = inv.clone();
+    other.executable = "/other".into();
+    assert!(ProviderPlan::bind(&expected, &Adapter(Binding::new("a", &other))).is_none());
+    assert!(ProviderPlan::bind(&expected, &Adapter(expected.clone())).is_some());
 }
 #[test]
 fn agent_plan_is_request_local_and_excluded_from_serialized_invocation() {

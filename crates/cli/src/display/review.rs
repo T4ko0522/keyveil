@@ -86,6 +86,27 @@ fn difference(key: &str, change: Change) -> String {
 fn describe(change: &preview::PlannedChange, ja: bool) -> String {
     let observed = change.observed.file();
     match &change.operation {
+        Operation::Package {
+            before,
+            after,
+            size,
+        } => {
+            let versions = |values: &[String]| {
+                if values.is_empty() {
+                    "∅".to_string()
+                } else {
+                    values.join(", ")
+                }
+            };
+            let mut parts = Vec::new();
+            if !before.is_empty() || !after.is_empty() {
+                parts.push(format!("{} → {}", versions(before), versions(after)));
+            }
+            if let Some(delta) = size {
+                parts.push(delta.clone());
+            }
+            parts.join(" · ")
+        }
         Operation::Permissions { mode } => observed.map_or_else(
             || format!("chmod {mode}"),
             |before| format!("{:04o} → {mode}", before.mode),
@@ -128,11 +149,12 @@ fn describe(change: &preview::PlannedChange, ja: bool) -> String {
     }
 }
 
-pub(super) fn attach(
+pub(crate) fn attach(
     state: &mut OverlayState,
     inv: &Invocation,
     id: &str,
     previous: Option<Comparison>,
+    provider: Option<preview::Preview>,
 ) {
     let ja = state.japanese;
     if let Some(context) = git_context(&inv.cwd) {
@@ -168,11 +190,19 @@ pub(super) fn attach(
         }
     }
     let mut summary = None;
-    for plan in preview::collect(inv, id) {
+    for plan in preview::collect(inv, id).into_iter().chain(provider) {
         let source = match &plan.source {
             Origin::Native => "Native".to_owned(),
             Origin::Agent => if ja { "AI による申告" } else { "AI claim" }.into(),
-            Origin::Provider { tool } => format!("Provider · {}", tool.escape_debug()),
+            Origin::Provider { tool } => {
+                let count = plan.changes.len();
+                summary = Some(if ja {
+                    format!("パッケージ差分 {count} 件")
+                } else {
+                    format!("Package diff ({count})")
+                });
+                format!("Provider · {}", tool.escape_debug())
+            }
         };
         for caution in plan.warnings {
             let note = match (caution, ja) {
@@ -183,7 +213,8 @@ pub(super) fn attach(
             };
             lines.push(format!("{source} · {note}"));
         }
-        for change in &plan.changes {
+        const DISPLAY_LIMIT: usize = 100;
+        for change in plan.changes.iter().take(DISPLAY_LIMIT) {
             let action = describe(change, ja);
             if plan.source == Origin::Native {
                 let count = plan.changes.len();
@@ -205,7 +236,20 @@ pub(super) fn attach(
                     _ => format!("⚠ {action}"),
                 });
             }
-            lines.push(format!("  {:?}  {action}", change.target));
+            if matches!(change.operation, Operation::Package { .. }) {
+                lines.push(format!("  {}  {action}", change.target));
+            } else {
+                lines.push(format!("  {:?}  {action}", change.target));
+            }
+        }
+        if let Some(more) = plan.changes.len().checked_sub(DISPLAY_LIMIT)
+            && more != 0
+        {
+            lines.push(if ja {
+                format!("ほか {more} 件を省略")
+            } else {
+                format!("{more} more omitted")
+            });
         }
     }
     if !lines.is_empty() {
@@ -251,7 +295,7 @@ mod tests {
         .unwrap();
         let mut state = OverlayState::new(Scene::Agent);
         state.command = command(&inv, false, &mut state.warnings);
-        attach(&mut state, &inv, "test", None);
+        attach(&mut state, &inv, "test", None, None);
         assert!(state.details.contains("topic/preview"));
         assert!(
             state
@@ -272,7 +316,7 @@ mod tests {
         let mut state = OverlayState::new(Scene::Agent);
         state.japanese = true;
         state.command = command(&inv, true, &mut state.warnings);
-        attach(&mut state, &inv, "id", None);
+        attach(&mut state, &inv, "id", None, None);
         let plan = state.plan.unwrap().1;
         assert!(plan.contains("Native") && plan.contains("0600"));
         assert!(plan.contains("AI による申告") && plan.contains("0777"));
@@ -293,7 +337,7 @@ mod tests {
         .unwrap();
         let mut state = OverlayState::new(Scene::Agent);
         state.command = command(&inv, false, &mut state.warnings);
-        attach(&mut state, &inv, "id", None);
+        attach(&mut state, &inv, "id", None, None);
         let (summary, details) = state.plan.unwrap();
         assert!(summary.contains("削除 2 件"));
         assert_eq!(details.matches("6 B").count(), 2);
@@ -334,5 +378,68 @@ mod tests {
         assert_eq!(describe(&change, true), "現在 active · 停止予定");
         change.observed = preview::Observation::Unobserved;
         assert_eq!(describe(&change, true), "停止");
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+    use preview::{Binding, PackageChange, ProviderAdapter, ProviderPlan};
+
+    struct Fixture;
+    impl ProviderAdapter for Fixture {
+        fn preview(&self, binding: &Binding) -> Option<ProviderPlan> {
+            ProviderPlan::packages(
+                binding,
+                "example",
+                vec![
+                    PackageChange {
+                        name: "one".into(),
+                        before: vec![],
+                        after: vec!["1".into()],
+                        size: Some("+1.1 MiB".into()),
+                    },
+                    PackageChange {
+                        name: "two".into(),
+                        before: vec!["2".into()],
+                        after: vec![],
+                        size: None,
+                    },
+                    PackageChange {
+                        name: "three".into(),
+                        before: vec!["3".into()],
+                        after: vec!["4".into()],
+                        size: None,
+                    },
+                    PackageChange {
+                        name: "four".into(),
+                        before: vec![],
+                        after: vec![],
+                        size: Some("-10 KiB".into()),
+                    },
+                ],
+            )
+        }
+    }
+
+    #[test]
+    fn package_changes_keep_the_real_command_and_source_visible() {
+        let inv = Invocation::parse(
+            &["--impact", "example", "--", "/test/worker", "literal"].map(str::to_owned),
+            "/tmp".into(),
+        )
+        .unwrap();
+        let plan = ProviderPlan::bind(&Binding::new("id", &inv), &Fixture).unwrap();
+        let mut state = OverlayState::new(Scene::Agent);
+        state.command = command(&inv, false, &mut state.warnings);
+        state.japanese = true;
+        attach(&mut state, &inv, "id", None, Some(plan));
+        assert!(state.command.ends_with("\"/test/worker\" \"literal\""));
+        let (summary, details) = state.plan.unwrap();
+        assert!(summary.contains("4"));
+        assert!(details.contains("Provider · example"));
+        for part in ["∅ → 1", "2 → ∅", "3 → 4", "+1.1 MiB", "-10 KiB"] {
+            assert!(details.contains(part), "{part}");
+        }
     }
 }

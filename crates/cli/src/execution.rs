@@ -90,22 +90,32 @@ impl Report {
 pub struct Execution {
     invocation: Invocation,
     cache: bool,
+    may_delegate: bool,
     gate: LaunchGate,
     child: Option<Sudo>,
     origin: Option<Instant>,
 }
 impl Execution {
-    pub fn invocation(&self) -> &Invocation {
-        &self.invocation
-    }
     pub fn new(invocation: Invocation, cache: bool) -> Self {
         Self {
             invocation,
             cache,
+            may_delegate: false,
             gate: LaunchGate::new(cache),
             child: None,
             origin: None,
         }
+    }
+    pub fn plugin(invocation: Invocation) -> Self {
+        Self {
+            may_delegate: true,
+            ..Self::new(invocation, false)
+        }
+    }
+    fn stop_confirmed(&self, launched: bool, local_stopped: bool) -> bool {
+        // A worker can hand off work to a system service before we see its PID.
+        // Stopping our user service is then insufficient evidence of cancellation.
+        local_stopped && !(self.may_delegate && launched)
     }
     // Called only on a timestamped presentation for the expanded request.
     pub fn presented(&mut self, time: Instant, origin: Instant) -> Result<(), Reason> {
@@ -188,7 +198,8 @@ impl Execution {
     }
     pub fn stop(&mut self, reason: Reason) -> Report {
         self.gate.cancel();
-        let confirmed = self.child.as_mut().is_none_or(Sudo::cancel);
+        let local_stopped = self.child.as_mut().is_none_or(Sudo::cancel);
+        let confirmed = self.stop_confirmed(self.launched(), local_stopped);
         if self.child.is_some() {
             let _ = self.gate.observe_stopped(confirmed);
         }
@@ -238,6 +249,15 @@ mod tests {
     }
     #[test]
     fn unconfirmed_stop_never_claims_cancellation() {
+        let inv = Invocation::parse(
+            &["--impact", "change", "--", "/bin/worker"].map(str::to_owned),
+            "/".into(),
+        )
+        .unwrap();
+        let plugin = Execution::plugin(inv.clone());
+        assert!(plugin.stop_confirmed(false, true));
+        assert!(!plugin.stop_confirmed(true, true));
+        assert!(Execution::new(inv, false).stop_confirmed(true, true));
         assert_eq!(
             Report::interrupted(Reason::User, false).result,
             Outcome::Unknown

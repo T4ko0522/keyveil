@@ -1,9 +1,18 @@
-//! Request-local plans. File contents and command execution are never used.
+//! Request-local plans. A provider cannot replace the invocation with its output.
 use crate::Invocation;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 mod native;
 mod service;
+
+/// Version sets list only the differences reported by the package manager.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageChange {
+    pub name: String,
+    pub before: Vec<String>,
+    pub after: Vec<String>,
+    pub size: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -19,10 +28,23 @@ pub struct Change {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
-    Permissions { mode: String },
-    Ownership { uid: Option<u32>, gid: Option<u32> },
+    Permissions {
+        mode: String,
+    },
+    Ownership {
+        uid: Option<u32>,
+        gid: Option<u32>,
+    },
     Remove,
-    Service { action: ServiceAction },
+    Service {
+        action: ServiceAction,
+    },
+    #[serde(skip)]
+    Package {
+        before: Vec<String>,
+        after: Vec<String>,
+        size: Option<String>,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -120,6 +142,7 @@ impl AgentPlan {
                 return Err("invalid target");
             }
             match &change.operation {
+                Operation::Package { .. } => return Err("provider only"),
                 Operation::Permissions { mode: value } if mode(value).is_none() => {
                     return Err("invalid mode");
                 }
@@ -167,37 +190,61 @@ impl Binding {
             cwd: inv.cwd.clone(),
         }
     }
+    pub fn executable(&self) -> &std::path::Path {
+        &self.executable
+    }
+    pub fn arguments(&self) -> &[String] {
+        &self.arguments
+    }
 }
-/// Implemented by trusted tool integrations after consuming their generated output.
-/// Agent JSON cannot implement an adapter or authenticate a tool origin.
+
+/// Only linked providers can generate this data. There is no wire format for it.
 pub trait ProviderAdapter {
-    fn tool(&self) -> &str;
-    fn generated_for(&self) -> &Binding;
-    fn plan(&self) -> &AgentPlan;
+    fn preview(&self, request: &Binding) -> Option<ProviderPlan>;
 }
-pub struct ProviderPlan(Preview);
+
+pub struct ProviderPlan {
+    binding: Binding,
+    preview: Preview,
+}
 impl ProviderPlan {
-    pub fn bind(expected: &Binding, adapter: &impl ProviderAdapter) -> Option<Self> {
-        let tool = adapter.tool();
-        if expected != adapter.generated_for()
-            || expected.request_id.is_empty()
+    pub fn packages(
+        binding: &Binding,
+        tool: &'static str,
+        changes: Vec<PackageChange>,
+    ) -> Option<Self> {
+        if binding.request_id.is_empty()
             || tool.is_empty()
             || tool.len() > 128
             || tool.chars().any(char::is_control)
         {
             return None;
         }
-        let plan = adapter.plan();
-        plan.validate().ok()?;
-        Some(Self(Preview {
-            request_id: expected.request_id.clone(),
-            source: Source::Provider { tool: tool.into() },
-            warnings: vec![Warning::StateMayChange],
-            changes: plan.unobserved(),
-        }))
+        let changes = changes
+            .into_iter()
+            .map(|change| PlannedChange {
+                target: change.name,
+                operation: Operation::Package {
+                    before: change.before,
+                    after: change.after,
+                    size: change.size,
+                },
+                observed: Observation::Unobserved,
+            })
+            .collect();
+        Some(Self {
+            binding: binding.clone(),
+            preview: Preview {
+                request_id: binding.request_id.clone(),
+                source: Source::Provider { tool: tool.into() },
+                warnings: vec![Warning::StateMayChange],
+                changes,
+            },
+        })
     }
-    pub fn into_preview(self) -> Preview {
-        self.0
+    pub fn bind(expected: &Binding, adapter: &dyn ProviderAdapter) -> Option<Preview> {
+        let result = adapter.preview(expected)?;
+        (result.binding == *expected).then_some(result.preview)
     }
 }
 #[cfg(test)]

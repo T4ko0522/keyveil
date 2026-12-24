@@ -1,4 +1,4 @@
-mod review;
+pub(crate) mod review;
 mod status;
 mod touch;
 use crate::execution::{Execution, Report};
@@ -137,10 +137,6 @@ pub fn show(
         Request::Notification(_, kind) => *kind,
         Request::Sudo(_) => Kind::AgentSudo,
     };
-    if let Request::Sudo(exec) = &request {
-        let inv = exec.invocation();
-        review::attach(&mut state, inv, &id, crate::comparison::previous(inv));
-    }
     let deadline_ms = now_ms() + 120_000;
     let mut confirmed_before_grant = false;
     let mut cmd = Command::Request {

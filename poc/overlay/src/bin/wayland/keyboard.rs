@@ -42,6 +42,8 @@ pub(super) fn keyboard(socket: &Path, root: &Path) -> (Connection, Keyboard) {
 mod clipboard;
 #[path = "focus.rs"]
 pub(super) mod focus;
+#[path = "password.rs"]
+mod password;
 enum Lease {
     Mock(mpsc::Sender<()>, thread::JoinHandle<()>),
     Daemon(focus::Fixture),
@@ -135,6 +137,9 @@ pub(super) fn exercise(
     desktop: impl Desktop,
     trace: click::Trace,
 ) {
+    if env::args().nth(3).as_deref() == Some("--systemd") {
+        return password::exercise(root, socket, askpass, client, desktop);
+    }
     if matches!(
         env::args().nth(3).as_deref(),
         Some("--clipboard" | "--stationary")

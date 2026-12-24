@@ -31,3 +31,7 @@ systemd のユーザー要求を本体に接続し、[表示待ちでの取消�
 Polkit の登録、UID 選択、認証会話と取消を実装。隔離 D-Bus を含む 4 件が成功し、送信元と cookie の照合を確認した。認証元の消失時は要求を失効させ、候補選択を取り消すと要求全体を終了する。Keyveil の画面と実 PAM を通した認証は未検証。
 
 [起動済みの Authority に登録できない問題 #44](https://github.com/T4ko0522/keyveil/issues/44) を修正。所有者がいない場合に限って起動を要求する。[専用バスで登録と認証元消失時の終了](../poc/p16-desktop-agents/implementation.md#本体の-polkit-登録と認証元の終了)を確認した。
+
+systemd Password Agent の [入力表示・取消・競合・ロック後の復帰](../poc/p16-desktop-agents/implementation.md#隔離-sway-での入力と中断) と [システム全体の要求への応答権限](../poc/p16-desktop-agents/implementation.md#本体のシステム全体向け応答) を隔離検証した。[個別設定](desktop.md#systemd-password-agent) は既定で無効。実機への適用は行っていない。
+
+[画面を閉じた後も警告が続く問題 #51](https://github.com/T4ko0522/keyveil/issues/51) は、監視と入力画面のプロセスを分けて解消。隔離 Sway で後続の要求への応答と警告の停止を確認した。

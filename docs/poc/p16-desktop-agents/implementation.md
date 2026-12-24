@@ -27,7 +27,7 @@ systemd と dbus-daemon が PATH に必要。試験コードは Rust のみ。�
 Polkit 128 は private D-Bus と tmpfs の `/etc`・`/var` を使って実 Authority を起動した。サービスの所有名取得を待ち、unix-process の登録、同じ接続からの重複拒否、別接続からの登録・解除拒否、元の接続からの解除と再登録を確認した。試験用の root と polkituser は同じ namespace UID を使うため、サービスユーザーの権限分離や非特権ユーザーの認証成功はこの試験の対象外。
 
 ```sh
-nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test system_wide -- --ignored --nocapture
+nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test system_wide isolated_system_wide -- --ignored
 KEYVEIL_POLKITD=/絶対パス/lib/polkit-1/polkitd nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test real_authority -- --ignored --nocapture
 ```
 
@@ -53,6 +53,29 @@ KEYVEIL_SYSTEMD_AGENT="$PWD/target/debug/keyveil-systemd-agent" nix develop -c c
 ```
 
 一時ディレクトリで実際の `systemd-ask-password --user` と本体のエージェントを起動し、表示権の管理だけを模擬した。表示待ちで要求を削除すると接続が閉じた。次の要求で表示を拒否すると、入力値を返さずに要求が終了し、エージェントは監視を継続した。
+
+### 隔離 Sway での入力と中断
+
+[P10 の手順](../p10-secret-input/implementation.md#実-cli-からのフォーカス要求と失効)で CLI、常駐処理、wayland を用意し、上記エージェントと同じ開発シェルで実行する。
+
+```sh
+nix shell nixpkgs#sway nixpkgs#foot nixpkgs#grim nixpkgs#libxkbcommon -c poc/target/debug/wayland target/debug/keyveil-systemd-agent --askpass --systemd
+```
+
+専用のコンポジターと模擬 logind で、実際のユーザー要求を同じエージェントへ 7 回送った。`--echo=no` では入力前後で入力欄の明るい画素数が変わらず、`masked` と `yes` では増えた。3 回とも入力値が一致した。Esc とロックでは出力なし、競合時は先着回答だけが返り、次の要求にも回答できた。
+
+## 本体のシステム全体向け応答
+
+上記のエージェントをビルド後に実行する。VM には x86_64 Linux の KVM と Nix が必要。
+
+```sh
+KEYVEIL_SYSTEMD_AGENT="$PWD/target/debug/keyveil-systemd-agent" nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test system_wide -- --ignored
+KEYVEIL_SYSTEMD_AGENT="$PWD/target/debug/keyveil-systemd-agent" nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test password_vm -- --ignored
+```
+
+専用 namespace で `--system` と `--reply` を起動した。表示権が拒否されても要求は残り、別のエージェントの回答を受け付けた。
+
+使い捨て NixOS VM では、[NixOS モジュール](../../../nix/nixos.nix) のソケットと `--reply` を使用した。画面側を模擬し、許可した UID 1001 から root の実要求への回答・取消が成功した。未許可の UID 1002 は拒否され、要求は継続した。
 
 ## 本体の Polkit 登録と認証元の終了
 

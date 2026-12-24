@@ -1,6 +1,12 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.services.keyveil;
+  settingsFormat = pkgs.formats.toml { };
   agent = name: args: {
     Unit = {
       Description = "Keyveil ${name} authentication agent";
@@ -18,6 +24,14 @@ in
 {
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil";
+    settings = lib.mkOption {
+      type = settingsFormat.type;
+      default = { };
+      description = ''
+        Settings written to `$XDG_CONFIG_HOME/keyveil/config.toml`.
+        Leave empty to manage the file separately.
+      '';
+    };
     gitSigning = lib.mkEnableOption "Keyveil for Git signing";
     pinentry = lib.mkEnableOption "Keyveil Pinentry for GnuPG";
     sshAskpass = lib.mkEnableOption "Keyveil AskPass for SSH";
@@ -96,6 +110,9 @@ in
       SUDO_ASKPASS = lib.mkIf cfg.sudoAskpass (lib.getExe' cfg.package "keyveil-sudo-askpass");
     };
     xdg.configFile = {
+      "keyveil/config.toml" = lib.mkIf (cfg.settings != { }) {
+        source = settingsFormat.generate "keyveil-config.toml" cfg.settings;
+      };
       "systemd/user/keyveild.service".source = "${cfg.package}/lib/systemd/user/keyveild.service";
       "systemd/user/graphical-session.target.wants/keyveild.service".source =
         "${cfg.package}/lib/systemd/user/keyveild.service";

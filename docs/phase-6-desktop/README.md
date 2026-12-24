@@ -1,5 +1,7 @@
 # Phase 6　デスクトップ統合
 
+[Home Manager での設定ファイル生成 #53](https://github.com/T4ko0522/keyveil/issues/53) を実装。別々のモジュールで指定した表示先とタッチ待機を統合し、生成した [config.toml](desktop.md#configtoml) が `keyveil config check` を通ることを確認した。無効時・設定なしの場合は既存のファイル管理に干渉しない。実機には未適用。
+
 Git の SSH 署名プログラム `keyveil-ssh-keygen` を配布と設定に追加。OpenPGP と SSH の program を併記し、署名形式と自動署名は既存設定に従う。Home Manager の設定 8 通り、配布元の収録、通常配置と AppImage の設定出力を対象に確認した。パッケージ全体のビルドは未検証。
 
 Home Manager に `inputs.keyveil.homeManagerModules.default` を読み込み、`services.keyveil.enable = true;` で常駐処理を有効にする。認証連携は [個別設定](desktop.md) から選ぶ。

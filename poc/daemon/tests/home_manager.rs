@@ -1,6 +1,70 @@
 use std::process::Command;
 
 #[test]
+#[ignore = "generates config.toml from the real Home Manager module without activating it"]
+fn settings_generate_config_toml_only_when_enabled_and_nonempty() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let expression = r#"
+let
+  project = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  configFile = modules: (project.inputs.home-manager.lib.homeManagerConfiguration {
+    inherit pkgs;
+    modules = [
+      project.homeManagerModules.default
+      {
+        home.username = "keyveil-eval";
+        home.homeDirectory = "/tmp/keyveil-eval";
+        home.stateVersion = "26.05";
+      }
+    ] ++ modules;
+  }).config.xdg.configFile."keyveil/config.toml" or null;
+  readConfig = modules: builtins.fromTOML (builtins.readFile (configFile modules).source);
+  enabled = { services.keyveil.enable = true; };
+  existing = { xdg.configFile."keyveil/config.toml".text = "[overlay]\noutput = \"DP-2\""; };
+  host = { services.keyveil.settings.overlay.output = "DP-1"; };
+  common = {
+    services.keyveil.settings.touch = {
+      openpgp_detector = true;
+      waiting_file = "/run/user/1000/pam-u2f-authpending";
+    };
+  };
+in {
+  merged = readConfig [ enabled common host ];
+  preserved = readConfig [ enabled existing ];
+  disabled = configFile [ host ] != null;
+  omitted = configFile [ enabled ] != null;
+  empty = configFile [ enabled { services.keyveil.settings = { }; } ] != null;
+}
+"#;
+    let output = Command::new("nix")
+        .current_dir(repo)
+        .args(["eval", "--json", "--impure", "--expr", expression])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        result["merged"],
+        serde_json::json!({
+            "overlay": { "output": "DP-1" },
+            "touch": {
+                "openpgp_detector": true,
+                "waiting_file": "/run/user/1000/pam-u2f-authpending"
+            }
+        })
+    );
+    for case in ["disabled", "omitted", "empty"] {
+        assert_eq!(result[case], false, "{case}");
+    }
+    assert_eq!(result["preserved"]["overlay"]["output"], "DP-2");
+}
+
+#[test]
 #[ignore = "evaluates the optional PIV and PKCS#11 plugin without activating it"]
 fn pkcs11_plugin_is_opt_in_and_composes_with_other_plugins() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

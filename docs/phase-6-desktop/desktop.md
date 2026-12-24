@@ -34,6 +34,19 @@
 
 Polkit にはローカルのアクティブなセッションを示す `XDG_SESSION_ID` と libpolkit-agent が必要。認証候補が複数ある場合は表示された UID から 1 つを入力する。既存エージェントの停止や復元は自動で行わない。
 
+### config.toml
+
+`services.keyveil.enable = true;` のとき、Home Manager は `services.keyveil.settings` を統合して `$XDG_CONFIG_HOME/keyveil/config.toml` を生成する。既存のファイル管理を続ける場合は `settings` を省略するか `{ }` にする。
+
+```nix
+services.keyveil.settings = {
+  overlay.output = "DP-1";
+  touch.openpgp_detector = true;
+};
+```
+
+表示先の `overlay` と [OpenPGP のタッチ待機](../phase-3-daemon/daemon.md#openpgp-のタッチ待機)の `touch` は別々のモジュールに書ける。適用後は `keyveil config check` で設定を検証できる。
+
 ### systemd Password Agent
 
 ユーザー向けは `$XDG_RUNTIME_DIR/systemd/ask-password`、システム向けは `/run/systemd/ask-password` を監視する。両方を有効化できる。要求と応答先の所有者、要求元の生存を確認するが、同じ UID のアプリ同士は識別できない。見出しで対象を確認し、心当たりのない要求には入力しない。

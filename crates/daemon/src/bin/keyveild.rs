@@ -10,6 +10,8 @@ mod reminders;
 mod session;
 #[path = "keyveild/sudo_guard.rs"]
 mod sudo_guard;
+#[path = "keyveild/upgrade.rs"]
+mod upgrade;
 use keyveil_core::{Config, Diagnostic, Level, diagnose};
 use keyveil_daemon::{Command, Event, Manager, TouchEvent, WaitingFile, read_frame};
 use std::{
@@ -110,7 +112,13 @@ fn serve(
         );
         let (event, revocation) = {
             let mut manager = manager.lock().unwrap();
-            let event = manager.command(owner, command.clone(), now());
+            let event = if matches!(command, Command::Request { .. })
+                && !upgrade::accepting_requests(&stream)?
+            {
+                Event::Rejected
+            } else {
+                manager.command(owner, command.clone(), now())
+            };
             (event, manager.revocation_reason(owner))
         };
         sudo_guard.observe(&command, &event)?;
@@ -152,6 +160,17 @@ impl Drop for SocketGuard {
     }
 }
 fn main() -> io::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if let Some(action) = args.next() {
+        if action == "--restart-when-idle"
+            && let Some(pid) = args.next().and_then(|s| s.to_str()?.parse::<u32>().ok())
+            && pid != 0
+            && args.next().is_none()
+        {
+            return upgrade::run(pid);
+        }
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     let config = Config::load()?;
     let runtime = Arc::new(Mutex::new(control::Runtime::default()));
     runtime.lock().unwrap().apply(config)?;

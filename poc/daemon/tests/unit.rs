@@ -60,6 +60,7 @@ fn packaged_unit_uses_its_own_daemon() {
             .any(|line| line == format!("ExecStart={}", binary.display()))
     );
     for directive in [
+        "X-SwitchMethod=reload",
         "PrivateTmp=true",
         "ProtectSystem=strict",
         "ProtectHome=read-only",
@@ -69,6 +70,18 @@ fn packaged_unit_uses_its_own_daemon() {
     ] {
         assert!(file.lines().any(|line| line == directive), "{directive}");
     }
+    let reload = file
+        .lines()
+        .find_map(|line| line.strip_prefix("ExecReload="))
+        .expect("upgrades must leave the current display lease alive");
+    assert!(reload.starts_with('/'));
+    assert!(reload.contains("/bin/systemd-run --user "));
+    assert!(reload.contains(" --no-block "));
+    assert!(reload.contains(" --property=After=keyveild.service "));
+    assert!(reload.ends_with(&format!(
+        " -- {} --restart-when-idle $MAINPID",
+        binary.display()
+    )));
     assert!(
         Command::new("systemd-analyze")
             .args(["--user", "verify"])

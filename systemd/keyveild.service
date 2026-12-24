@@ -2,9 +2,12 @@
 Description=Keyveil display request manager
 PartOf=graphical-session.target
 After=graphical-session.target
+# Home Manager must finish activation before the current sudo request can release its display.
+X-SwitchMethod=reload
 
 [Service]
 ExecStart=keyveild
+ExecReload=systemd-run --user --quiet --collect --no-block --property=After=keyveild.service -- keyveild --restart-when-idle $MAINPID
 Restart=on-failure
 UMask=0077
 RuntimeDirectory=keyveil

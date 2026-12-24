@@ -224,6 +224,30 @@ mod tests {
         report.display(&mut state);
         assert!(state.details.contains("認証拒否"));
     }
+
+    #[test]
+    fn authenticated_zero_exit_displays_success_and_preserves_the_exit_code() {
+        let mut gate = LaunchGate::new(false);
+        gate.presented(Some(5), 5).unwrap();
+        gate.mark_started(5).unwrap();
+        gate.observe_authentication(true).unwrap();
+        gate.observe_execution_started().unwrap();
+        let report = Report::exited(&mut gate, ExitStatus::from_raw(0));
+        assert_eq!(report.result, Outcome::Success);
+        assert_eq!(report.code, Some(0));
+        assert_eq!(report.status(), 0);
+        assert_eq!(report.reason, None);
+        assert!(report.stopped);
+
+        let mut state = OverlayState::new(Scene::Running);
+        state.japanese = true;
+        state.details = "構成を適用".into();
+        report.display(&mut state);
+        assert_eq!(state.scene, Scene::Success);
+        assert!(state.collapsed);
+        assert!(!state.closed);
+        assert_eq!(state.details, "終了コード 0\n構成を適用");
+    }
     #[test]
     fn exit_without_start_keeps_code_and_unknown_result() {
         for code in [0, 1, 7] {

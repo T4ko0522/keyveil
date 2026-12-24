@@ -510,4 +510,51 @@ mod dismissal_tests {
         assert!(dismiss(&mut request, &mut completed, true, true));
         assert_eq!(completed.unwrap().result, keyveil_core::Outcome::Success);
     }
+
+    #[test]
+    fn successful_sudo_keeps_the_display_until_the_completion_animation_finishes() {
+        let invocation = Invocation::parse(
+            &["--impact", "test", "--", "/bin/true"].map(String::from),
+            "/tmp".into(),
+        )
+        .unwrap();
+        let mut request = Request::Sudo(Box::new(Execution::plugin(invocation)));
+        let report = Report {
+            result: keyveil_core::Outcome::Success,
+            code: Some(0),
+            reason: None,
+            stopped: true,
+        };
+        let mut completed = Some(report);
+        let mut state = OverlayState::new(Scene::Running);
+        state.theme.animation = true;
+        state.tick(10.);
+        report.display(&mut state);
+
+        for now in [20., 20.5, 21.27, 21.49] {
+            state.tick(now);
+            assert!(!ui::finished(&state));
+            assert!(!dismiss(
+                &mut request,
+                &mut completed,
+                state.closed,
+                ui::finished(&state)
+            ));
+            assert_eq!(completed.unwrap().result, keyveil_core::Outcome::Success);
+        }
+        state.tick(21.5);
+        assert!(state.closed);
+        assert!(ui::finished(&state));
+        assert!(dismiss(
+            &mut request,
+            &mut completed,
+            state.closed,
+            ui::finished(&state)
+        ));
+        let completed = completed.unwrap();
+        assert_eq!(completed.result, keyveil_core::Outcome::Success);
+        assert_eq!(completed.code, Some(0));
+        assert_eq!(completed.reason, None);
+        assert!(completed.stopped);
+    }
 }

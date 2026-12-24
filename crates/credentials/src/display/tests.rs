@@ -586,6 +586,61 @@ fn shared_agent_cancellation_prevents_confirmation() {
 }
 
 #[test]
+fn plugin_touch_uses_its_source_and_ends_when_cancelled() {
+    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = ended.clone();
+    let (dir, server) = peer(move |mut p| {
+        let Command::Request {
+            id,
+            kind: Kind::Touch,
+            ..
+        } = command(&mut p)
+        else {
+            panic!("expected touch notification");
+        };
+        reply(&mut p, Event::Granted { id: id.clone() });
+        loop {
+            match command(&mut p) {
+                Command::Poll => {
+                    flag.store(true, Ordering::Release);
+                    reply(&mut p, Event::Granted { id: id.clone() });
+                }
+                Command::Release { id: owner } if owner == id => break,
+                _ => panic!("notification cannot submit an answer"),
+            }
+        }
+        reply(&mut p, Event::Idle);
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |state, _, signals| {
+        assert_eq!(state.scene, Scene::Touch);
+        assert_eq!(
+            state.heading.as_deref(),
+            Some(if state.japanese {
+                "age · キーにタッチ"
+            } else {
+                "age · Touch your security key"
+            })
+        );
+        assert!(state.details.is_empty());
+        assert!(state.secret.is_empty());
+        assert_eq!(state.touch, keyveil_overlay::Touch::Waiting);
+        let start = std::time::Instant::now();
+        while !signals.revoked.load(Ordering::Acquire) {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            thread::sleep(Duration::from_millis(5));
+        }
+        None
+    };
+    ui.touch_notification("age", || ended.load(Ordering::Acquire));
+    server.join().unwrap();
+}
+
+#[test]
 fn ssh_touch_is_a_notification_without_key_context_or_answer() {
     let (dir, server) = peer(|mut p| {
         let Command::Request {
@@ -688,6 +743,29 @@ fn other_ssh_notifications_do_not_claim_a_touch() {
     };
     ui.ssh_notification("Information", || false);
     server.join().unwrap();
+}
+
+#[test]
+fn agent_pin_stops_before_the_last_attempt_and_never_returns_a_secret() {
+    for attempts in [Attempts::Last, Attempts::Locked] {
+        let (dir, server) = queued_interaction();
+        let mut ui = RuneUi::new(
+            dir.path().join("daemon.sock"),
+            Theme::default(),
+            Default::default(),
+        );
+        ui.render = |state, _, _| {
+            assert_eq!(state.scene, Scene::Error);
+            assert!(state.heading.unwrap().starts_with("PIV · "));
+            Some(CredentialAnswer::Secret("discard".into()))
+        };
+        let prompt = Prompt {
+            attempts,
+            ..Prompt::default()
+        };
+        assert!(ui.agent_pin("PIV", prompt, || false).is_none());
+        server.join().unwrap();
+    }
 }
 
 #[test]

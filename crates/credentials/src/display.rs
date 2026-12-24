@@ -52,28 +52,35 @@ pub struct RuneUi {
 }
 
 impl RuneUi {
+    /// Display a touch explicitly requested by the calling integration.
+    pub fn touch_notification(&self, source: &str, cancelled: impl Fn() -> bool + Send) {
+        let mut state = self.prepare(Scene::Touch, source, Prompt::default());
+        state.heading = Some(if state.japanese {
+            format!("{source} · キーにタッチ")
+        } else {
+            format!("{source} · Touch your security key")
+        });
+        lease::notice(&self.socket, true, cancelled, |signals| {
+            (self.render)(state, self.output.clone(), signals);
+        });
+    }
+
     /// Display an OpenSSH notification until its caller cancels it.
     pub fn ssh_notification(&self, prompt: &str, cancelled: impl Fn() -> bool + Send) {
-        let touch = askpass::touch_requested(prompt);
-        let scene = if touch { Scene::Touch } else { Scene::Running };
-        let mut state = self.prepare(scene, "SSH", Prompt::default());
-        if touch {
-            state.heading = Some(if state.japanese {
-                "SSH · キーにタッチ".into()
-            } else {
-                "SSH · Touch your security key".into()
-            });
+        if askpass::touch_requested(prompt) {
+            self.touch_notification("SSH", cancelled);
         } else {
+            let mut state = self.prepare(Scene::Running, "SSH", Prompt::default());
             state.heading = Some(if state.japanese {
                 "SSH · 通知".into()
             } else {
                 "SSH · Notification".into()
             });
             state.details = prompt.into();
+            lease::notice(&self.socket, false, cancelled, |signals| {
+                (self.render)(state, self.output.clone(), signals);
+            });
         }
-        lease::notice(&self.socket, touch, cancelled, |signals| {
-            (self.render)(state, self.output.clone(), signals);
-        });
     }
 
     pub fn load() -> std::io::Result<Self> {
@@ -418,10 +425,10 @@ impl RuneUi {
         &self,
         scene: Scene,
         source: &str,
-        prompt: &str,
+        prompt: Prompt,
         cancelled: impl Fn() -> bool + Send,
     ) -> Option<CredentialAnswer> {
-        let state = self.prepare(scene, source, askpass_prompt(prompt));
+        let state = self.prepare(scene, source, prompt);
         lease::agent(&self.socket, cancelled, |signals| {
             (self.render)(state, self.output.clone(), signals)
         })
@@ -434,8 +441,20 @@ impl RuneUi {
         prompt: &str,
         cancelled: impl Fn() -> bool + Send,
     ) -> Option<SecretString> {
-        match self.agent_dialog(Scene::Secret, source, prompt, cancelled)? {
-            CredentialAnswer::Secret(value) => Some(value),
+        self.agent_pin(source, askpass_prompt(prompt), cancelled)
+    }
+
+    /// Use only the attempt status reported for this request.
+    pub fn agent_pin(
+        &self,
+        source: &str,
+        prompt: Prompt,
+        cancelled: impl Fn() -> bool + Send,
+    ) -> Option<SecretString> {
+        let blocked = matches!(prompt.attempts, Attempts::Last | Attempts::Locked);
+        let scene = if blocked { Scene::Error } else { Scene::Secret };
+        match self.agent_dialog(scene, source, prompt, cancelled)? {
+            CredentialAnswer::Secret(value) if !blocked => Some(value),
             _ => None,
         }
     }
@@ -447,7 +466,7 @@ impl RuneUi {
         cancelled: impl Fn() -> bool + Send,
     ) -> bool {
         matches!(
-            self.agent_dialog(Scene::Confirm, source, prompt, cancelled),
+            self.agent_dialog(Scene::Confirm, source, askpass_prompt(prompt), cancelled),
             Some(CredentialAnswer::Confirmed)
         )
     }

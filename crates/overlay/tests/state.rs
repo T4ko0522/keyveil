@@ -920,3 +920,15 @@ fn ssh_waits_for_authentication_before_announcing_connection() {
         assert!(state.closed);
     }
 }
+
+#[test]
+fn pam_waiting_end_is_not_a_touch_confirmation() {
+    let mut s = OverlayState::new(Scene::Touch);
+    s.event(Event::WaitingFinished);
+    assert_ne!(s.touch, Touch::Confirmed);
+    assert_eq!(s.label(), "待機終了");
+    s.japanese = false;
+    assert_eq!(s.label(), "Waiting ended");
+    s.tick(0.32);
+    assert_eq!(s.touch_progress, 1.);
+}

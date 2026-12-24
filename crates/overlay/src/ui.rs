@@ -864,7 +864,7 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
     let changed = s.scene != s.last_scene;
     let entering = s.theme.animation && s.last_tick < ENTER;
     let icon_was_animating = icon_animating(s);
-    let touching = s.scene == Scene::Touch && s.touch == Touch::Confirmed && s.touch_progress < 1.;
+    let touching = s.scene == Scene::Touch && s.touch.shows_check() && s.touch_progress < 1.;
     if s.theme.animation && (changed || touching) {
         tx.animated();
     }

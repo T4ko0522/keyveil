@@ -1,4 +1,4 @@
-use super::{OverlayState, Panel, Scene, Touch};
+use super::{OverlayState, Panel, Scene};
 use keyveil_core::usb::{Change, Presence, connected_keys};
 use std::{
     sync::mpsc,
@@ -31,7 +31,7 @@ pub(super) fn monitor(panel: Panel, stop: mpsc::Receiver<()>) {
 pub(super) fn message(state: &OverlayState) -> Option<&'static str> {
     if state.closed
         || state.hidden
-        || state.touch == Touch::Confirmed
+        || state.touch.shows_check()
         || !matches!(
             state.scene,
             Scene::Touch | Scene::Agent | Scene::Countdown | Scene::Secret | Scene::Confirm

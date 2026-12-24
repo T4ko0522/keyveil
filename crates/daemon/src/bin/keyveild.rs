@@ -214,19 +214,30 @@ fn transition_log(
 }
 struct Notification(Option<Child>);
 impl Notification {
-    fn stop(&mut self) {
+    fn retire(&mut self, finished: bool) {
         if let Some(mut child) = self.0.take() {
-            drop(child.stdin.take());
-            // Allow the notification to animate out and release its display lease.
-            for _ in 0..50 {
-                if child.try_wait().ok().flatten().is_some() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(10));
+            if finished && let Some(input) = child.stdin.as_mut() {
+                let _ = input.write_all(b"ended\n");
             }
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.stdin.take());
+            // Reap off the monitor thread so new waits and lock changes remain responsive.
+            std::thread::spawn(move || {
+                for _ in 0..150 {
+                    if child.try_wait().ok().flatten().is_some() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            });
         }
+    }
+    fn stop(&mut self) {
+        self.retire(false);
+    }
+    fn finish_waiting(&mut self) {
+        self.retire(true);
     }
     fn update(
         &mut self,
@@ -382,6 +393,21 @@ mod tests {
             .update(false, std::path::Path::new("unused"), &[])
             .unwrap();
         assert!(notification.0.is_none());
+    }
+    #[test]
+    fn waiting_completion_sends_end_before_reaping() {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let child = Process::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(writer)
+            .spawn()
+            .unwrap();
+        let mut notification = Notification(Some(child));
+        notification.finish_waiting();
+        assert!(notification.0.is_none());
+        let mut frame = String::new();
+        std::io::Read::read_to_string(&mut { reader }, &mut frame).unwrap();
+        assert_eq!(frame, "ended\n");
     }
     #[test]
     fn socket_roundtrip_and_disconnect_releases_lease() {

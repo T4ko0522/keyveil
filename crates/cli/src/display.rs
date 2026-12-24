@@ -82,12 +82,16 @@ pub fn notification(theme: Theme, output: keyveil_core::Overlay, source: TouchSo
     };
     thread::spawn(move || {
         let mut input = std::io::stdin().lock();
+        if matches!(source, TouchSource::WaitingFile) && touch::waiting_finished(&mut input) {
+            let _ = tx.send(keyveil_overlay::Event::WaitingFinished);
+            return;
+        }
         if let TouchSource::Selection(id) = source {
             if touch::confirmed(input, &id) {
                 let _ = tx.send(keyveil_overlay::Event::TouchConfirmed);
                 return;
             }
-        } else {
+        } else if matches!(source, TouchSource::OpenPgp) {
             let _ = input.read(&mut [0]);
         }
         let _ = tx.send(keyveil_overlay::Event::Close);
@@ -151,7 +155,10 @@ pub fn show(
         if let Request::Notification(rx, _) = &request
             && let Ok(event) = rx.try_recv()
         {
-            if !matches!(event, keyveil_overlay::Event::TouchConfirmed) {
+            if !matches!(
+                event,
+                keyveil_overlay::Event::TouchConfirmed | keyveil_overlay::Event::WaitingFinished
+            ) {
                 return Report::interrupted(Reason::User, true);
             }
             confirmed_before_grant = true;
@@ -202,7 +209,11 @@ pub fn show(
                 }
                 if let Request::Notification(rx, _) = &request {
                     if let Ok(event) = rx.try_recv() {
-                        if matches!(event, keyveil_overlay::Event::TouchConfirmed) {
+                        if matches!(
+                            event,
+                            keyveil_overlay::Event::TouchConfirmed
+                                | keyveil_overlay::Event::WaitingFinished
+                        ) {
                             confirmed_at = Some(Instant::now());
                         }
                         handle.update(move |s, _| s.event(event));

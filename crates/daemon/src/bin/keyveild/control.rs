@@ -62,6 +62,24 @@ pub(super) fn status(
     }
 }
 
+fn observe_waiting(waiting: &mut bool, events: Vec<TouchEvent>) -> bool {
+    let mut ended = false;
+    for event in events {
+        match event {
+            TouchEvent::Waiting => {
+                *waiting = true;
+                ended = false;
+            }
+            TouchEvent::Ended => {
+                ended = *waiting;
+                *waiting = false;
+            }
+            _ => (),
+        }
+    }
+    ended
+}
+
 pub(super) fn notifications(
     runtime: Arc<Mutex<Runtime>>,
     manager: Arc<Mutex<Manager>>,
@@ -82,6 +100,7 @@ pub(super) fn notifications(
     let mut next_scan = Instant::now();
     let mut connected = false;
     loop {
+        let mut ended = false;
         let config = {
             let mut r = runtime.lock().unwrap();
             if r.revision != revision {
@@ -91,16 +110,11 @@ pub(super) fn notifications(
             if let Some(watch) = &r.watch {
                 match watch.drain() {
                     Ok(events) => {
-                        for event in events {
-                            match event {
-                                TouchEvent::Waiting => waiting = true,
-                                TouchEvent::Ended => waiting = false,
-                                _ => (),
-                            }
-                        }
+                        ended = observe_waiting(&mut waiting, events);
                     }
                     Err(_) => {
                         waiting = false;
+                        ended = false;
                         r.watch = None;
                     }
                 }
@@ -129,6 +143,7 @@ pub(super) fn notifications(
         };
         generation = current;
         if locked {
+            ended = false;
             waiting = false;
         }
         let card_waiting = match (&mut runtime.lock().unwrap().openpgp, &detector_socket) {
@@ -146,6 +161,9 @@ pub(super) fn notifications(
             ),
             config,
         );
+        if ended {
+            notification.finish_waiting();
+        }
         if notification.update(waiting, &executable, &[]).is_err() {
             waiting = false;
         }
@@ -157,6 +175,20 @@ pub(super) fn notifications(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn waiting_completion_requires_an_observed_wait() {
+        let mut waiting = false;
+        assert!(!observe_waiting(&mut waiting, vec![TouchEvent::Ended]));
+        assert!(!observe_waiting(&mut waiting, vec![TouchEvent::Waiting]));
+        assert!(waiting);
+        assert!(observe_waiting(&mut waiting, vec![TouchEvent::Ended]));
+        assert!(!waiting);
+        assert!(!observe_waiting(
+            &mut waiting,
+            vec![TouchEvent::Waiting, TouchEvent::Ended, TouchEvent::Waiting]
+        ));
+        assert!(waiting);
+    }
     #[test]
     fn failed_watch_replacement_preserves_settings() {
         let mut runtime = Runtime::default();

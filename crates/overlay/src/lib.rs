@@ -21,7 +21,14 @@ pub enum Scene {
 pub enum Touch {
     Waiting,
     Confirmed,
+    WaitingFinished,
     Unknown,
+}
+
+impl Touch {
+    pub fn shows_check(self) -> bool {
+        matches!(self, Self::Confirmed | Self::WaitingFinished)
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
@@ -35,6 +42,7 @@ pub enum Event {
     Escape,
     Close,
     TouchConfirmed,
+    WaitingFinished,
     WaitEnded,
 }
 #[derive(Debug)]
@@ -345,6 +353,9 @@ impl OverlayState {
             Event::Escape if self.focused => self.closed = true,
             Event::Close => self.closed = true,
             Event::TouchConfirmed => self.touch = Touch::Confirmed,
+            Event::WaitingFinished if self.touch == Touch::Waiting => {
+                self.touch = Touch::WaitingFinished
+            }
             Event::WaitEnded if self.touch == Touch::Waiting => self.touch = Touch::Unknown,
             _ => (),
         }
@@ -363,7 +374,7 @@ impl OverlayState {
         let delta = (now - self.last_tick).max(0.);
         self.last_tick = now;
         self.elapsed_seconds += delta;
-        if self.touch == Touch::Confirmed {
+        if self.touch.shows_check() {
             self.touch_progress = if self.theme.animation {
                 (self.touch_progress + delta as f32 / 0.32).min(1.)
             } else {
@@ -381,6 +392,8 @@ impl OverlayState {
         match (self.scene, self.japanese) {
             (Scene::Touch, true) if self.touch == Touch::Confirmed => "タッチを確認",
             (Scene::Touch, false) if self.touch == Touch::Confirmed => "Touch detected",
+            (Scene::Touch, true) if self.touch == Touch::WaitingFinished => "待機終了",
+            (Scene::Touch, false) if self.touch == Touch::WaitingFinished => "Waiting ended",
             (Scene::Touch, true) => "キーにタッチ",
             (Scene::Touch, false) => "Touch your security key",
             (Scene::Agent, true) => "エージェント不明 · モデル不明",

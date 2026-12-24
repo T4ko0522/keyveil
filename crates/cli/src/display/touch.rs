@@ -1,6 +1,10 @@
 use keyveil_daemon::{TouchEvent, confirms_touch, read_frame};
 use std::io::BufRead;
 
+pub(super) fn waiting_finished(mut input: impl BufRead) -> bool {
+    read_frame(&mut input).is_ok_and(|line| line == b"ended\n")
+}
+
 pub(super) fn confirmed(mut input: impl BufRead, id: &str) -> bool {
     let Ok(frame) = read_frame(&mut input) else {
         return false;
@@ -36,5 +40,13 @@ mod tests {
             assert!(!confirmed(data.as_bytes(), "a"));
         }
         assert!(confirmed(&b"confirmed a\n"[..], "a"));
+    }
+
+    #[test]
+    fn waiting_completion_requires_an_explicit_end_frame() {
+        for input in ["", "ended", "cancelled\n", "confirmed a\n"] {
+            assert!(!waiting_finished(input.as_bytes()));
+        }
+        assert!(waiting_finished(&b"ended\n"[..]));
     }
 }

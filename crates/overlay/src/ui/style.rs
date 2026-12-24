@@ -3,7 +3,7 @@ use rune::{Curve, Easing, Spring};
 
 pub(super) fn accent(s: &OverlayState) -> Color {
     Color::srgb(match s.scene {
-        Scene::Touch if s.touch == Touch::Confirmed => 0x0a84ff,
+        Scene::Touch if s.touch.shows_check() => 0x0a84ff,
         Scene::Touch if s.touch == Touch::Unknown => 0xff9f0a,
         Scene::Touch => 0x64d2ff,
         Scene::Secret | Scene::Confirm | Scene::Agent => 0xbf5af2,
@@ -188,7 +188,7 @@ pub(super) fn status_icon(s: &OverlayState, color: Color, animate: bool) -> El {
     let t = if animate {
         s.touch_progress
     } else {
-        f32::from(s.touch == Touch::Confirmed)
+        f32::from(s.touch.shows_check())
     };
     let fade = t * t * (3. - 2. * t);
     let mut fingerprint = rune::icon(icon, 24.)

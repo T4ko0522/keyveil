@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+外部ツール 3 件の入力経路を照合し、[ローカルパッチを維持する](../adr/0003-upstream-plugin-integration.md)と決めた。
+
 [PIV ・ PKCS#11](../../plugin/pkcs11/README.md) を実装。隔離 Sway と模擬トークンで両コマンドの PIN 入力とタッチ方針ごとの通知、PKCS#11 の再認証と残り 1 回・ロック時の停止を確認した。画面を別プロセスに分けて[終了待ちの警告](https://github.com/T4ko0522/keyveil/issues/51#issuecomment-8013232208)を解消した。次は実機で鍵ごとの動作を確認する。
 
 [age と agenix の YubiKey 連携](../../plugin/age/README.md) は PKCS#11 の Rust ライブラリで PIV PIN とタッチ表示を共通化した。C 用の処理を別の crate に分け、age 単独では PKCS#11 のツールが入らないことを確認した。両パッケージのビルド、age 1.4.0 での暗号化、表示の取消・切断、模擬トークン試験に成功。次は実機での復号を確認する。

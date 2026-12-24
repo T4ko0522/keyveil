@@ -65,9 +65,9 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | 対象 | 既存経路との関係と次の確認 |
 | --- | --- |
 | WebAuthn ・パスキー | [対応予定なし](../../spec.md#対応範囲)。ブラウザ由来のタッチ待機通知も対象外 |
-| PIV | [PIN ・タッチの方針](https://docs.yubico.com/yesdk/users-manual/application-piv/pin-touch-policies.html)はキーとスロットに依存する。PIV 用アダプターは未実装。利用アプリが SSH AskPass を呼ぶ構成ではその入力を候補にできる。PIN 入力とタッチ待機の通知を個別に検証する |
-| PKCS#11 | [C_Login](https://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/os/pkcs11-base-v2.40-os.html) の PIN は呼び出しアプリが渡す。Keyveil は PKCS#11 モジュールを提供していない。アプリの入力方法と、トークン自身に入力する protected authentication path の扱いを先に確認する |
-| age | [age-plugin-yubikey](https://github.com/str4d/age-plugin-yubikey#agent-support) は復号用エージェントを使用しない。GnuPG Pinentry への接続を前提にできない。age クライアントとプラグインの入力要求・取消に接続する PoC が必要 |
+| PIV | [yubico-piv-tool 連携](../../plugin/pkcs11/README.md)で `verify-pin` とタッチ待ちを分離。実機で[鍵ごとのタッチ方針](https://docs.yubico.com/yesdk/users-manual/application-piv/pin-touch-policies.html)と表示を照合する |
+| PKCS#11 | [pkcs11-tool 連携](../../plugin/pkcs11/README.md)でユーザーと鍵操作の PIN に対応。[機器側の認証経路](https://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/os/pkcs11-base-v2.40-os.html)は維持。実機で YKCS11 の再認証とタッチ待ちを確認する |
+| age ・ agenix | [YubiKey プラグイン](../../plugin/age/README.md) で復号時の PIN 要求とタッチ待ちに接続。実機で PIN 省略時と取消時を含む復号操作の確認が必要 |
 | VPN | [OpenVPN の management-query-passwords](https://openvpn.net/community-docs/community-articles/openvpn-2-6-manual/) は管理チャネルへ入力を要求する。既存 AskPass の指定だけで接続できると判断しない。VPN クライアントを選び、その管理チャネルまたはデスクトップ用エージェントとの接続を検証する |
 | KeePassXC | [データベースのキー認証](https://keepassxc.org/docs/KeePassXC_UserGuide#_database_settings)はアプリが扱う。Keyveil に専用連携はない。データベース解除、SSH エージェント、ブラウザ連携を分けて入力の担当とタッチ待機の接続点を確認する |
 | OTP | [Yubico OTP](https://developers.yubico.com/OTP/OTPs_Explained.html) など方式を特定してから評価する。Keyveil に OTP の生成・検証・専用要求経路はない。既存入力欄に渡す場合も、要求元が OTP を求めることと取消・期限の扱いを確認する |

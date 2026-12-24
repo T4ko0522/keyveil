@@ -359,7 +359,7 @@ fn short_command_needs_no_expansion() {
     assert!(rt.find("command-toggle").is_none());
     assert!(rt.find("command").is_some());
     let ([_, top, _, _], _) = rt.presented("command-block").unwrap();
-    assert_eq!(top, 105.);
+    assert_eq!(top, 97.);
 }
 
 #[cfg(feature = "rune-ui")]
@@ -622,7 +622,7 @@ fn configured_width_and_font_size_reach_the_overlay() {
         rt.frame(0.);
         assert_eq!(rt.find("×").unwrap().0, width - 16.);
         let ([_, top, _, height], _) = rt.presented("command-block").unwrap();
-        assert_eq!(top, 60. + 3. * (font_size + 4.));
+        assert_eq!(top, 52. + 3. * (font_size + 4.));
         let ([_, copy_top, _, side], _) = rt.presented("command-copy").unwrap();
         let inset = copy_top - top;
         assert!((3.0..=6.0).contains(&inset), "button inset {inset}");

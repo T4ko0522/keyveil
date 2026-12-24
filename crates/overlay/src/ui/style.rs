@@ -229,6 +229,9 @@ symbol!(
     CLOCK,
     "M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2M12 6V12L16 14"
 );
+pub(super) fn elapsed_icon(side: f32) -> El {
+    rune::icon(&CLOCK, side).key("provider-clock")
+}
 symbol!(
     ERROR,
     "M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2M8.5 8.5L15.5 15.5M8.5 15.5L15.5 8.5"

@@ -1,6 +1,7 @@
 use super::*;
 use crate::comparison::{Change, Comparison};
 use keyveil_agent::preview::{self, Operation, Source as Origin};
+use keyveil_overlay::{GitContext, PlanTone, ProviderSummary, ReviewPlan};
 use std::{io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 fn dangerous(program: &str, arg: &str) -> bool {
@@ -65,7 +66,7 @@ fn provider_command(args: &[String]) -> String {
         .join(" ")
 }
 
-fn git_context(cwd: &Path) -> Option<String> {
+fn git_context(cwd: &Path) -> Option<GitContext> {
     let root = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
     let git = root.join(".git");
     if !git.symlink_metadata().ok()?.is_dir() {
@@ -88,43 +89,103 @@ fn git_context(cwd: &Path) -> Option<String> {
     if branch.is_empty() || branch.chars().any(char::is_control) {
         return None;
     }
-    Some(format!(
-        "{} · {}",
-        root.file_name()?.to_str()?.escape_debug(),
-        branch.escape_debug()
-    ))
+    Some(GitContext {
+        repository: root.file_name()?.to_str()?.escape_debug().to_string(),
+        branch: branch.escape_debug().to_string(),
+    })
 }
-fn difference(key: &str, change: Change) -> String {
-    match (change.previous, change.current) {
-        (Some(a), Some(b)) => format!("{key}  {a:?} → {b:?}"),
-        (None, Some(b)) => format!("+ {key}  {b:?}"),
-        (Some(a), None) => format!("− {key}  {a:?}"),
-        _ => String::new(),
+fn new_line(plan: &mut ReviewPlan) {
+    if !plan.text.is_empty() {
+        plan.push(PlanTone::Plain, "\n");
     }
 }
-fn describe(change: &preview::PlannedChange, ja: bool) -> String {
+fn difference(plan: &mut ReviewPlan, key: &str, change: Change) {
+    new_line(plan);
+    match (change.previous, change.current) {
+        (Some(a), Some(b)) => {
+            plan.push(PlanTone::Target, key);
+            plan.push(PlanTone::Plain, "  ");
+            plan.push(PlanTone::Removed, &format!("{a:?}"));
+            plan.push(PlanTone::Muted, " → ");
+            plan.push(PlanTone::Added, &format!("{b:?}"));
+        }
+        (None, Some(b)) => {
+            plan.push(PlanTone::Added, "+ ");
+            plan.push(PlanTone::Target, key);
+            plan.push(PlanTone::Plain, "  ");
+            plan.push(PlanTone::Added, &format!("{b:?}"));
+        }
+        (Some(a), None) => {
+            plan.push(PlanTone::Removed, "− ");
+            plan.push(PlanTone::Target, key);
+            plan.push(PlanTone::Plain, "  ");
+            plan.push(PlanTone::Removed, &format!("{a:?}"));
+        }
+        _ => (),
+    }
+}
+
+fn package(
+    plan: &mut ReviewPlan,
+    name: &str,
+    before: &[String],
+    after: &[String],
+    size: Option<&str>,
+) {
+    // Nix counts an unversioned entry (ε) as present when deciding the sign.
+    match (before.is_empty(), after.is_empty()) {
+        (true, false) => plan.push(PlanTone::Added, &format!("+ {name}")),
+        (false, true) => plan.push(PlanTone::Removed, &format!("- {name}")),
+        _ => {
+            plan.push(PlanTone::Plain, "  ");
+            plan.push(PlanTone::Target, name);
+        }
+    }
+    let versions = |values: &[String]| {
+        values
+            .iter()
+            .map(String::as_str)
+            .filter(|v| *v != "ε")
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let before = versions(before);
+    let after = versions(after);
+    let has_versions = !before.is_empty() || !after.is_empty();
+    if has_versions || size.is_some() {
+        plan.push(PlanTone::Plain, "  ");
+    }
+    if !before.is_empty() {
+        plan.push(PlanTone::Removed, &before);
+    }
+    if !before.is_empty() && !after.is_empty() {
+        plan.push(PlanTone::Muted, " → ");
+    }
+    if !after.is_empty() {
+        plan.push(PlanTone::Added, &after);
+    }
+    if let Some(delta) = size {
+        if has_versions {
+            plan.push(PlanTone::Muted, " · ");
+        }
+        let tone = match delta.as_bytes().first() {
+            Some(b'+') => PlanTone::Added,
+            Some(b'-') => PlanTone::Removed,
+            _ => PlanTone::Plain,
+        };
+        plan.push(tone, delta);
+    }
+}
+fn describe(plan: &mut ReviewPlan, change: &preview::PlannedChange, ja: bool) {
     let observed = change.observed.file();
-    match &change.operation {
+    let description = match &change.operation {
         Operation::Package {
             before,
             after,
             size,
         } => {
-            let versions = |values: &[String]| {
-                if values.is_empty() {
-                    "∅".to_string()
-                } else {
-                    values.join(", ")
-                }
-            };
-            let mut parts = Vec::new();
-            if !before.is_empty() || !after.is_empty() {
-                parts.push(format!("{} → {}", versions(before), versions(after)));
-            }
-            if let Some(delta) = size {
-                parts.push(delta.clone());
-            }
-            parts.join(" · ")
+            package(plan, &change.target, before, after, size.as_deref());
+            return;
         }
         Operation::Permissions { mode } => observed.map_or_else(
             || format!("chmod {mode}"),
@@ -165,7 +226,8 @@ fn describe(change: &preview::PlannedChange, ja: bool) -> String {
                 _ => verb.to_owned(),
             }
         }
-    }
+    };
+    plan.push(PlanTone::Plain, &description);
 }
 
 pub(crate) fn attach(
@@ -176,10 +238,9 @@ pub(crate) fn attach(
     provider: Option<preview::Preview>,
 ) {
     let ja = state.japanese;
-    if let Some(context) = git_context(&inv.cwd) {
-        state.details.push_str(&format!("\n{context}"));
-    }
-    let mut lines = Vec::new();
+    state.git = git_context(&inv.cwd);
+    state.provider_command = None;
+    let mut display = ReviewPlan::new("");
     let warning = !state.warnings.is_empty();
     if warning {
         let args = state
@@ -188,24 +249,25 @@ pub(crate) fn attach(
             .map(|r| &state.command[r.clone()])
             .collect::<Vec<_>>()
             .join(" ");
-        lines.push(format!(
-            "⚠ {}  {args}",
-            if ja { "要確認" } else { "Review" }
-        ));
+        display.push(
+            PlanTone::Warning,
+            &format!("⚠ {}  {args}", if ja { "要確認" } else { "Review" }),
+        );
     }
     if let Some(diff) = previous {
         if let Some(change) = diff.executable {
-            lines.push(difference(
+            difference(
+                &mut display,
                 if ja {
                     "実行ファイル"
                 } else {
                     "Executable"
                 },
                 change,
-            ));
+            );
         }
         for (index, change) in diff.arguments {
-            lines.push(difference(&format!("argv[{}]", index + 1), change));
+            difference(&mut display, &format!("argv[{}]", index + 1), change);
         }
     }
     let mut summary = None;
@@ -231,11 +293,30 @@ pub(crate) fn attach(
                 (preview::Warning::UnverifiedClaim, true) => "未検証",
                 (preview::Warning::UnverifiedClaim, false) => "Unverified",
             };
-            lines.push(format!("{source} · {note}"));
+            if let Origin::Provider { metrics, .. } = &plan.source {
+                display.provider = Some(ProviderSummary {
+                    note: format!("{source} · {note}"),
+                    size: metrics.size,
+                    elapsed: metrics.elapsed,
+                });
+            } else {
+                new_line(&mut display);
+                display.push(PlanTone::Source, &source);
+                display.push(PlanTone::Muted, " · ");
+                display.push(PlanTone::Warning, note);
+            }
         }
         const DISPLAY_LIMIT: usize = 100;
         for change in plan.changes.iter().take(DISPLAY_LIMIT) {
-            let action = describe(change, ja);
+            new_line(&mut display);
+            if !matches!(change.operation, Operation::Package { .. }) {
+                display.push(PlanTone::Plain, "  ");
+                display.push(PlanTone::Target, &format!("{:?}", change.target));
+                display.push(PlanTone::Plain, "  ");
+            }
+            let action_start = display.text.len();
+            describe(&mut display, change, ja);
+            let action = &display.text[action_start..];
             if plan.source == Origin::Native {
                 let count = plan.changes.len();
                 summary = Some(match change.operation {
@@ -256,39 +337,42 @@ pub(crate) fn attach(
                     _ => format!("⚠ {action}"),
                 });
             }
-            if matches!(change.operation, Operation::Package { .. }) {
-                lines.push(format!("  {}  {action}", change.target));
-            } else {
-                lines.push(format!("  {:?}  {action}", change.target));
-            }
         }
         if let Some(more) = plan.changes.len().checked_sub(DISPLAY_LIMIT)
             && more != 0
         {
-            lines.push(if ja {
-                format!("ほか {more} 件を省略")
-            } else {
-                format!("{more} more omitted")
-            });
+            new_line(&mut display);
+            display.push(
+                PlanTone::Muted,
+                &if ja {
+                    format!("ほか {more} 件を省略")
+                } else {
+                    format!("{more} more omitted")
+                },
+            );
         }
     }
-    if !lines.is_empty() {
+    if !display.text.is_empty() || display.provider.is_some() {
         let title = match (warning, ja) {
             (true, true) => "⚠ 要確認",
             (true, false) => "⚠ Review",
             (false, true) => "変更予定",
             (false, false) => "Changes",
         };
-        state.plan = Some((
-            summary.unwrap_or_else(|| title.into()),
-            format!("{}\n{}", state.details, lines.join("\n")),
-        ));
+        display.summary = summary.unwrap_or_else(|| title.into());
+        state.plan = Some(display);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn description(change: &preview::PlannedChange, ja: bool) -> String {
+        let mut plan = ReviewPlan::new("");
+        describe(&mut plan, change, ja);
+        plan.text
+    }
     #[test]
     fn flags_and_nested_paths_remain_literal() {
         let tmp = tempfile::tempdir().unwrap();
@@ -316,7 +400,8 @@ mod tests {
         let mut state = OverlayState::new(Scene::Agent);
         state.command = command(&inv, false, &mut state.warnings);
         attach(&mut state, &inv, "test", None, None);
-        assert!(state.details.contains("topic/preview"));
+        assert_eq!(state.git.as_ref().unwrap().branch, "topic/preview");
+        assert!(!state.details.contains("topic/preview"));
         assert!(
             state
                 .warnings
@@ -325,7 +410,7 @@ mod tests {
         );
         assert_eq!(state.warnings.len(), 1);
         assert!(state.command.ends_with("\"two words\""));
-        assert!(state.plan.unwrap().1.contains("-rf"));
+        assert!(state.plan.unwrap().text.contains("-rf"));
     }
     #[test]
     fn native_and_declared_plans_cannot_replace_each_other_or_the_command() {
@@ -337,11 +422,12 @@ mod tests {
         state.japanese = true;
         state.command = command(&inv, true, &mut state.warnings);
         attach(&mut state, &inv, "id", None, None);
-        let plan = state.plan.unwrap().1;
+        let plan = state.plan.unwrap().text;
         assert!(plan.contains("Native") && plan.contains("0600"));
         assert!(plan.contains("AI による申告") && plan.contains("0777"));
         assert!(!plan.contains("private-file-content"));
         assert!(!state.command.contains("0777"));
+        assert!(state.provider_command.is_none());
     }
 
     #[test]
@@ -358,8 +444,9 @@ mod tests {
         let mut state = OverlayState::new(Scene::Agent);
         state.command = command(&inv, false, &mut state.warnings);
         attach(&mut state, &inv, "id", None, None);
-        let (summary, details) = state.plan.unwrap();
-        assert!(summary.contains("削除 2 件"));
+        let plan = state.plan.unwrap();
+        let details = plan.text;
+        assert!(plan.summary.contains("削除 2 件"));
         assert_eq!(details.matches("6 B").count(), 2);
         assert!(details.contains("リンク数 2"));
         assert!(!details.contains("secret") && !details.contains("解放"));
@@ -381,9 +468,9 @@ mod tests {
                 links: 1,
             }),
         };
-        assert_eq!(describe(&change, true), "UID 71 → 23");
+        assert_eq!(description(&change, true), "UID 71 → 23");
         change.observed = preview::Observation::Unobserved;
-        assert_eq!(describe(&change, true), "UID 23");
+        assert_eq!(description(&change, true), "UID 23");
     }
 
     #[test]
@@ -395,9 +482,9 @@ mod tests {
             },
             observed: preview::Observation::Service("active".into()),
         };
-        assert_eq!(describe(&change, true), "現在 active · 停止予定");
+        assert_eq!(description(&change, true), "現在 active · 停止予定");
         change.observed = preview::Observation::Unobserved;
-        assert_eq!(describe(&change, true), "停止");
+        assert_eq!(description(&change, true), "停止");
     }
 }
 
@@ -436,7 +523,7 @@ mod provider_tests {
         fn preview(&self, binding: &Binding) -> Option<ProviderPlan> {
             ProviderPlan::packages(
                 binding,
-                "example",
+                "nh os switch",
                 ["nh", "os", "switch", "--ask", ".#desktop"]
                     .map(str::to_owned)
                     .to_vec(),
@@ -465,6 +552,18 @@ mod provider_tests {
                         after: vec![],
                         size: Some("-10 KiB".into()),
                     },
+                    PackageChange {
+                        name: "hm_keyveilconfig.toml".into(),
+                        before: vec!["ε".into()],
+                        after: vec![],
+                        size: None,
+                    },
+                    PackageChange {
+                        name: "keyveil-config.toml".into(),
+                        before: vec![],
+                        after: vec!["ε".into()],
+                        size: None,
+                    },
                 ],
                 preview::ProviderMetrics {
                     size: Some((18_874_368, 5_872_026)),
@@ -472,6 +571,34 @@ mod provider_tests {
                 },
             )
         }
+    }
+
+    #[test]
+    fn an_empty_diff_keeps_the_provider_notice_without_inventing_metrics() {
+        let inv = Invocation::parse(
+            &["--impact", "example", "--", "/test/worker"].map(str::to_owned),
+            "/tmp".into(),
+        )
+        .unwrap();
+        let mut state = OverlayState::new(Scene::Agent);
+        state.japanese = false;
+        let preview = preview::Preview {
+            request_id: "id".into(),
+            source: Origin::Provider {
+                tool: "nh os switch".into(),
+                command: ["nh", "os", "switch"].map(str::to_owned).to_vec(),
+                metrics: Default::default(),
+            },
+            warnings: vec![preview::Warning::StateMayChange],
+            changes: vec![],
+        };
+        attach(&mut state, &inv, "id", None, Some(preview));
+        let plan = state.plan.unwrap();
+        assert_eq!(plan.summary, "Package diff (0)");
+        assert!(plan.text.is_empty());
+        let provider = plan.provider.unwrap();
+        assert_eq!(provider.note, "Provider · nh os switch · State may change");
+        assert_eq!((provider.size, provider.elapsed), (None, None));
     }
 
     #[test]
@@ -485,13 +612,55 @@ mod provider_tests {
         let mut state = OverlayState::new(Scene::Agent);
         state.command = command(&inv, false, &mut state.warnings);
         state.japanese = true;
+        state.details = "private-impact".into();
+        let original_command = state.command.clone();
+        let original_warnings = state.warnings.clone();
         attach(&mut state, &inv, "id", None, Some(plan));
-        assert!(state.command.ends_with("\"/test/worker\" \"literal\""));
-        let (summary, details) = state.plan.unwrap();
-        assert!(summary.contains("4"));
-        assert!(details.contains("Provider · example"));
-        for part in ["∅ → 1", "2 → ∅", "3 → 4", "+1.1 MiB", "-10 KiB"] {
-            assert!(details.contains(part), "{part}");
-        }
+        assert_eq!(state.command, original_command);
+        assert_eq!(state.warnings, original_warnings);
+        assert_eq!(
+            state.provider_command.as_deref(),
+            Some("nh os switch --ask .#desktop")
+        );
+        let plan = state.plan.unwrap();
+        let details = &plan.text;
+        assert!(plan.summary.contains("6"));
+        let provider = plan.provider.as_ref().unwrap();
+        assert_eq!(
+            provider.note,
+            "Provider · nh os switch · 取得後に変わる場合があります"
+        );
+        assert_eq!(provider.size, Some((18_874_368, 5_872_026)));
+        assert_eq!(provider.elapsed, Some(std::time::Duration::from_secs(83)));
+        assert!(!details.contains(".#desktop"));
+        assert_eq!(state.details, "private-impact");
+        assert!(!details.contains("private-impact"));
+        assert_eq!(
+            details.lines().collect::<Vec<_>>(),
+            [
+                "+ one  1 · +1.1 MiB",
+                "- two  2",
+                "  three  3 → 4",
+                "  four  -10 KiB",
+                "- hm_keyveilconfig.toml",
+                "+ keyveil-config.toml",
+            ]
+        );
+        let colored = |tone| {
+            plan.highlights
+                .iter()
+                .filter(|(_, actual)| *actual == tone)
+                .map(|(range, _)| &details[range.clone()])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(colored(PlanTone::Target), ["three", "four"]);
+        assert_eq!(
+            colored(PlanTone::Removed),
+            ["- two", "2", "3", "-10 KiB", "- hm_keyveilconfig.toml"]
+        );
+        assert_eq!(
+            colored(PlanTone::Added),
+            ["+ one", "1", "+1.1 MiB", "4", "+ keyveil-config.toml"]
+        );
     }
 }

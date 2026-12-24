@@ -54,7 +54,14 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
         state.scene = Scene::Countdown;
     }
     state.sources = Some((harness, provider));
-    state.details = format!("{}\n{:?}", inv.impact.escape_debug(), inv.cwd);
+    state.details = inv.impact.escape_debug().to_string();
+    let path = format!("{:?}", inv.cwd);
+    state.directory = Some(
+        path.strip_prefix('"')
+            .and_then(|path| path.strip_suffix('"'))
+            .unwrap_or(&path)
+            .to_owned(),
+    );
     state
 }
 pub enum TouchSource {
@@ -372,8 +379,31 @@ mod identity_tests {
         let identity = keyveil_agent::identify(&[], None, None, None);
         let state = agent(&inv, &identity, true, Theme::default());
         assert_eq!(state.scene, Scene::Countdown);
-        assert_eq!(state.details, "test\n\"/tmp\"");
+        assert_eq!(state.details, "test");
+        assert_eq!(state.directory.as_deref(), Some("/tmp"));
         assert!(!state.command.contains("-k"));
+    }
+
+    #[test]
+    fn directory_keeps_control_characters_and_invalid_utf8_literal() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+        for (path, expected) in [
+            (OsString::from("/tmp/two words"), "/tmp/two words"),
+            (OsString::from("/tmp/line\nend"), r"/tmp/line\nend"),
+            (
+                OsString::from_vec(b"/tmp/invalid\xff".to_vec()),
+                r"/tmp/invalid\xFF",
+            ),
+        ] {
+            let inv = Invocation::parse(
+                &["--impact", "test", "--", "/bin/true"].map(String::from),
+                path.into(),
+            )
+            .unwrap();
+            let identity = keyveil_agent::identify(&[], None, None, None);
+            let state = agent(&inv, &identity, false, Theme::default());
+            assert_eq!(state.directory.as_deref(), Some(expected));
+        }
     }
     #[test]
     fn inferred_names_are_displayed_without_provenance_labels() {

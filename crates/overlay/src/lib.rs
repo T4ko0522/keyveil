@@ -59,6 +59,57 @@ impl From<&str> for SourceLabel {
     }
 }
 
+#[derive(Debug)]
+pub struct GitContext {
+    pub repository: String,
+    pub branch: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanTone {
+    Plain,
+    Source,
+    Warning,
+    Target,
+    Added,
+    Removed,
+    Muted,
+}
+
+#[derive(Debug)]
+pub struct ProviderSummary {
+    pub note: String,
+    /// Added and removed bytes, in that order.
+    pub size: Option<(u64, u64)>,
+    pub elapsed: Option<std::time::Duration>,
+}
+
+#[derive(Debug)]
+pub struct ReviewPlan {
+    pub summary: String,
+    pub provider: Option<ProviderSummary>,
+    pub text: String,
+    pub highlights: Vec<(std::ops::Range<usize>, PlanTone)>,
+}
+
+impl ReviewPlan {
+    pub fn new(summary: impl Into<String>) -> Self {
+        Self {
+            summary: summary.into(),
+            provider: None,
+            text: String::new(),
+            highlights: Vec::new(),
+        }
+    }
+
+    pub fn push(&mut self, tone: PlanTone, text: &str) {
+        let start = self.text.len();
+        self.text.push_str(text);
+        if tone != PlanTone::Plain && !text.is_empty() {
+            self.highlights.push((start..self.text.len(), tone));
+        }
+    }
+}
 #[cfg(feature = "rune-ui")]
 #[derive(Debug)]
 pub enum CredentialAnswer {
@@ -127,6 +178,8 @@ pub struct OverlayState {
     last_scene: Scene,
     had_padlock: bool,
     pub details: String,
+    pub directory: Option<String>,
+    pub git: Option<GitContext>,
     pub secret_label: String,
     /// Advisory text from the current PIN prompt, without retry policy semantics.
     pub pin_notice: Option<String>,
@@ -139,7 +192,7 @@ pub struct OverlayState {
     /// Original provider invocation shown while the elevation command is folded.
     pub provider_command: Option<String>,
     pub command_open: bool,
-    pub plan: Option<(String, String)>,
+    pub plan: Option<ReviewPlan>,
     plan_open: bool,
     pub warnings: Vec<std::ops::Range<usize>>,
     pub heading: Option<String>,
@@ -317,6 +370,8 @@ impl OverlayState {
             last_scene: scene,
             had_padlock: false,
             details: String::new(),
+            directory: None,
+            git: None,
             secret_label: String::new(),
             pin_notice: None,
             confirm_label: String::new(),

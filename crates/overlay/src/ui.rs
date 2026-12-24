@@ -4,6 +4,7 @@ mod confirm;
 mod devices;
 mod drag;
 pub(crate) mod keyboard;
+mod review;
 pub(crate) mod shaders;
 mod style;
 mod waiting;
@@ -329,27 +330,29 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .font(body_font),
         );
     }
-    if let Some((summary, _)) = &s.plan
+    if let Some(plan) = &s.plan
         && matches!(s.scene, Scene::Agent | Scene::Countdown)
         && !s.collapsed
     {
         header = header.child(control(
             el().key("plan-toggle")
-                .label(summary.clone())
+                .label(plan.summary.clone())
                 .h(30.)
                 .px(6.)
                 .center()
                 .child(
                     text(format!(
                         "{} {}",
-                        summary,
+                        plan.summary,
                         if s.plan_open { "▴" } else { "▾" }
                     ))
                     .font(body_font)
-                    .color(if s.warnings.is_empty() {
+                    .color(if !s.warnings.is_empty() {
+                        Color::srgb(0xff9266)
+                    } else if s.provider_command.is_some() {
                         fg
                     } else {
-                        Color::srgb(0xff9266)
+                        review::plan_color(PlanTone::Source)
                     }),
                 )
                 .on_press(|s: &mut OverlayState| s.event(Event::TogglePlan)),
@@ -439,28 +442,49 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     }
     let code = (s.expanded() && !s.command.is_empty())
         .then(|| command_block(s, animate, body_font, width));
+    const CODE_GAP: f32 = 8.;
     const FIELD_HEIGHT: f32 = 44.;
-    let plan = s.plan.as_ref().filter(|_| s.plan_open);
     let confirmation = (s.expanded() && s.scene == Scene::Confirm)
         .then(|| confirm::actions(s, details_width, body_font, animate));
     let details = confirmation
         .as_ref()
         .map(|c| c.details.as_str())
-        .or_else(|| plan.map(|(_, text)| text.as_str()))
         .unwrap_or(&s.details);
     let inline_width = confirmation.as_ref().and_then(|c| c.inline_width);
     let details_width = inline_width.unwrap_or(details_width);
-    let measured_height = if s.expanded() && !details.is_empty() {
-        rune::text::measure(details, &[], body_font, Some(details_width)).1
+    let (content, measured_height) = if !s.expanded() || details.is_empty() {
+        (None, 0.)
+    } else if code.is_some() {
+        let (content, height) = review::content(s, body_font, fg, details_width);
+        (Some(content), height)
     } else {
-        0.
+        let content = text(details.to_owned())
+            .hit()
+            .selectable(true)
+            .font(body_font)
+            .color(fg.alpha(fg.a * 0.8))
+            .key("details-text")
+            .self_start()
+            .max_w(details_width)
+            .wrap();
+        (
+            Some(content),
+            rune::text::measure(details, &[], body_font, Some(details_width)).1,
+        )
     };
     let details_height = if secret || confirmation.is_some() {
         measured_height.ceil().min(104.)
-    } else if s.plan_open && !s.command_open {
-        132.
+    } else if s.plan_open {
+        measured_height
+            .ceil()
+            .min(if s.command_open { 104. } else { 132. })
     } else if code.is_some() {
-        measured_height.ceil().min(3. * line_height)
+        let gap = if s.directory.is_some() {
+            review::LOCATION_GAP
+        } else {
+            0.
+        };
+        measured_height.ceil().min(3. * line_height + gap)
     } else {
         104.
     };
@@ -478,11 +502,14 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     let height = if !s.expanded() {
         44.
     } else if let Some((_, height)) = &code {
-        68. + height
-            + if s.details.is_empty() {
+        4. + 32.
+            + CODE_GAP
+            + height
+            + 20.
+            + if details.is_empty() {
                 0.
             } else {
-                details_height + 12.
+                details_height + CODE_GAP
             }
     } else if secret {
         // Top inset, header, gap, input, bottom inset.
@@ -529,7 +556,9 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .h(height)
         .px(20.)
         .pt(4.)
-        .gap(if inline_width.is_some() {
+        .gap(if code.is_some() {
+            CODE_GAP
+        } else if inline_width.is_some() {
             6.
         } else if secret {
             8.
@@ -564,44 +593,15 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     }
     if s.expanded() {
         let mut region = None;
-        if !details.is_empty() {
+        if let Some(content) = content {
             let overflow = measured_height > details_height;
-            let label = |value: &str| {
-                text(value.to_owned())
-                    .hit()
-                    .selectable(true)
-                    .font(body_font)
-                    .color(fg.alpha(fg.a * 0.8))
-                    .self_start()
-                    .max_w(details_width)
-                    .wrap()
-            };
-            let mut description = col()
+            let description = col()
                 .key("details")
                 .enter_delay(delay)
                 .transition_motion(enter, rune::Anim::INSTANT)
                 .w(details_width)
-                .h(details_height);
-            if plan.is_some() {
-                // Keep the shared description in place while the viewport clips the changes.
-                let changes = if let Some(rest) = details
-                    .strip_prefix(&s.details)
-                    .and_then(|rest| rest.strip_prefix('\n'))
-                {
-                    description = description.child(label(&s.details).key("details-text"));
-                    rest
-                } else {
-                    details
-                };
-                description = description.child(
-                    label(changes)
-                        .key("plan-text")
-                        .transition(rune::Transition::identity().fade_last(0.1))
-                        .transition_motion(rune::Anim::INSTANT, PANEL_SPRING),
-                );
-            } else {
-                description = description.child(label(details).key("details-text"));
-            }
+                .h(details_height)
+                .child(content);
             region = Some(if overflow {
                 description.hit().scroll(rune::ScrollSpec::default())
             } else {

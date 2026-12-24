@@ -1,5 +1,6 @@
-use crate::{OverlayState, Scene, ui::view};
+use crate::{GitContext, OverlayState, PlanTone, ProviderSummary, ReviewPlan, Scene, ui::view};
 use rune::{AppSpec, Color, Cx, El, col, row, spacer, text};
+use std::time::Duration;
 
 fn bar_preview(state: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     let bar = row()
@@ -35,7 +36,8 @@ fn long_command(s: &mut OverlayState) {
     s.heading =
         Some("日本語の非常に長いモデル名とハーネス名、English model provider long heading".into());
     s.sources = Some(("Codex".into(), "OpenAI".into()));
-    s.details = "模擬要求 · 認証と実行は行いません\n引数を表示\n/tmp".into();
+    s.details = "模擬要求 · 認証と実行は行いません\n引数を表示".into();
+    s.directory = Some("/tmp".into());
     s.command = String::from("sudo -k -- /usr/bin/printf");
     for i in 0..30 {
         s.command
@@ -47,8 +49,49 @@ fn agent_preview(s: &mut OverlayState) {
     s.scene = Scene::Agent;
     s.sources = Some(("Codex".into(), "OpenAI".into()));
     s.heading = Some("GPT-5.5".into());
-    s.details = "模擬要求 · 認証と実行は行いません\nメッセージを表示\n/tmp".into();
+    s.details = "模擬要求 · 認証と実行は行いません\nメッセージを表示".into();
+    s.directory = Some("/tmp".into());
     s.command = r#"sudo -k -- /usr/bin/printf "hello" """#.into();
+}
+
+fn nh_preview(s: &mut OverlayState) {
+    agent_preview(s);
+    s.japanese = false;
+    s.details = "Activate the NixOS configuration now and on next boot".into();
+    s.directory = Some("/home/demo/dotfiles".into());
+    s.git = Some(GitContext {
+        repository: "dotfiles".into(),
+        branch: "master".into(),
+    });
+    s.provider_command = Some("nh os switch".into());
+    s.command = r#"sudo "-k" "-A" "--" "/nix/store/example-nh/bin/nh" "__privileged" "{\"op\":{\"NixosActivate\":{\"action\":\"Switch\",\"system\":\"/nix/store/example-nixos-system-desktop\"}}}""#.into();
+    let mut plan = ReviewPlan::new("Package diff (2)");
+    plan.provider = Some(ProviderSummary {
+        note: "Provider · nh os switch · State may change".into(),
+        size: Some((2456, 2152)),
+        elapsed: Some(Duration::from_millis(8200)),
+    });
+    plan.push(PlanTone::Removed, "- hm_keyveilconfig.toml");
+    plan.push(PlanTone::Added, "\n+ keyveil-config.toml");
+    s.plan = Some(plan);
+    s.event(crate::Event::TogglePlan);
+}
+
+fn nh_version_preview(s: &mut OverlayState) {
+    nh_preview(s);
+    let plan = s.plan.as_mut().unwrap();
+    plan.summary = "Package diff (3)".into();
+    let provider = plan.provider.as_mut().unwrap();
+    provider.size = Some((18_874_368, 5_872_026));
+    provider.elapsed = Some(Duration::from_secs(83));
+    plan.push(PlanTone::Plain, "\n  ");
+    plan.push(PlanTone::Target, "neovim");
+    plan.push(PlanTone::Plain, "  ");
+    plan.push(PlanTone::Removed, "0.10.4");
+    plan.push(PlanTone::Muted, " → ");
+    plan.push(PlanTone::Added, "0.11.0");
+    plan.push(PlanTone::Muted, " · ");
+    plan.push(PlanTone::Added, "+12.4 MiB");
 }
 
 fn demo(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
@@ -66,6 +109,7 @@ fn demo(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
             s.sources = None;
             s.heading = None;
             s.details.clear();
+            s.directory = None;
             s.command.clear();
             s.collapsed = false;
         }
@@ -215,19 +259,29 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             ("touch", |s| s.scene = Scene::Touch),
             ("check", |s| s.event(crate::Event::TouchConfirmed)),
             ("agent", agent_preview),
+            ("nh", nh_preview),
+            ("nh-version", nh_version_preview),
+            ("nh-flake", |s| {
+                nh_preview(s);
+                s.provider_command = Some("nh os switch --ask .#desktop".into());
+            }),
+            ("nh-expanded", |s| {
+                nh_preview(s);
+                s.event(crate::Event::TogglePlan);
+                s.event(crate::Event::ToggleCommand);
+            }),
             ("plan", |s| {
                 agent_preview(s);
-                s.details = "ログの閲覧を所有者だけに制限\n/tmp".into();
+                s.details = "ログの閲覧を所有者だけに制限".into();
                 s.command = "sudo \"-k\" \"-A\" \"--\" \"/bin/chmod\" \"600\" \"app.log\"".into();
                 let start = s.command.find("\"600\"").unwrap();
                 s.warnings.push(start..start + 5);
-                s.plan = Some((
-                    "⚠ 要確認".into(),
-                    format!(
-                        "{}\nNative · app.log  0644 → 0600\nAI による申告 · app.log  chmod 0600",
-                        s.details
-                    ),
-                ));
+                let mut plan = ReviewPlan::new("⚠ 要確認");
+                plan.push(PlanTone::Source, "Native");
+                plan.push(PlanTone::Plain, " · app.log  0644 → 0600\n");
+                plan.push(PlanTone::Warning, "AI による申告");
+                plan.push(PlanTone::Plain, " · app.log  chmod 0600");
+                s.plan = Some(plan);
                 s.event(crate::Event::TogglePlan);
             }),
             ("waiting", |s| {
@@ -314,6 +368,65 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::{Event, Touch};
+
+    #[test]
+    fn nh_metrics_follow_the_note_and_wrap_before_the_changes() {
+        for (width, font_size) in [(604., 12.), (380., 20.)] {
+            let mut state = OverlayState::new(Scene::Agent);
+            state.theme.animation = false;
+            state.theme.width = width;
+            state.theme.font_size = font_size;
+            nh_preview(&mut state);
+            let size = crate::ui::overlay_size(&state.theme);
+            let mut rt = rune::Runtime::new(state, view, size, rune::Env::new(true, 1.));
+            rt.frame(0.);
+            let elements = rt.elements();
+            let item = |key| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("missing {key}"))
+            };
+            let note = item("provider-note");
+            let sizes = item("provider-size");
+            let clock = item("provider-clock");
+            let elapsed = item("provider-elapsed");
+            assert_eq!(sizes.text.as_deref(), Some("+2.4 KiB / -2.1 KiB"));
+            assert_eq!(elapsed.text.as_deref(), Some("8.2s"));
+            if width > 400. {
+                assert_eq!(note.rect[1], sizes.rect[1]);
+                assert!(note.rect[0] + note.rect[2] < sizes.rect[0]);
+            } else {
+                assert!(sizes.rect[1] >= note.rect[1] + note.rect[3] - 1.);
+            }
+            assert_eq!(clock.rect[1], elapsed.rect[1]);
+            assert!(clock.rect[0] + clock.rect[2] < elapsed.rect[0]);
+            assert!(elapsed.rect[0] + elapsed.rect[2] <= size.0 - 40. + 1.);
+            assert!(item("plan-text").rect[1] >= elapsed.rect[1] + elapsed.rect[3] - 1.);
+        }
+    }
+
+    #[test]
+    fn nh_summary_and_provider_note_follow_the_normal_text_color() {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.theme.animation = false;
+        nh_preview(&mut state);
+        let size = crate::ui::overlay_size(&state.theme);
+        let mut rt = rune::Runtime::new(state, view, size, rune::Env::new(true, 1.));
+        rt.frame(0.);
+        let elements = rt.elements();
+        let color = |prefix: &str| {
+            elements
+                .iter()
+                .find(|e| e.text.as_deref().is_some_and(|s| s.starts_with(prefix)))
+                .unwrap()
+                .text_color
+                .unwrap()
+        };
+        let normal = color("Activate the NixOS");
+        assert_eq!(color("Package diff (2)"), normal);
+        assert_eq!(color("Provider · nh os switch · State may change"), normal);
+    }
 
     #[test]
     fn key_confirmation_preserves_identity_in_both_languages() {
@@ -426,7 +539,7 @@ mod tests {
             let peak = frame
                 .rgba
                 .chunks_exact(frame.width as usize * 4)
-                .skip(105 * 2)
+                .skip(100 * 2)
                 .take(10 * 2)
                 .flat_map(|row| row[36 * 2 * 4..76 * 2 * 4].as_chunks::<4>().0)
                 .flat_map(|p| p[..3].iter().copied())

@@ -1,4 +1,42 @@
 use keyveil_overlay::{Event, OverlayState, Scene};
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn closing_the_plan_keeps_text_visible_until_the_command_moves_up() {
+    use keyveil_overlay::ui;
+    let mut state = OverlayState::new(Scene::Agent);
+    state.command = "sudo /bin/chmod 600 file".into();
+    state.details = "change mode\n/tmp".into();
+    let changes = "\n  file  0644 → 0600".repeat(12);
+    state.plan = Some(("12 changes".into(), format!("{}{changes}", state.details)));
+    let line = state.theme.font_size + 4.;
+    state.event(Event::TogglePlan);
+    state.tick(1.);
+    let mut rt = rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+    rt.frame(0.);
+    let ([_, start, _, _], _) = rt.presented("plan-text").unwrap();
+    let summary = rt.presented("details-text").unwrap();
+    rt.click("plan-toggle");
+    assert!(rt.find("plan-text").is_none());
+    let mut shrinking = false;
+    for _ in 0..36 {
+        assert_eq!(rt.presented("details-text").unwrap(), summary);
+        let ([_, y, _, h], _) = rt.presented("details").unwrap();
+        if y + h >= start + line {
+            shrinking = true;
+            let (_, opacity) = rt.presented("plan-text").unwrap();
+            assert!(
+                opacity >= 0.5,
+                "opacity {opacity} with {} px left",
+                y + h - start
+            );
+        }
+        rt.frame(1. / 60.);
+    }
+    assert!(shrinking);
+    assert!(rt.presented("plan-text").is_none());
+}
+
 #[test]
 fn each_review_invalidates_the_old_permit_even_if_resumed_between_samples() {
     for review in [

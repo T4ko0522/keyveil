@@ -358,7 +358,7 @@ fn short_command_needs_no_expansion() {
     rt.frame(1. / 60.);
     assert!(rt.find("command-toggle").is_none());
     assert!(rt.find("command").is_some());
-    let top = rt.find("command-block").unwrap().1 - 24.;
+    let ([_, top, _, _], _) = rt.presented("command-block").unwrap();
     assert_eq!(top, 105.);
 }
 
@@ -601,7 +601,7 @@ fn native_regions_follow_visible_controls() {
 #[cfg(feature = "rune-ui")]
 #[test]
 fn configured_width_and_font_size_reach_the_overlay() {
-    for (width, font_size) in [(380., 20.), (800., 12.)] {
+    for (width, font_size) in [(380., 20.), (604., 8.), (800., 12.), (1200., 8.)] {
         let mut state = OverlayState::new(Scene::Agent);
         state.theme.animation = false;
         state.theme.width = width;
@@ -621,10 +621,12 @@ fn configured_width_and_font_size_reach_the_overlay() {
         );
         rt.frame(0.);
         assert_eq!(rt.find("×").unwrap().0, width - 16.);
-        assert_eq!(
-            rt.find("command-block").unwrap().1 - 24.,
-            60. + 3. * (font_size + 4.)
-        );
+        let ([_, top, _, height], _) = rt.presented("command-block").unwrap();
+        assert_eq!(top, 60. + 3. * (font_size + 4.));
+        let ([_, copy_top, _, side], _) = rt.presented("command-copy").unwrap();
+        let inset = copy_top - top;
+        assert!((3.0..=6.0).contains(&inset), "button inset {inset}");
+        assert_eq!(height, side + 2. * inset);
         assert_eq!(rt.find("command-toggle").is_some(), width == 380.);
     }
 }

@@ -35,6 +35,7 @@ pub(super) fn control(button: El, animate: bool) -> El {
 pub(super) const ENTER: f64 = 0.34;
 pub(super) const EXIT: f64 = 0.22;
 pub(super) const SUCCESS_EXIT: f64 = SUCCESS_DURATION - EXIT;
+pub(super) const PANEL_SPRING: Spring = Spring::new(0.42, 0.12);
 
 fn entry(time: f64) -> f32 {
     1. - (1. - (time / ENTER).clamp(0., 1.) as f32).powi(3)
@@ -60,7 +61,7 @@ pub(super) fn panel(card: El, s: &OverlayState, height: f32) -> El {
     let spring = if s.collapsed {
         Spring::new(0.30, 0.03)
     } else {
-        Spring::new(0.42, 0.12)
+        PANEL_SPRING
     };
     let p = reveal(s);
     card.key("capsule")

@@ -13,6 +13,16 @@ fn overlay(command: &str) -> Runtime<OverlayState> {
 }
 
 #[test]
+fn a_folded_command_centers_the_text_and_controls() {
+    let rt = overlay("first\nsecond");
+    let center = rt.find("command-block").unwrap().1;
+    for key in ["command-text", "command-copy", "command-toggle"] {
+        let y = rt.find(key).unwrap().1;
+        assert!((y - center).abs() <= 0.5, "{key} at {y}, center {center}");
+    }
+}
+
+#[test]
 fn copy_includes_the_hidden_command_tail() {
     let command = format!("sudo printf {}\n日本語", "abc ".repeat(80));
     let mut rt = overlay(&command);

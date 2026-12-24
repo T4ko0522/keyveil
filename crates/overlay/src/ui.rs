@@ -128,7 +128,26 @@ fn command_block(
     let expandable =
         line_break.is_some() || rune::text::measure(&shown, &spans, font, None).0 > available;
     let expanded = expandable && s.command_open;
-    let height = if expanded { 144. } else { 48. };
+    let line_height = font.line_px().ceil();
+    let text_height = if expanded {
+        rune::text::measure_with(
+            &shown,
+            &spans,
+            font,
+            Some(with_toggle),
+            rune::text::RichLayoutOptions::new().wrap_anywhere(),
+        )
+        .1
+        .ceil()
+    } else {
+        line_height
+    };
+    let multiline = text_height > line_height;
+    let height = if multiline {
+        (text_height + 24.).clamp((side + 20.).max(48.), 144.)
+    } else {
+        side + 8.
+    };
     let content = rune::rich_shared(shown, spans)
         .key("command-text")
         .hit()
@@ -141,8 +160,8 @@ fn command_block(
     } else {
         content.truncate()
     };
-    let region = col().key("command").grow(1.).h(height - 24.).child(content);
-    let mut block = if expanded {
+    let region = col().key("command").grow(1.).child(content);
+    let mut block = if multiline {
         row().py(10.)
     } else {
         row().items_center()
@@ -154,10 +173,13 @@ fn command_block(
     .radius(12.)
     .fill(Color::srgb(0x202020))
     .color(Color::WHITE)
-    .child(if expanded {
-        region.hit().scroll(rune::ScrollSpec::default())
+    .child(if multiline {
+        region
+            .h(height - 24.)
+            .hit()
+            .scroll(rune::ScrollSpec::default())
     } else {
-        region.justify_center()
+        region
     });
     let button = |key, label| el().key(key).label(label).size(side, side).center();
     let copy_label = if s.japanese {
@@ -527,26 +549,42 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         let mut region = None;
         if !details.is_empty() {
             let overflow = measured_height > details_height;
-            let content = text(details.to_owned())
-                .hit()
-                .selectable(true)
-                .font(body_font)
-                .color(fg.alpha(fg.a * 0.8))
-                .key(if plan.is_some() {
-                    "plan-text"
-                } else {
-                    "details-text"
-                })
-                .self_start()
-                .max_w(details_width)
-                .wrap();
-            let description = col()
+            let label = |value: &str| {
+                text(value.to_owned())
+                    .hit()
+                    .selectable(true)
+                    .font(body_font)
+                    .color(fg.alpha(fg.a * 0.8))
+                    .self_start()
+                    .max_w(details_width)
+                    .wrap()
+            };
+            let mut description = col()
                 .key("details")
                 .enter_delay(delay)
                 .transition_motion(enter, rune::Anim::INSTANT)
                 .w(details_width)
-                .h(details_height)
-                .child(content);
+                .h(details_height);
+            if plan.is_some() {
+                // Keep the shared description in place while the viewport clips the changes.
+                let changes = if let Some(rest) = details
+                    .strip_prefix(&s.details)
+                    .and_then(|rest| rest.strip_prefix('\n'))
+                {
+                    description = description.child(label(&s.details).key("details-text"));
+                    rest
+                } else {
+                    details
+                };
+                description = description.child(
+                    label(changes)
+                        .key("plan-text")
+                        .transition(rune::Transition::identity().fade_last(0.1))
+                        .transition_motion(rune::Anim::INSTANT, PANEL_SPRING),
+                );
+            } else {
+                description = description.child(label(details).key("details-text"));
+            }
             region = Some(if overflow {
                 description.hit().scroll(rune::ScrollSpec::default())
             } else {

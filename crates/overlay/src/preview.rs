@@ -140,7 +140,11 @@ fn ssh_demo(state: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
 }
 
 fn signed(state: &mut OverlayState) {
-    *state = OverlayState::signature_created(state.theme.clone(), true);
+    *state = OverlayState::completed_operation(
+        crate::CredentialOperation::Gpg,
+        state.theme.clone(),
+        true,
+    );
 }
 
 fn overlay_state(name: &str) -> Result<OverlayState, String> {

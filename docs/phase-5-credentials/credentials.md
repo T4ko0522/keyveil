@@ -32,6 +32,17 @@ OpenSSH 10.6p2 の専用 sshd をループバックに限定して起動。初�
 
 2026-12-20、専用の gpg-agent から開発環境の描画ライブラリを使えるようにし、実機の Niri 上で Keyveil の確認画面と PIN 入力を試した。一時リポジトリで `git tag -s` が成功し、`git verify-tag` で Git の設定と署名鍵の一致を確認した。カードの署名カウンターは 103 から 104 に増え、`gpg --card-status` で確認した PIN の残り試行回数は前後とも 3 回だった。
 
+## SSH 署名完了の表示
+
+Git の `gpg.ssh.program` に `keyveil-ssh-keygen` を指定する。署名形式の選択は Git 側で行う。`ssh-keygen -Y sign` が正常終了した場合に「SSH · 署名完了」を表示する。検証、失敗、AskPass の通知終了だけでは完了を表示しない。
+
+## 署名のタッチ待機と完了
+
+署名中にタッチ待機を表示した場合、署名元が成功を確認すると同じカプセルで完了を表示する。秘密入力から引き継いだ場合は南京錠が開き、入力を省略した場合は緑のチェックが出る。待機終了だけでは成功を表示しない。
+
+- OpenPGP は `BEGIN_SIGNING` の後、[検出器から転送されたヒント](../phase-3-daemon/daemon.md#openpgp-のタッチ待機)で「タッチ待ちの可能性」を表示する。独立した待機通知には署名結果を結び付けない。
+- SSH は `keyveil-ssh-keygen` が起動した署名処理から受けた AskPass のタッチ要求を使う。署名ラッパーに接続できない通知は単独で閉じる。
+
 ## SSH のタッチ待機
 
 OpenSSH が `keyveil-ssh-askpass` に `SSH_ASKPASS_PROMPT=none` で渡す通知のうち、[ユーザーの操作を求める署名](https://github.com/openssh/openssh-portable/blob/master/sshconnect2.c)の定型文とセキュリティキーの鍵種が一致した場合にタッチ待ちを表示する。鍵の指紋や接続先は表示しない。[通知の終了](https://github.com/openssh/openssh-portable/blob/master/readpass.c)を示す SIGTERM、親の終了、ロック、120 秒の期限で閉じる。通知を閉じても SSH には回答を返さない。

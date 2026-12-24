@@ -1,5 +1,9 @@
 # Phase 5　Pinentry と SSH
 
+OpenPGP ・ SSH 署名の待機から完了まで同じパネルを維持する。Rune で入力あり・省略の 4 通りを確認し、模擬の署名元で成功時だけ同じチャネルに完了信号が届くことを検証した。実カードのタッチは未検証。
+
+[南京錠の解錠 #52](https://github.com/T4ko0522/keyveil/issues/52) を修正。OpenPGP 署名、SSH 接続・署名の入力後に解錠して退場することを Rune で確認した。一時鍵で Git の SSH 署名・検証を行い、成功時だけ単独通知または模擬 AskPass への完了信号が出ることを確認した。実機のタッチ操作は未検証。
+
 [SSH のタッチ待機](credentials.md#ssh-のタッチ待機)を実装。[実機での SSH 署名](../poc/p07-touch/implementation.md#ssh-の待機通知)で待機表示とタッチ後の消去を確認した。模擬した OpenSSH の通知で鍵情報を含まない表示、待機列での終了、標準出力への応答がないことを確認した。
 
 実機の Niri 上で OpenPGP カードによる Git タグ署名と、SSH AskPass を使ったループバック接続に成功した。Pinentry と SSH AskPass の両方で、[認証元の切断後に表示待ちを取り消す修正](https://github.com/T4ko0522/keyveil/issues/37)を一時ソケットで検証した。実機での[ロックと応答先切断](credentials.md#実機のロックと応答先切断)も確認した。

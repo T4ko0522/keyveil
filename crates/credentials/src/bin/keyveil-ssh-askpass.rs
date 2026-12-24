@@ -69,6 +69,14 @@ fn run() -> Result<(), ()> {
         _ => return Err(()),
     };
     if mode.as_deref() == Some("none") {
+        if askpass::touch_requested(&prompt)
+            && let Ok(pid) = env::var("KEYVEIL_SSH_SIGN_PID")
+            && let Ok(pid) = pid.parse()
+            && let Some(mut stream) = signing::connect(pid)
+            && stream.write_all(b"T").is_ok()
+        {
+            return Ok(());
+        }
         // notify_start's stdout may be inherited from a terminal, not a response pipe.
         // OpenSSH terminates the notifier on completion and on failed attempts.
         let parent = unsafe { libc::getppid() };
@@ -92,8 +100,13 @@ fn run() -> Result<(), ()> {
         return Ok(());
     }
     let mut ui = RuneUi::load().map_err(|_| ())?;
+    let (pid_var, operation) = if env::var_os("KEYVEIL_SSH_SIGN_PID").is_some() {
+        ("KEYVEIL_SSH_SIGN_PID", CredentialOperation::SshSign)
+    } else {
+        ("KEYVEIL_SSH_PID", CredentialOperation::Ssh)
+    };
     if mode.is_none()
-        && let Ok(pid) = env::var("KEYVEIL_SSH_PID")
+        && let Ok(pid) = env::var(pid_var)
         && let Ok(pid) = pid.parse()
         && let Some(mut stream) = signing::connect(pid)
     {
@@ -116,13 +129,13 @@ fn run() -> Result<(), ()> {
                 ..Default::default()
             },
             Arc::new(stream),
-            CredentialOperation::Ssh,
+            operation,
             response.try_clone().map_err(|_| ())?,
         );
         let result = secret
             .ok_or(())
             .and_then(|secret| askpass::respond(secret, &mut response).map_err(|_| ()));
-        // EOF releases OpenSSH while the detached panel waits for LocalCommand.
+        // Release OpenSSH while the detached panel waits for completion.
         drop(response);
         panel.wait();
         return result;

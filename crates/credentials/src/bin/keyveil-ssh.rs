@@ -25,7 +25,7 @@ fn main() -> io::Result<ExitCode> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == "--keyveil-connected" {
         if let Ok(ui) = keyveil_credentials::display::RuneUi::load() {
-            ui.ssh_connected();
+            ui.operation_completed(keyveil_overlay::CredentialOperation::Ssh);
         }
         return Ok(ExitCode::SUCCESS);
     }

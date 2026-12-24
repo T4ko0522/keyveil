@@ -90,22 +90,52 @@ impl RuneUi {
             render: launch,
         }
     }
-    pub fn signature_created(&self) {
-        let state = OverlayState::signature_created(self.theme.clone(), japanese());
+    pub fn operation_completed(&self, operation: CredentialOperation) {
+        let state = OverlayState::completed_operation(operation, self.theme.clone(), japanese());
         lease::notify(&self.socket, |revoked| {
             (self.render)(state, self.output.clone(), revoked);
         });
     }
 
-    pub fn ssh_connected(&self) {
-        let mut state = OverlayState::new(Scene::Success);
+    pub(crate) fn signing_touch(&self, operation: CredentialOperation, stream: UnixStream) {
+        let mut state = OverlayState::new(Scene::Running);
         state.theme = self.theme.clone();
         state.japanese = japanese();
-        state.operation = Some(CredentialOperation::Ssh);
-        state.finish_operation();
-        lease::notify(&self.socket, |revoked| {
-            (self.render)(state, self.output.clone(), revoked);
-        });
+        state.operation = Some(operation);
+        state.wait_for_signing_touch();
+        // Hand the channel from the queue monitor to the panel exactly once.
+        let queued = std::sync::Mutex::new(Some((stream, None::<std::time::Instant>)));
+        lease::notice(
+            &self.socket,
+            true,
+            || {
+                let mut pending = queued.lock().unwrap();
+                let Some((stream, signed)) = pending.as_mut() else {
+                    return false;
+                };
+                if let Some(at) = signed {
+                    return at.elapsed() >= Duration::from_secs(5);
+                }
+                match status(stream) {
+                    Status::Stopped => return true,
+                    Status::Signed => *signed = Some(std::time::Instant::now()),
+                    Status::Touch | Status::Waiting => {}
+                }
+                false
+            },
+            |signals| {
+                let (stream, signed) = queued.lock().unwrap().take().unwrap();
+                if signed.is_some() {
+                    state.finish_operation();
+                    (self.render)(state, self.output.clone(), signals);
+                } else {
+                    run_panel(state, self.output.clone(), move |handle, stopped| {
+                        wait_for_signature(handle, &signals, stopped, &stream, None, false);
+                        None
+                    });
+                }
+            },
+        );
     }
 
     fn prepare(&self, scene: Scene, source: &str, prompt: Prompt) -> OverlayState {
@@ -169,7 +199,7 @@ impl RuneUi {
     ) -> (Option<SecretString>, SigningPanel) {
         let source = match operation {
             CredentialOperation::Gpg => "GnuPG",
-            CredentialOperation::Ssh => "SSH",
+            CredentialOperation::Ssh | CredentialOperation::SshSign => "SSH",
         };
         let mut state = self.prepare(Scene::Secret, source, prompt);
         state.operation = Some(operation);
@@ -269,47 +299,64 @@ fn launch_panel(
     revoked: Arc<lease::LeaseSignals>,
     signing: Option<Signing>,
 ) -> Option<CredentialAnswer> {
+    run_panel(state, output, move |handle, stopped| {
+        let mut pending_touch = false;
+        let answer = monitor(&revoked.revoked, stopped, |snapshot| {
+            if let Some(signing) = &signing {
+                match status(&signing.stream) {
+                    Status::Waiting => {}
+                    Status::Touch => pending_touch = true,
+                    Status::Stopped | Status::Signed => {
+                        let _ = snapshot.send(DialogStatus::Finished(None));
+                        return;
+                    }
+                }
+            }
+            if revoked.take_focus() {
+                ui::focus(handle);
+            }
+            let flag = revoked.clone();
+            handle.update_if(move |state, _| {
+                let invalid = flag.revoked.load(Ordering::Acquire);
+                let _ = snapshot.send(completion(state, invalid));
+                invalid
+            });
+        });
+        if let Some(signing) = signing {
+            handle.release_keys();
+            if let Some(CredentialAnswer::Secret(pin)) = answer
+                && revoked.continue_notification()
+                && signing.reply.send(pin).is_ok()
+            {
+                drop(signing.reply);
+                wait_for_signature(
+                    handle,
+                    &revoked,
+                    stopped,
+                    &signing.stream,
+                    Some(&signing.canceled),
+                    pending_touch,
+                );
+            }
+            None
+        } else {
+            answer
+        }
+    })
+}
+
+fn run_panel(
+    state: OverlayState,
+    output: keyveil_core::Overlay,
+    monitor_panel: impl FnOnce(&ui::Panel, &mpsc::Receiver<()>) -> Option<CredentialAnswer>
+    + Send
+    + 'static,
+) -> Option<CredentialAnswer> {
     let (worker, started) = mpsc::channel();
     let (shutdown, stopped) = mpsc::channel::<()>();
     let result = ui::launch(state, output, move |handle, app| {
         let worker_thread = thread::spawn(move || {
-            let answer = monitor(&revoked.revoked, &stopped, |snapshot| {
-                if signing
-                    .as_ref()
-                    .is_some_and(|s| status(&s.stream) != Status::Waiting)
-                {
-                    let _ = snapshot.send(DialogStatus::Finished(None));
-                    return;
-                }
-                if revoked.take_focus() {
-                    ui::focus(&handle);
-                }
-                let flag = revoked.clone();
-                handle.update_if(move |state, _| {
-                    let invalid = flag.revoked.load(Ordering::Acquire);
-                    let _ = snapshot.send(completion(state, invalid));
-                    invalid
-                });
-            });
-            let answer = if let Some(signing) = signing {
-                handle.release_keys();
-                if let Some(CredentialAnswer::Secret(pin)) = answer
-                    && revoked.continue_notification()
-                    && signing.reply.send(pin).is_ok()
-                {
-                    drop(signing.reply);
-                    wait_for_signature(
-                        &handle,
-                        &revoked,
-                        &stopped,
-                        &signing.stream,
-                        &signing.canceled,
-                    );
-                }
-                None
-            } else {
-                answer
-            };
+            let answer = monitor_panel(&handle, &stopped);
             handle.close();
             app.quit();
             answer
@@ -327,15 +374,18 @@ fn wait_for_signature(
     signals: &lease::LeaseSignals,
     stopped: &mpsc::Receiver<()>,
     stream: &UnixStream,
-    canceled: &mpsc::Receiver<()>,
+    canceled: Option<&mpsc::Receiver<()>>,
+    mut pending_touch: bool,
 ) {
     // A fast signature should still show Running without delaying the caller.
     let start = std::time::Instant::now();
     let mut signed = false;
     monitor(&signals.revoked, stopped, |snapshot| {
+        let mut touch = std::mem::take(&mut pending_touch);
         if !signed {
             match status(stream) {
                 Status::Waiting => {}
+                Status::Touch => touch = true,
                 Status::Signed => signed = true,
                 Status::Stopped => {
                     let _ = snapshot.send(DialogStatus::Finished(None));
@@ -343,18 +393,22 @@ fn wait_for_signature(
                 }
             }
         }
-        if canceled.try_recv().is_ok() {
+        if canceled.is_some_and(|rx| rx.try_recv().is_ok()) {
             let _ = snapshot.send(DialogStatus::Finished(None));
             return;
         }
         let ready = signed && start.elapsed() >= Duration::from_millis(300);
         handle.update_if(move |state, _| {
-            let show = ready && state.scene == Scene::Running && !state.closed;
+            if touch {
+                state.wait_for_signing_touch();
+            }
+            let show =
+                ready && matches!(state.scene, Scene::Running | Scene::Touch) && !state.closed;
             if show {
                 state.finish_operation();
             }
             let _ = snapshot.send(completion(state, false));
-            show
+            show || touch
         });
     });
 }

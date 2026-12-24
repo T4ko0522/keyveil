@@ -70,6 +70,7 @@ pub enum CredentialAnswer {
 pub enum CredentialOperation {
     Gpg,
     Ssh,
+    SshSign,
 }
 
 #[derive(Debug)]
@@ -163,7 +164,6 @@ impl OverlayState {
         {
             self.scene = Scene::Running;
             self.focused = false;
-            self.had_padlock = false;
             self.details.clear();
             self.secret_label.clear();
             self.heading = Some(
@@ -172,6 +172,8 @@ impl OverlayState {
                     (CredentialOperation::Gpg, false) => "GnuPG · Signing",
                     (CredentialOperation::Ssh, true) => "SSH · 接続中",
                     (CredentialOperation::Ssh, false) => "SSH · Connecting",
+                    (CredentialOperation::SshSign, true) => "SSH · 署名中",
+                    (CredentialOperation::SshSign, false) => "SSH · Signing",
                 }
                 .into(),
             );
@@ -202,13 +204,32 @@ impl OverlayState {
             })
             .clone()
     }
-    pub fn signature_created(theme: Theme, japanese: bool) -> Self {
+    pub fn completed_operation(
+        operation: CredentialOperation,
+        theme: Theme,
+        japanese: bool,
+    ) -> Self {
         let mut state = Self::new(Scene::Success);
         state.theme = theme;
         state.japanese = japanese;
-        state.operation = Some(CredentialOperation::Gpg);
+        state.operation = Some(operation);
         state.finish_operation();
         state
+    }
+
+    pub fn wait_for_signing_touch(&mut self) {
+        if self.closed || self.scene != Scene::Running {
+            return;
+        }
+        let heading = match (self.operation, self.japanese) {
+            (Some(CredentialOperation::Gpg), true) => "OpenPGP · タッチ待ちの可能性",
+            (Some(CredentialOperation::Gpg), false) => "OpenPGP · Touch may be required",
+            (Some(CredentialOperation::SshSign), true) => "SSH · キーにタッチ",
+            (Some(CredentialOperation::SshSign), false) => "SSH · Touch your security key",
+            _ => return,
+        };
+        self.scene = Scene::Touch;
+        self.heading = Some(heading.into());
     }
 
     pub fn finish_operation(&mut self) {
@@ -222,6 +243,8 @@ impl OverlayState {
                 (CredentialOperation::Gpg, false) => "GnuPG · Signed",
                 (CredentialOperation::Ssh, true) => "SSH · 接続完了",
                 (CredentialOperation::Ssh, false) => "SSH · Connected",
+                (CredentialOperation::SshSign, true) => "SSH · 署名完了",
+                (CredentialOperation::SshSign, false) => "SSH · Signed",
             }
             .into(),
         );

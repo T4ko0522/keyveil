@@ -334,7 +334,7 @@ fn signature_completion_auto_dismisses_without_secrets() {
         assert!(ui::finished(&state));
         None
     };
-    ui.signature_created();
+    ui.operation_completed(CredentialOperation::Gpg);
     server.join().unwrap();
 }
 
@@ -687,5 +687,74 @@ fn other_ssh_notifications_do_not_claim_a_touch() {
         None
     };
     ui.ssh_notification("Information", || false);
+    server.join().unwrap();
+}
+
+#[test]
+fn failed_signing_drops_queued_touch_before_a_grant() {
+    let (signer, panel) = UnixStream::pair().unwrap();
+    panel.set_nonblocking(true).unwrap();
+    let (dir, server) = peer(move |mut p| {
+        assert!(matches!(
+            command(&mut p),
+            Command::Request {
+                kind: Kind::Touch,
+                ..
+            }
+        ));
+        drop(signer);
+        reply(&mut p, Event::Queued);
+        assert!(
+            read_frame(&mut p).is_err(),
+            "a failed signature must leave the queue"
+        );
+    });
+    let ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.signing_touch(CredentialOperation::SshSign, panel);
+    server.join().unwrap();
+}
+
+#[test]
+fn queued_signing_keeps_success_after_the_signer_exits() {
+    let (mut signer, panel) = UnixStream::pair().unwrap();
+    panel.set_nonblocking(true).unwrap();
+    let (dir, server) = peer(move |mut p| {
+        let Command::Request {
+            kind: Kind::Touch,
+            id,
+            ..
+        } = command(&mut p)
+        else {
+            panic!()
+        };
+        signer.write_all(b"S").unwrap();
+        drop(signer);
+        reply(&mut p, Event::Queued);
+        assert!(matches!(command(&mut p), Command::Poll));
+        reply(&mut p, Event::Granted { id: id.clone() });
+        loop {
+            match command(&mut p) {
+                Command::Poll => reply(&mut p, Event::Granted { id: id.clone() }),
+                Command::Release { id: owner } if owner == id => break,
+                _ => panic!(),
+            }
+        }
+        reply(&mut p, Event::Idle);
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |state, _, _| {
+        assert_eq!(state.scene, Scene::Success);
+        assert_eq!(state.operation, Some(CredentialOperation::Gpg));
+        None
+    };
+    ui.signing_touch(CredentialOperation::Gpg, panel);
     server.join().unwrap();
 }

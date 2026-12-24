@@ -1,0 +1,73 @@
+--- a/tool/yubico-piv-tool.c
++++ b/tool/yubico-piv-tool.c
+@@ -40,2 +40,3 @@
+ #include "ykpiv.h"
++#include "keyveil.h"
+
+@@ -122,2 +123,6 @@ static void print_version(ykpiv_state *s
+
++/* One slot per invocation. Read the public policy before PIN verification:
++ * a PIN_ALWAYS key may require the very next command to use the key. */
++static unsigned char keyveil_policy;
++
+ static bool sign_data(ykpiv_state *state, const unsigned char *in, size_t len, unsigned char *out,
+@@ -153,3 +158,6 @@ static bool sign_data(ykpiv_state *state
+   ykpiv_rc rc;
+-  if((rc = ykpiv_sign_data(state, in, len, out, out_len, algorithm, key)) == YKPIV_OK) {
++  void *notice = keyveil_touch_start(keyveil_policy);
++  rc = ykpiv_sign_data(state, in, len, out, out_len, algorithm, key);
++  keyveil_touch_stop(notice);
++  if(rc == YKPIV_OK) {
+     return true;
+@@ -2340,3 +2348,6 @@ static bool test_decipher(ykpiv_state *s
+       }
+-      if(ykpiv_decipher_data(state, data, (size_t)len, data, &len2, algorithm, key) != YKPIV_OK) {
++      void *notice = keyveil_touch_start(keyveil_policy);
++      ykpiv_rc result = ykpiv_decipher_data(state, data, (size_t)len, data, &len2, algorithm, key);
++      keyveil_touch_stop(notice);
++      if(result != YKPIV_OK) {
+         fprintf(stderr, "RSA decrypt failed!\n");
+@@ -2394,3 +2405,6 @@ static bool test_decipher(ykpiv_state *s
+       }
+-      if(ykpiv_decipher_data(state, public_key, (key_len * 2) + 1, secret2, &len, algorithm, key) != YKPIV_OK) {
++      void *notice = keyveil_touch_start(keyveil_policy);
++      ykpiv_rc result = ykpiv_decipher_data(state, public_key, (key_len * 2) + 1, secret2, &len, algorithm, key);
++      keyveil_touch_stop(notice);
++      if(result != YKPIV_OK) {
+         fprintf(stderr, "Failed ECDH exchange!\n");
+@@ -2690,2 +2704,18 @@ int main(int argc, char *argv[]) {
+
++  bool uses_key = args_info.sign_flag;
++  for(i = 0; i < args_info.action_given; i++) {
++    action = args_info.action_arg[i];
++    uses_key |= action == action_arg_testMINUS_signature || action == action_arg_testMINUS_decipher
++             || action == action_arg_requestMINUS_certificate || action == action_arg_selfsignMINUS_certificate;
++  }
++  if(uses_key && args_info.slot_arg != slot__NULL) {
++    uint8_t data[YKPIV_OBJ_MAX_SIZE];
++    size_t len = sizeof(data);
++    ykpiv_metadata metadata = {0};
++    if(ykpiv_get_metadata(state, get_slot_hex(args_info.slot_arg), data, &len) == YKPIV_OK &&
++       ykpiv_util_parse_metadata(data, len, &metadata) == YKPIV_OK) {
++      keyveil_policy = metadata.touch_policy;
++    }
++  }
++
+   for(i = 0; i < args_info.action_given; i++) {
+@@ -2896,3 +2926,8 @@ int main(int argc, char *argv[]) {
+         if(!pin) {
+-          if (!read_pw("PIN", pinbuf, sizeof(pinbuf), false, args_info.stdin_input_flag)) {
++          /* YKPIV_RETRIES_MAX requests the cached value without a new VERIFY. */
++          int remaining = YKPIV_RETRIES_MAX;
++          if (!args_info.stdin_input_flag && ykpiv_get_pin_retries(state, &remaining) != YKPIV_OK)
++            remaining = -1;
++          if (!(args_info.stdin_input_flag ? read_pw("PIN", pinbuf, sizeof(pinbuf), false, true)
++                                          : keyveil_piv_pin(pinbuf, sizeof(pinbuf), remaining))) {
+             fprintf(stderr, "Failed to get PIN.\n");
+@@ -2904,3 +2939,5 @@ int main(int argc, char *argv[]) {
+         }
+-        if(verify_pin(state, pin, false)) {
++        bool verified = verify_pin(state, pin, false);
++        OPENSSL_cleanse(pinbuf, sizeof(pinbuf));
++        if(verified) {
+           fprintf(stderr, "Successfully verified PIN.\n");

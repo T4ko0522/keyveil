@@ -1,0 +1,16 @@
+[package]
+name = "keyveil-plugin-pkcs11-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Keep the C clients independent of the dialog's UI dependencies.
+[lib]
+name = "keyveil_plugin_pkcs11"
+crate-type = ["cdylib"]
+doc = false
+
+[dependencies]
+zeroize = "1"

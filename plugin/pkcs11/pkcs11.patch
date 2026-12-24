@@ -1,0 +1,82 @@
+--- a/src/tools/pkcs11-tool.c
++++ b/src/tools/pkcs11-tool.c
+@@ -77 +77,2 @@
++#include "keyveil.h"
+ #include "util.h"
+@@ -455 +456,2 @@
+ static const char *opt_module = NULL;
++static bool keyveil_pin_management;
+@@ -1496 +1498,3 @@
+-		r = login(session, opt_login_type);
++		/* A context-specific secret for --unlock-pin can be a PUK. */
++		keyveil_pin_management = do_init_token || do_init_pin || do_change_pin || do_unlock_pin;
++		r = login(session, opt_login_type);
+@@ -2098 +2102,21 @@
++/* Only interpret Yubico vendor attributes on YKCS11. */
++static bool keyveil_ykcs11(void)
++{
++	CK_INFO info = {0};
++	static const char desc[] = "PKCS#11 PIV Library (SP-800-73)";
++	return p11->C_GetInfo(&info) == CKR_OK &&
++	       !memcmp(info.libraryDescription, desc, sizeof(desc) - 1);
++}
++
++static CK_BYTE keyveil_policy(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE key)
++{
++	CK_BYTE policy = 0;
++	/* CKA_YUBICO_TOUCH_POLICY from YKCS11 pkcs11y.h */
++	CK_ATTRIBUTE attr = { CKA_VENDOR_DEFINED + 0x59554201UL, &policy, sizeof(policy) };
++	if (keyveil_ykcs11() && p11->C_GetAttributeValue(session, key, &attr, 1) == CKR_OK
++			&& attr.ulValueLen == sizeof(policy))
++		return policy;
++	return 0;
++}
++
+ static int login(CK_SESSION_HANDLE session, int login_type)
+@@ -2100 +2124,2 @@
+-	char		*pin = NULL;
++	char		*pin = NULL;
++	char		dialog_pin[1025] = {0};
+@@ -2118 +2143,9 @@
+-	if (!pin && !(info.flags & CKF_PROTECTED_AUTHENTICATION_PATH)) {
++	if (!keyveil_pin_management && !pin && !(info.flags & CKF_PROTECTED_AUTHENTICATION_PATH)
++			&& (login_type == CKU_USER || login_type == CKU_CONTEXT_SPECIFIC)) {
++		/* YKCS11 advertises the longer management key limit for all roles. */
++		CK_ULONG max = keyveil_ykcs11() ? 8 : info.ulMaxPinLen;
++		if (!keyveil_pkcs11_pin(dialog_pin, sizeof(dialog_pin), opt_module,
++				login_type == CKU_CONTEXT_SPECIFIC, info.flags, info.ulMinPinLen, max))
++			util_fatal("Keyveil PIN request cancelled or unavailable");
++		pin = dialog_pin;
++	} else if (!pin && !(info.flags & CKF_PROTECTED_AUTHENTICATION_PATH)) {
+@@ -2158 +2191,2 @@
+-			(CK_UTF8CHAR *) pin, pin == NULL ? 0 : strlen(pin));
++			(CK_UTF8CHAR *) pin, pin == NULL ? 0 : strlen(pin));
++	explicit_bzero(dialog_pin, sizeof(dialog_pin));
+@@ -2599 +2633,3 @@
+ {
++	CK_BYTE policy = keyveil_policy(session, key);
++	void *notice;
+@@ -2734 +2770,3 @@
+-			rv = p11->C_Sign(session, in_buffer, sz, sig_buffer, &sig_len);
++			notice = keyveil_touch_start(policy);
++			rv = p11->C_Sign(session, in_buffer, sz, sig_buffer, &sig_len);
++			keyveil_touch_stop(notice);
+@@ -2762 +2800,3 @@
+-		rv = p11->C_SignFinal(session, sig_buffer, &sig_len);
++		notice = keyveil_touch_start(policy);
++		rv = p11->C_SignFinal(session, sig_buffer, &sig_len);
++		keyveil_touch_stop(notice);
+@@ -3209 +3249,3 @@
+ {
++	CK_BYTE policy = keyveil_policy(session, key);
++	void *notice;
+@@ -3261 +3303,3 @@
+-		rv = p11->C_Decrypt(session, in_buffer, in_len, out_buffer, &out_len);
++		notice = keyveil_touch_start(policy);
++		rv = p11->C_Decrypt(session, in_buffer, in_len, out_buffer, &out_len);
++		keyveil_touch_stop(notice);
+@@ -3281 +3325,3 @@
+-		rv = p11->C_DecryptFinal(session, out_buffer, &out_len);
++		notice = keyveil_touch_start(policy);
++		rv = p11->C_DecryptFinal(session, out_buffer, &out_len);
++		keyveil_touch_stop(notice);

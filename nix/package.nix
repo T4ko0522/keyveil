@@ -22,6 +22,7 @@ rustPlatform.buildRustPackage {
       ../Cargo.lock
       ../LICENSE
       ../crates
+      ../plugin
       ../skills
       ../integrations
       ../systemd

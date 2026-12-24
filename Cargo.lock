@@ -507,6 +507,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyveil-plugin-pkcs11"
+version = "0.1.0"
+dependencies = [
+ "keyveil-core",
+ "keyveil-credentials",
+ "rune-edit",
+ "rustix",
+]
+
+[[package]]
+name = "keyveil-plugin-pkcs11-ffi"
+version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

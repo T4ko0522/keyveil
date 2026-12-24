@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "plugin/*", "plugin/pkcs11/ffi"]
 exclude = ["poc"]
 
 [workspace.package]

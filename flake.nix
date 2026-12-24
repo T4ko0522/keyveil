@@ -101,6 +101,9 @@
             in
             if config.targets.genericLinux.enable then packages.linux else packages.default
           );
+          services.keyveil.plugins.pkcs11.package =
+            lib.mkDefault
+              self.packages.${pkgs.stdenv.hostPlatform.system}.keyveil-plugin-pkcs11;
         };
       packages = forLinux (
         system:
@@ -116,6 +119,10 @@
           linux = package.override { programs = hostPrograms pkgs; };
           appimage = pkgs.callPackage ./nix/appimage.nix { fontPaths = fonts pkgs; };
           preview = package.override { preview = true; };
+          keyveil-plugin-pkcs11 = pkgs.callPackage ./plugin/pkcs11/package.nix {
+            fontPaths = fonts pkgs;
+            runtimeLibraryPath = runtimeLibraryPath pkgs;
+          };
         }
       );
       checks = forLinux (system: import ./nix/checks.nix { inherit self system; });

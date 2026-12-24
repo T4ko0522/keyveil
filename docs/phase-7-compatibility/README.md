@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+[PIV ・ PKCS#11](../../plugin/pkcs11/README.md) を実装。隔離 Sway と模擬トークンで両コマンドの PIN 入力とタッチ方針ごとの通知、PKCS#11 の再認証と残り 1 回・ロック時の停止を確認した。画面を別プロセスに分けて[終了待ちの警告](https://github.com/T4ko0522/keyveil/issues/51#issuecomment-8013232208)を解消した。次は実機で鍵ごとの動作を確認する。
+
 [署名と常駐用の設定出力](../phase-6-desktop/desktop.md#home-manager-を使わない場合)を追加し、Git の優先設定とコンポジターの競合を診断できるようにした。設定の読み戻し、unit の検証、Niri の実セッション照会と隔離環境での失効試験に成功。実機の設定は未変更。
 
 [隔離した Hyprland での検証](../poc/p15-compatibility/implementation.md) で全画面判定、ホバー時の入力先、連続する AskPass での[同一座標の再クリック](https://github.com/T4ko0522/keyveil/issues/40)を確認した。物理入力は未検証。

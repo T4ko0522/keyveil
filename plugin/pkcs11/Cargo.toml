@@ -1,0 +1,13 @@
+[package]
+name = "keyveil-plugin-pkcs11"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Keyveil dialogs for yubico-piv-tool and OpenSC pkcs11-tool"
+
+[dependencies]
+keyveil-core = { path = "../../crates/core" }
+keyveil-credentials = { path = "../../crates/credentials" }
+rune-edit = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
+rustix = { version = "1", features = ["net", "event", "process"] }

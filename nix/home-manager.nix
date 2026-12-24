@@ -27,6 +27,13 @@ in
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
     systemdPasswordAgent = lib.mkEnableOption "Keyveil systemd user password agent";
     systemdPasswordAgentSystemWide = lib.mkEnableOption "Keyveil for system-wide systemd password requests";
+    plugins.pkcs11 = {
+      enable = lib.mkEnableOption "Keyveil plugin for PIV and PKCS#11 tools";
+      package = lib.mkOption {
+        type = lib.types.package;
+        description = "Keyveil plugin package providing yubico-piv-tool and pkcs11-tool";
+      };
+    };
     package = lib.mkOption {
       type = lib.types.package;
       description = "Keyveil package containing keyveild and keyveil";
@@ -36,7 +43,10 @@ in
     xdg.dataFile."keyveil/skills/keyveil-sudo/SKILL.md" = lib.mkIf cfg.installSkill {
       source = "${cfg.package}/share/keyveil/skills/keyveil-sudo/SKILL.md";
     };
-    home.packages = [ cfg.package ];
+    home.packages = [
+      cfg.package
+    ]
+    ++ lib.optional cfg.plugins.pkcs11.enable (lib.hiPrio cfg.plugins.pkcs11.package);
     systemd.user.services = {
       keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");
       keyveil-systemd-agent = lib.mkIf cfg.systemdPasswordAgent (agent "systemd" " --user");

@@ -21,7 +21,7 @@
 
 | `services.keyveil` の項目 | 有効にしたときの変更 |
 | --- | --- |
-| `gitSigning` | Git と GnuPG を有効化し、OpenPGP 用の署名プログラムに `keyveil-gpg` を指定する。自動署名は設定しない |
+| `gitSigning` | Git と GnuPG を有効化し、OpenPGP 用に `keyveil-gpg`、SSH 用に `keyveil-ssh-keygen` を指定する。自動署名は設定しない |
 | `pinentry` | GnuPG と gpg-agent を有効化し、Pinentry を `keyveil-pinentry` に変更する |
 | `sshAskpass` | SSH の AskPass を指定し、利用を優先する |
 | `gitAskpass` | Git HTTPS 用に `GIT_ASKPASS` を設定する |
@@ -47,7 +47,7 @@ cargo install --locked --path crates/credentials --bins
 次のコマンドは CLI と同じディレクトリにある実行ファイルを絶対パスで指定し、設定を標準出力に書く。ファイルの変更やサービスの起動は行わない。
 
 - `keyveil export systemd` の出力先はユーザーの systemd 設定ディレクトリにある `keyveild.service`。既定は `~/.config/systemd/user/keyveild.service`。セッション情報をユーザーサービスに渡せることを確認し、配置後に `systemctl --user daemon-reload` と `systemctl --user enable --now keyveild.service` で有効化する。
-- `keyveil export git-signing` の出力を Git のユーザー設定に取り込むと、OpenPGP の署名プログラムを指定できる。自動署名、署名形式、Pinentry は変更しない。既存の一時サービスやリポジトリ固有の指定がある場合は[移行判断](../adr/0002-host-integration.md)を先に確認する。
+- `keyveil export git-signing` の出力を Git のユーザー設定に取り込むと、OpenPGP と SSH の署名プログラムを指定できる。自動署名、署名形式、Pinentry は変更しない。既存の一時サービスやリポジトリ固有の指定がある場合は[移行判断](../adr/0002-host-integration.md)を先に確認する。
 
 ## 診断
 

@@ -14,6 +14,30 @@ pub(super) fn write(kind: &str, out: &mut impl Write) -> io::Result<()> {
         "systemd" => "keyveild",
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
+    if kind == "git-signing" {
+        let gpg = sibling("keyveil-gpg")?;
+        let ssh = sibling("keyveil-ssh-keygen")?;
+        writeln!(
+            out,
+            "[gpg \"openpgp\"]\n\tprogram = \"{}\"\n[gpg \"ssh\"]\n\tprogram = \"{}\"",
+            quoted(&gpg)?,
+            quoted(&ssh)?
+        )?;
+        return Ok(());
+    }
+    let path = sibling(binary)?;
+    crate::session::service_path(&path)?;
+    let (before, after) = UNIT
+        .split_once("\nExecStart=keyveild\n")
+        .ok_or(io::ErrorKind::InvalidData)?;
+    writeln!(out, "{before}")?;
+    if env::var_os("KEYVEIL_APPIMAGE").is_some() {
+        writeln!(out, "Environment=APPIMAGE_EXTRACT_AND_RUN=1")?;
+    }
+    write!(out, "ExecStart=\"{}\"\n{after}", path.display())
+}
+
+fn sibling(binary: &str) -> io::Result<std::path::PathBuf> {
     // The executable inside an AppImage disappears when the runtime unmounts it.
     let appimage = env::var_os("KEYVEIL_APPIMAGE");
     let path = if let Some(image) = &appimage {
@@ -30,23 +54,14 @@ pub(super) fn write(kind: &str, out: &mut impl Write) -> io::Result<()> {
     if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
+    quoted(&path)?;
+    Ok(path)
+}
+
+fn quoted(path: &std::path::Path) -> io::Result<String> {
     let name = path
         .to_str()
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or(io::ErrorKind::InvalidData)?;
-    if kind == "git-signing" {
-        let quoted = name.replace('\\', "\\\\").replace('"', "\\\"");
-        writeln!(out, "[gpg \"openpgp\"]\n\tprogram = \"{quoted}\"")
-    } else {
-        crate::session::service_path(&path)?;
-        let (before, after) = UNIT
-            .split_once("\nExecStart=keyveild\n")
-            .ok_or(io::ErrorKind::InvalidData)?;
-        writeln!(out, "{before}")?;
-        if appimage.is_some() {
-            // NoNewPrivileges prevents the FUSE helper from mounting the image.
-            writeln!(out, "Environment=APPIMAGE_EXTRACT_AND_RUN=1")?;
-        }
-        write!(out, "ExecStart=\"{name}\"\n{after}")
-    }
+    Ok(name.replace('\\', "\\\\").replace('"', "\\\""))
 }

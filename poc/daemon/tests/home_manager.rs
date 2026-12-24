@@ -211,6 +211,7 @@ let
   services.keyveil = { enable = true; inherit gitSigning pinentry sshAskpass; };
   programs.git.enable = true;
   programs.git.settings.gpg.program = "/existing/gpg";
+  programs.git.settings.gpg.format = "ssh";
   services.gpg-agent = pkgs.lib.mkIf (!pinentry) {
    enable = true;
    pinentry.package = pkgs.pinentry-qt;
@@ -222,7 +223,9 @@ let
  } ]; }).config;
  in {
   git = map (i: i.contents.gpg.openpgp.program or null) c.programs.git.includes;
+  gitSsh = map (i: i.contents.gpg.ssh.program or null) c.programs.git.includes;
   existingGit = c.programs.git.settings.gpg.program;
+  format = c.programs.git.settings.gpg.format;
   pinentry = pkgs.lib.getExe' c.services.gpg-agent.pinentry.package c.services.gpg-agent.pinentry.program;
   ssh = c.home.sessionVariables.SSH_ASKPASS;
   require = c.home.sessionVariables.SSH_ASKPASS_REQUIRE;
@@ -251,9 +254,17 @@ in {
     for case in result["cases"].as_array().unwrap() {
         let state = &case["result"];
         assert_eq!(state["existingGit"], "/existing/gpg");
+        assert_eq!(state["format"], "ssh");
         let includes = state["git"].as_array().unwrap();
         assert_eq!(
             includes.contains(&format!("{package}/bin/keyveil-gpg").into()),
+            case["gitSigning"] == true
+        );
+        assert_eq!(
+            state["gitSsh"]
+                .as_array()
+                .unwrap()
+                .contains(&format!("{package}/bin/keyveil-ssh-keygen").into()),
             case["gitSigning"] == true
         );
         if case["pinentry"] == true {

@@ -253,14 +253,16 @@ fn portable_exports_bind_the_installed_siblings_without_activating_them() {
         let out = export(kind);
         assert!(!out.status.success() && out.stdout.is_empty());
     }
-    for bin in ["keyveil-gpg", "keyveild"] {
+    for bin in ["keyveil-gpg", "keyveil-ssh-keygen", "keyveild"] {
         symlink(&exe, dir.join(bin)).unwrap();
     }
     let git = export("git-signing");
     assert!(git.status.success());
+    assert!(String::from_utf8_lossy(&git.stdout).contains("[gpg \"ssh\"]\n\tprogram = "));
+    assert!(!String::from_utf8_lossy(&git.stdout).contains("format"));
     let unit = export("systemd");
     assert!(unit.status.success());
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
     fs::write(dir.join(".gitconfig"), git.stdout).unwrap();
     let out = inspect(&dir, "integrations").output().unwrap();
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -336,6 +338,10 @@ fn appimage_exports_only_persistent_links_to_the_same_image() {
         assert!(!export().status.success());
         fs::remove_file(&helper).unwrap();
         symlink(&image, &helper).unwrap();
+        if kind == "git-signing" {
+            assert!(!export().status.success());
+            symlink(&image, dir.path().join("keyveil-ssh-keygen")).unwrap();
+        }
         let output = export();
         if kind == "systemd" {
             assert!(

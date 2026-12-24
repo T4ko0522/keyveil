@@ -16,7 +16,7 @@ fn flake_includes_every_credential_entry_point() {
             r#"
             let src = (builtins.getFlake ("git+file://" + toString ./.)).outPath;
             in builtins.map (p: builtins.pathExists (src + "/crates/credentials/src/bin/" + p))
-              [ "keyveil-gpg.rs" "keyveil-pinentry.rs" "keyveil-ssh.rs" "keyveil-ssh-askpass.rs"
+              [ "keyveil-gpg.rs" "keyveil-ssh-keygen.rs" "keyveil-pinentry.rs" "keyveil-ssh.rs" "keyveil-ssh-askpass.rs"
                 "keyveil-git-askpass.rs" "keyveil-sudo-askpass.rs" "desktop/mod.rs"
                 "keyveil-polkit-agent.rs" "keyveil-systemd-agent.rs" ]
         "#,
@@ -25,7 +25,7 @@ fn flake_includes_every_credential_entry_point() {
         .unwrap();
     assert!(output.status.success(), "nix eval failed");
     let present: Vec<bool> = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(present, [true; 9]);
+    assert_eq!(present, [true; 10]);
 }
 
 #[test]

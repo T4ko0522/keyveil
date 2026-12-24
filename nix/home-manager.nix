@@ -18,7 +18,7 @@ in
 {
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil";
-    gitSigning = lib.mkEnableOption "Keyveil for Git OpenPGP signing";
+    gitSigning = lib.mkEnableOption "Keyveil for Git signing";
     pinentry = lib.mkEnableOption "Keyveil Pinentry for GnuPG";
     sshAskpass = lib.mkEnableOption "Keyveil AskPass for SSH";
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
@@ -43,7 +43,12 @@ in
     programs.git = lib.mkIf cfg.gitSigning {
       enable = true;
       includes = lib.mkAfter [
-        { contents.gpg.openpgp.program = lib.getExe' cfg.package "keyveil-gpg"; }
+        {
+          contents.gpg = {
+            openpgp.program = lib.getExe' cfg.package "keyveil-gpg";
+            ssh.program = lib.getExe' cfg.package "keyveil-ssh-keygen";
+          };
+        }
       ];
     };
     programs.gpg.enable = lib.mkIf (cfg.gitSigning || cfg.pinentry) true;

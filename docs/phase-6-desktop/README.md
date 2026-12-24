@@ -1,5 +1,7 @@
 # Phase 6　デスクトップ統合
 
+Git の SSH 署名プログラム `keyveil-ssh-keygen` を配布と設定に追加。OpenPGP と SSH の program を併記し、署名形式と自動署名は既存設定に従う。Home Manager の設定 8 通り、配布元の収録、通常配置と AppImage の設定出力を対象に確認した。パッケージ全体のビルドは未検証。
+
 Home Manager に `inputs.keyveil.homeManagerModules.default` を読み込み、`services.keyveil.enable = true;` で常駐処理を有効にする。認証連携は [個別設定](desktop.md) から選ぶ。
 
 desktop の第 403 世代で [Home Manager への移行](../adr/0002-host-integration.md) を確認した。署名指定を退避し、待機要求がない状態で一時サービスを停止した。共有ソケットの消失後に配布版を再起動し、単独稼働、待機 0 件、Git の署名先を確認した。移行後の実署名は未検証。

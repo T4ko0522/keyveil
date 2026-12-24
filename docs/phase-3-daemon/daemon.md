@@ -16,9 +16,11 @@ logind の対象セッションで Lock、LockedHint、Active の変更を購読
 
 ## OpenPGP のタッチ待機
 
+署名ラッパーは専用接続で `WatchOpenPgp` を送る。検出器が有効でセッションがロックされていなければ `Idle`、割り当てられた待機中は `OpenPgpWaiting`、無効・ロック中は `Rejected` を返す。待機開始時に過去 2 秒以内の監視者が一つだけなら、その接続にヒントを固定して独立通知を抑える。途中の登録や監視者の減少で割り当て直さない。接続は 1 秒の読み取り期限を持ち、切断時は監視登録を消す。検出器の情報には要求 ID がなく、転送はタッチや署名成功の証拠にはならない。署名結果はラッパー自身が確認する。
+
 `[touch]` の `openpgp_detector = true` で [yubikey-touch-detector の Unix ソケット](https://github.com/max-baz/yubikey-touch-detector#notifierunix_socket)を購読する。既定は無効。接続先は `$XDG_RUNTIME_DIR/yubikey-touch-detector.socket` に固定し、同一 UID の相手から 5 バイト単位で読み取る。切断や不正なフレームで待機を破棄し、1 秒後に再接続を試す。
 
-`GPG_1` で `keyveil notify --openpgp` を起動し、`GPG_0`、ロック、設定の無効化、120 秒の期限で閉じる。U2F と HMAC のイベントは無視する。検出器はカード操作の保留から待機を推定するため、操作元やタッチ成功を断定せず、PIN 入力との関連付けも行わない。
+転送先が決まらない場合は `GPG_1` で `keyveil notify --openpgp` を起動し、`GPG_0`、ロック、設定の無効化、120 秒の期限で閉じる。U2F と HMAC のイベントは無視する。
 
 ## 状態購読と設定
 

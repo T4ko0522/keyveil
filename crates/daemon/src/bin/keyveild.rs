@@ -76,6 +76,9 @@ fn serve(
         if first {
             first = false;
             match command {
+                Command::WatchOpenPgp => {
+                    return control::watch_openpgp(stream, owner, &manager, &runtime);
+                }
                 Command::Status { watch } => {
                     return control::status(stream, &manager, owner, watch);
                 }

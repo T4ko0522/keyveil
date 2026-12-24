@@ -43,6 +43,7 @@ pub enum Kind {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
+    WatchOpenPgp,
     Request {
         id: String,
         kind: Kind,
@@ -71,6 +72,7 @@ pub enum Command {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
+    OpenPgpWaiting,
     Granted { id: String },
     Queued,
     Revoked { id: String },
@@ -130,7 +132,7 @@ impl Manager {
                     Event::Rejected
                 }
             }
-            Command::Status { .. } | Command::Reload => Event::Rejected,
+            Command::Status { .. } | Command::Reload | Command::WatchOpenPgp => Event::Rejected,
             Command::Request {
                 id,
                 kind,

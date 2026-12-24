@@ -26,6 +26,7 @@ in
     sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
     systemdPasswordAgent = lib.mkEnableOption "Keyveil systemd user password agent";
+    systemdPasswordAgentSystemWide = lib.mkEnableOption "Keyveil for system-wide systemd password requests";
     package = lib.mkOption {
       type = lib.types.package;
       description = "Keyveil package containing keyveild and keyveil";
@@ -39,6 +40,9 @@ in
     systemd.user.services = {
       keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");
       keyveil-systemd-agent = lib.mkIf cfg.systemdPasswordAgent (agent "systemd" " --user");
+      keyveil-systemd-agent-system = lib.mkIf cfg.systemdPasswordAgentSystemWide (
+        agent "systemd" " --system"
+      );
     };
     programs.git = lib.mkIf cfg.gitSigning {
       enable = true;

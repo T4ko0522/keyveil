@@ -28,11 +28,22 @@
 | `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。AI Sudo は対象外 |
 | `polkitAgent` | グラフィカルセッションで `keyveil-polkit-agent` を起動する。既存のエージェントと登録が競合すると起動に失敗する |
 | `systemdPasswordAgent` | `keyveil-systemd-agent --user` を起動し、同じユーザーの systemd パスワード要求に応答する |
+| `systemdPasswordAgentSystemWide` | `keyveil-systemd-agent --system` を起動し、管理者が許可したユーザーからシステム全体の要求に応答する |
 | `installSkill` | Keyveil のデータディレクトリに AI Sudo の Skill を配置する |
 
 Polkit にはローカルのアクティブなセッションを示す `XDG_SESSION_ID` と libpolkit-agent が必要。認証候補が複数ある場合は表示された UID から 1 つを入力する。既存エージェントの停止や復元は自動で行わない。
 
-systemd は `$XDG_RUNTIME_DIR/systemd/ask-password` 内の要求だけを扱う。入力文字数の非表示が必要な `Silent=yes` の要求には応答しない。同一 UID のプロセスも要求を作成できるため、発行元を確認できない要求には応答しない。システム全体の要求は [PoC](../poc/p16-desktop-agents/summary.md) に限る。
+### systemd Password Agent
+
+ユーザー向けは `$XDG_RUNTIME_DIR/systemd/ask-password`、システム向けは `/run/systemd/ask-password` を監視する。両方を有効化できる。要求と応答先の所有者、要求元の生存を確認するが、同じ UID のアプリ同士は識別できない。見出しで対象を確認し、心当たりのない要求には入力しない。
+
+入力は既定でマスクし、`Echo=yes` なら表示する。`Silent=yes` が優先され、入力文字数や表示ボタンも出さない。Keyveil は応答をキャッシュしない。
+
+システム向けを使うには、NixOS 側で `inputs.keyveil.nixosModules.default` を読み込み、`services.keyveil.enable = true;` と `services.keyveil.systemdPasswordAgent.users = [ "alice" ];` を設定する。`alice` を信頼するユーザー名に置き換え、適用後に再ログインする。Home Manager 側で `services.keyveil.systemdPasswordAgentSystemWide = true;` を設定する。
+
+`keyveil-password` グループに所属するプロセスは、画面を経由せずに任意のシステム要求に回答・取消できる。権限を与える相手を限定する。応答時は systemd が接続ごとに root で `keyveil-systemd-agent --reply` を起動し、root 所有の要求と応答先を再確認する。ログイン前や起動時のディスク解除は対象外。
+
+既存エージェントと併用すると最初の応答が採用される。元に戻すには該当する Home Manager の設定を無効化する。システム向けの許可を撤回するときは、進行中の応答を終了し、NixOS 側のユーザー一覧から外して既存のログインセッションを終了する。空の一覧では応答用ソケットを設置しない。
 
 ## Home Manager を使わない場合
 

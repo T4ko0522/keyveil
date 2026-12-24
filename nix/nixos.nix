@@ -11,6 +11,11 @@ in
 {
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil system-wide package availability";
+    systemdPasswordAgent.users = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Trusted users allowed to answer or cancel any system-wide systemd password request.";
+    };
     package = lib.mkOption {
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
@@ -20,5 +25,37 @@ in
   };
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
+    users.groups.keyveil-password = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
+      members = cfg.systemdPasswordAgent.users;
+    };
+    systemd.sockets.keyveil-systemd-agent = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ "/run/keyveil-systemd-agent.sock" ];
+      socketConfig = {
+        Accept = true;
+        SocketGroup = "keyveil-password";
+        SocketMode = "0660";
+        RemoveOnStop = true;
+        MaxConnections = 8;
+      };
+    };
+    systemd.services."keyveil-systemd-agent@" = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
+      description = "Keyveil reply to one systemd password request";
+      unitConfig.CollectMode = "inactive-or-failed";
+      serviceConfig = {
+        ExecStart = "${lib.getExe' cfg.package "keyveil-systemd-agent"} --reply";
+        StandardInput = "socket";
+        StandardOutput = "null";
+        StandardError = "journal";
+        RuntimeMaxSec = 130;
+        LimitCORE = 0;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateDevices = true;
+        RestrictAddressFamilies = "AF_UNIX";
+      };
+    };
   };
 }

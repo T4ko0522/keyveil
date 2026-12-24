@@ -72,16 +72,6 @@ Niri 上で専用の keyveild と Rust の試験用呼び出し元を使い、Pi
 
 ## PIN 残り回数の接続調査
 
-本番の Pinentry はカウンターを供給せず、残り回数を不明として扱う。`run` の供給契約は GETPIN ごとに、要求番号・キー・ PIN 種別の一致と、その要求で確認した鮮度を必要とする。
+[GnuPG 2.4.9 の通常 PIN](https://github.com/gpg/gnupg/blob/gnupg-2.4.9/scd/app-openpgp.c#L2579-L2588) と [管理者 PIN](https://github.com/gpg/gnupg/blob/gnupg-2.4.9/scd/app-openpgp.c#L2744-L2755) では、残り 3 回未満のときに説明文の末尾に回数が付く。Keyveil は `SETDESC` 末尾の「残された試行回数」または「Remaining attempts」の行を、入力欄の上に原文で表示する。案内が届かなければ回数を補わない。`keyveil preview --scene gpg-pin --at 1 --snap pin.png` で実カードを使わずに表示を確認できる。
 
-[GnuPG の OpenPGP 実装](https://github.com/gpg/gnupg/blob/master/scd/app-openpgp.c) はカードの残り回数を取得して説明文を生成するが、その表示文を解析しても Keyveil の契約に必要な対象と鮮度を独立に確定できない。説明文の数値や、別経路の `gpg --card-status` の結果は接続しない。
-
-供給元はカードを操作する scdaemon とし、同じ認証要求の gpg-agent を経由して Pinentry に渡す経路が必要になる。`get_remaining_tries` は OpenPGP の CHV Status Bytes（0x00C4）を読み、`build_enter_pin_prompt` は PIN 種別と残り回数を把握している。一方、[gpg-agent の Pinentry 呼び出し](https://github.com/gpg/gnupg/blob/master/agent/call-pinentry.c) の `SETKEYINFO` はキャッシュ識別用で、`GETPIN` に対象カード・ PIN 種別・取得時点を結び付けたカウンターは渡さない。現行の標準経路だけでは Keyveil の供給契約を満たせない。
-
-上流側との接続に必要な条件は以下とする。
-
-- カード選択と PIN 種別を確定した scdaemon が、その認証要求に対応する最新値を取得する。OpenPGP の通常 PIN と Admin PIN を区別する。
-- gpg-agent は同じ GETPIN に要求識別子、カード識別子、PIN 種別、残り回数を関連付けて渡す。取得後に別の検証が行われたり、対象が変わったりした値は失効させる。
-- 取消、再入力、RESET、切断後の値を再利用しない。未対応の供給元や照合不能な値は不明とする。
-
-標準コマンドだけの会話では、説明・ PIN ラベル・エラー・キー情報に数値や識別子が含まれても不明を維持する試験を追加した。実カードの取得と表示は未実装・未検証。再開には上記の構造化情報を運ぶ上流側の契約が必要で、Keyveil 単独の実装では完了できない。
+この案内だけでは残り 1 回でも自動停止しない。[gpg-agent](https://github.com/gpg/gnupg/blob/gnupg-2.4.9/agent/call-pinentry.c#L1396-L1419) の `SETKEYINFO` はキャッシュ用で、認証対象と回数の対応を照合できない。自動停止には、scdaemon が取得した値と対象カード・ PIN 種別・要求番号を同じ `GETPIN` に結び付け、別の検証や対象変更で失効させる仕組みが必要になる。標準経路ではこの情報を取得できない。

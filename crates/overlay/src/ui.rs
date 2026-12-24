@@ -430,6 +430,12 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     } else {
         0.
     };
+    let pin_notice = secret.then_some(s.pin_notice.as_deref()).flatten();
+    let notice_height = pin_notice.map_or(0., |notice| {
+        rune::text::measure(notice, &[], body_font, Some(details_width))
+            .1
+            .ceil()
+    });
     let height = if !s.expanded() {
         44.
     } else if let Some((_, height)) = &code {
@@ -446,6 +452,11 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             + FIELD_HEIGHT
             + 16.
             + caption_height
+            + if pin_notice.is_some() {
+                notice_height + 8.
+            } else {
+                0.
+            }
             + if details.is_empty() {
                 0.
             } else {
@@ -581,6 +592,17 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             body = body.child(text(format!("{}", s.countdown)).font(body_font).color(fg));
         }
         if secret {
+            if let Some(notice) = pin_notice {
+                body = body.child(
+                    text(notice.to_owned())
+                        .key("pin-notice")
+                        .font(body_font)
+                        .color(Color::srgb(0xff9266))
+                        .w_full()
+                        .h(notice_height)
+                        .wrap(),
+                );
+            }
             if has_caption {
                 let mut caption = row()
                     .w_full()

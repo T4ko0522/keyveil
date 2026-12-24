@@ -45,6 +45,74 @@ fn each_getpin_needs_a_new_answer() {
 }
 
 #[test]
+fn gpg_attempt_notice_is_separate_from_scrolling_text_for_one_getpin() {
+    let mut dialog = Dialog::default();
+    run(
+        &b"SETDESC Please unlock the card%0A%0ANumber: test%0AHolder: Name%0ACounter: 42%0A%0ARemaining attempts: 2\nSETPROMPT PIN\nGETPIN\nGETPIN\n"[..],
+        &mut Vec::new(),
+        &mut dialog,
+        || None,
+    )
+    .unwrap();
+    assert_eq!(dialog.prompts.len(), 2);
+    assert_eq!(
+        dialog.prompts[0].pin_notice.as_deref(),
+        Some("Remaining attempts: 2")
+    );
+    assert_eq!(dialog.prompts[1].pin_notice, None);
+    for prompt in &dialog.prompts {
+        assert_eq!(
+            prompt.description,
+            "Please unlock the card\n\nNumber: test\nHolder: Name\nCounter: 42"
+        );
+        assert_eq!(prompt.attempts, Attempts::Unknown);
+    }
+}
+
+#[test]
+fn japanese_admin_pin_notice_does_not_block_the_last_attempt() {
+    let mut dialog = Dialog {
+        answers: vec!["dummy".into()],
+        ..Default::default()
+    };
+    let mut out = vec![];
+    run(
+        "SETDESC 管理者PINを入力してください%0A%0A番号: test%0A保持者: Name%0A%0A残された試行回数:%201\nSETPROMPT Admin PIN\nGETPIN\n".as_bytes(),
+        &mut out,
+        &mut dialog,
+        || None,
+    )
+    .unwrap();
+    assert_eq!(out, b"OK ready\nOK\nOK\nD dummy\nOK\n");
+    assert_eq!(
+        dialog.prompts[0].pin_notice.as_deref(),
+        Some("残された試行回数: 1")
+    );
+    assert_eq!(dialog.prompts[0].attempts, Attempts::Unknown);
+}
+
+#[test]
+fn only_the_current_description_can_supply_a_pin_notice() {
+    let mut dialog = Dialog::default();
+    run(
+        &b"SETDESC Confirm?%0A%0ARemaining attempts: 1\nCONFIRM\nGETPIN\n\
+           SETDESC Remaining attempts: 2\nRESET\nGETPIN\n\
+           SETDESC Counter: 2\nSETERROR Wrong PIN (try 2 of 3)\nGETPIN\n\
+           SETDESC Remaining attempts: 1 of 3\nGETPIN\n\
+           SETDESC Remaining attempts: 00000000000000000001\nGETPIN\n"[..],
+        &mut Vec::new(),
+        &mut dialog,
+        || None,
+    )
+    .unwrap();
+    assert_eq!(dialog.confirmations, ["Confirm?\n\nRemaining attempts: 1"]);
+    assert_eq!(dialog.prompts.len(), 5);
+    assert!(dialog.prompts.iter().all(|p| p.pin_notice.is_none()));
+    assert_eq!(dialog.prompts[2].description, "Counter: 2");
+    assert_eq!(dialog.prompts[3].description, "Remaining attempts: 1 of 3");
+}
+
+#[test]
 fn card_metadata_and_retry_text_do_not_supply_a_verified_counter() {
     let mut dialog = Dialog::default();
     let mut out = Vec::new();

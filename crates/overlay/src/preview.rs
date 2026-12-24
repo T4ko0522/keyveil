@@ -255,6 +255,13 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
                 s.scene = Scene::Secret;
                 s.secret = rune::SecretInput::new("preview-only");
             }),
+            ("gpg-pin", |s| {
+                s.scene = Scene::Secret;
+                s.heading = Some("GnuPG · 秘密入力".into());
+                s.details = "カードをアンロックしてください\n番号: demo\n保持者: Demo User\nカウンター: 100".into();
+                s.secret_label = "PIN".into();
+                s.pin_notice = Some("残された試行回数: 2".into());
+            }),
             ("confirm", |s| s.scene = Scene::Confirm),
             ("ssh-confirm-ja", |s| key_confirmation(s, "SSH", true)),
             ("ssh-confirm-en", |s| key_confirmation(s, "SSH", false)),

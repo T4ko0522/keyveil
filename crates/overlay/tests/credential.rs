@@ -115,6 +115,35 @@ fn description_and_controls_fit_inside_the_overlay() {
 }
 
 #[test]
+fn pin_notice_stays_between_long_description_and_input_without_blocking_submission() {
+    for size in [11., 20.] {
+        for notice in ["Remaining attempts: 2", "残された試行回数: 1"] {
+            let mut rt = runtime(Scene::Secret);
+            rt.state.theme.font_size = size;
+            rt.state.details = "Long context ".repeat(100);
+            rt.state.secret_label = "PIN".into();
+            rt.state.pin_notice = Some(notice.into());
+            rt.frame(0.);
+            let (_, details_y) = rt.find("details").unwrap();
+            let (_, notice_y) = rt.find("pin-notice").unwrap();
+            let (_, input_y) = rt.find("secret").unwrap();
+            assert!(details_y < notice_y && notice_y < input_y);
+            assert!(input_y + 22. < ui::OVERLAY_SIZE.1, "{size}: {input_y}");
+            rt.state.secret.insert("dummy");
+            rt.state.submit_credential();
+            assert!(rt.state.pin_notice.is_none());
+            assert!(matches!(
+                rt.state.take_answer(),
+                Some(CredentialAnswer::Secret(_))
+            ));
+        }
+    }
+    let mut rt = runtime(Scene::Secret);
+    rt.frame(0.);
+    assert!(rt.find("pin-notice").is_none());
+}
+
+#[test]
 fn masked_input_starts_on_the_left_and_centers_the_caret_vertically() {
     for (width, size, value) in [(420., 11., "1234"), (604., 20., "12345678")] {
         let mut rt = runtime(Scene::Secret);

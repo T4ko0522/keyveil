@@ -136,6 +136,7 @@ impl RuneUi {
         let mut details = vec![prompt.error, prompt.description];
         if scene == Scene::Secret {
             state.secret_label = prompt.label;
+            state.pin_notice = prompt.pin_notice;
         } else {
             details.push(prompt.label);
         }

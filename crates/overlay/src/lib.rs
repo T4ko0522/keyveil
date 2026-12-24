@@ -108,6 +108,8 @@ pub struct OverlayState {
     had_padlock: bool,
     pub details: String,
     pub secret_label: String,
+    /// Advisory text from the current PIN prompt, without retry policy semantics.
+    pub pin_notice: Option<String>,
     pub confirm_label: String,
     pub cancel_label: String,
     pub operation: Option<CredentialOperation>,
@@ -146,6 +148,7 @@ impl OverlayState {
             _ => return,
         };
         self.secret.clear_and_hide();
+        self.pin_notice = None;
         self.keyboard.clear();
         if let Some(operation) = self.operation
             && self.scene == Scene::Secret
@@ -260,6 +263,7 @@ impl OverlayState {
             had_padlock: false,
             details: String::new(),
             secret_label: String::new(),
+            pin_notice: None,
             confirm_label: String::new(),
             cancel_label: String::new(),
             operation: None,

@@ -92,6 +92,36 @@ fn wrong_grant_or_revoked_queue_never_opens_a_dialog() {
 }
 
 #[test]
+fn pinentry_shows_the_attempt_notice_outside_the_description() {
+    let (dir, server) = queued_interaction();
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |mut state, _, _| {
+        assert_eq!(state.scene, Scene::Secret);
+        assert_eq!(state.secret_label, "PIN");
+        assert_eq!(state.details, "Try again\nPlease unlock the card");
+        assert_eq!(state.pin_notice.as_deref(), Some("Remaining attempts: 2"));
+        state.secret.insert("dummy");
+        state.submit_credential();
+        state.take_answer()
+    };
+    let mut out = Vec::new();
+    pinentry::run(
+        &b"SETDESC Please unlock the card%0A%0ARemaining attempts: 2\n\
+           SETPROMPT PIN\nSETERROR Try again\nGETPIN\n"[..],
+        &mut out,
+        &mut ui,
+        || None,
+    )
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(out, b"OK ready\nOK\nOK\nOK\nD dummy\nOK\n");
+}
+
+#[test]
 fn disconnect_and_lock_discard_pending_pin() {
     for disconnect in [true, false] {
         let (dir, server) = peer(move |mut p| {

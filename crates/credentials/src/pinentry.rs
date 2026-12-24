@@ -10,6 +10,8 @@ pub struct Prompt {
     pub ok: String,
     pub cancel: String,
     pub error: String,
+    /// Display-only text from GnuPG. Only `attempts` can block input.
+    pub pin_notice: Option<String>,
     pub attempts: Attempts,
 }
 
@@ -68,14 +70,19 @@ pub fn run<'a>(
             "RESET" => prompt = Prompt::default(),
             "CONFIRM" if matches!(arg, "" | "--focus=ok" | "--focus=cancel") => {
                 let current = prompt.clone();
+                take_pin_notice(&mut prompt.description);
                 prompt.error.clear();
                 if !ui.confirm(current) {
                     status = CANCELED;
                 }
             }
             "GETPIN" if arg.is_empty() => {
+                let notice = take_pin_notice(&mut prompt.description);
                 let mut current = prompt.clone();
                 current.attempts = Attempts::resolve(counter());
+                if current.attempts == Attempts::Unknown {
+                    current.pin_notice = notice;
+                }
                 prompt.error.clear();
                 if matches!(current.attempts, Attempts::Last | Attempts::Locked) {
                     ui.blocked(current);
@@ -95,6 +102,22 @@ pub fn run<'a>(
         writeln!(out, "{status}")?;
         out.flush()?;
     }
+}
+
+// scdaemon appends a localized line to SETDESC. Move the original text
+// out of the persistent description so a second GETPIN cannot repeat it.
+fn take_pin_notice(description: &mut String) -> Option<String> {
+    let text = description.trim_end_matches(['\r', '\n']);
+    let (body, line) = text.rsplit_once('\n').unwrap_or(("", text));
+    let count = line
+        .strip_prefix("Remaining attempts: ")
+        .or_else(|| line.strip_prefix("残された試行回数: "))?;
+    if count.parse::<u8>().ok()?.to_string() != count {
+        return None;
+    }
+    let notice = line.to_owned();
+    description.truncate(body.trim_end_matches(['\r', '\n']).len());
+    Some(notice)
 }
 
 fn decode(value: &str) -> io::Result<String> {

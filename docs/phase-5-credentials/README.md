@@ -2,7 +2,7 @@
 
 [SSH のタッチ待機](credentials.md#ssh-のタッチ待機)を実装。[実機での SSH 署名](../poc/p07-touch/implementation.md#ssh-の待機通知)で待機表示とタッチ後の消去を確認した。模擬した OpenSSH の通知で鍵情報を含まない表示、待機列での終了、標準出力への応答がないことを確認した。
 
-実機の Niri 上で OpenPGP カードによる Git タグ署名と、SSH AskPass を使ったループバック接続に成功した。Pinentry と SSH AskPass の両方で、[認証元の切断後に表示待ちを取り消す修正](https://github.com/T4ko0522/keyveil/issues/37)を一時ソケットで検証した。実機での[ロックと応答先切断](credentials.md#実機のロックと応答先切断)も確認した。PIN の残り試行回数の取得は未接続。
+実機の Niri 上で OpenPGP カードによる Git タグ署名と、SSH AskPass を使ったループバック接続に成功した。Pinentry と SSH AskPass の両方で、[認証元の切断後に表示待ちを取り消す修正](https://github.com/T4ko0522/keyveil/issues/37)を一時ソケットで検証した。実機での[ロックと応答先切断](credentials.md#実機のロックと応答先切断)も確認した。
 
 [秘密入力の配置](https://github.com/T4ko0522/keyveil/issues/32)を左揃えに修正。Rune でフォントサイズ 11 px と 20 px のとき、カーソルが欄の高さの中央から 1 px 以内に収まることを確認した。入力方式と表示ボタンを追加した版で、実機の PIN 入力から一時ファイルの署名・検証まで成功した。
 
@@ -16,7 +16,7 @@ GnuPG と SSH の鍵使用確認は説明文に高さを合わせ、赤い × �
 
 鍵使用確認は本文とボタンが収まる場合に横並びとし、長文時はボタンを下に置く。GnuPG と SSH の日英プレビューで同じ鍵情報を使い、全 7 倍率で表示を確認した。
 
+標準 GnuPG の [PIN 残り回数の案内](credentials.md#pin-残り回数の接続調査) を入力欄の上に固定表示する。模擬 Assuan 会話と Rune で日英の表示、案内の破棄、残り 1 回の案内でも入力できることを確認した。実カードの誤入力は試していない。
+
 - [作業項目と完了条件](credentials.md)
 - [関連する製品仕様](../../spec.md)
-
-供給元を scdaemon と同一要求の gpg-agent に確定し、必要な構造化情報と失効条件を [接続調査](credentials.md#pin-残り回数の接続調査) に記録した。現行の標準 Pinentry 経路では取得契約を満たせず、上流側との契約確定まで本番表示は不明を維持する。表示文から残回数を補わない契約試験を含む Pinentry の対象 8 件が成功した。

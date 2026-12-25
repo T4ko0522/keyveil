@@ -49,11 +49,15 @@ OpenSSH が `keyveil-ssh-askpass` に `SSH_ASKPASS_PROMPT=none` で渡す通知�
 
 OpenSSH が端末に直接案内する場合は検出できない。[ssh-agent](https://github.com/openssh/openssh-portable/blob/master/ssh-agent.c) が署名する場合はエージェント自身が AskPass を呼べる必要がある。
 
+## SSH 接続の完了表示
+
+[SSH プラグイン](../../plugin/ssh/README.md) は対話ログインの `ssh <接続先>` を `keyveil-ssh` に渡す。入力後に「接続中」を表示し、OpenSSH の認証後に「接続完了」へ切り替える。ssh-agent で入力が省略されると完了だけを表示する。どちらも接続成功は緑のチェックで示す。AskPass だけを指定した場合は、回答の送信時に青いチェックで「完了」と表示する。
+
+`keyveil-ssh` はその接続で `PermitLocalCommand=yes` と専用の `LocalCommand` を指定する。プラグインは既存の `LocalCommand` がある場合に OpenSSH を直接起動する。
+
+Nix でビルドしたプラグインと導入済みの Keyveil を使い、一時鍵と標準入出力で接続した `sshd -i` で検証した。認証後に模擬デーモンが通知要求を受信した。既存の `LocalCommand` を設定した場合はそのコマンドだけが実行された。画面表示は未確認。
+
 ## 実機の SSH 接続
-
-`keyveil-ssh <接続先>` で接続すると、入力後に「接続中」を表示し、OpenSSH の認証後に「接続完了」へ切り替える。ssh-agent で入力が省略されると完了だけを表示する。通常の `ssh` で AskPass だけを指定した場合、完了表示は出ない。
-
-`keyveil-ssh` はその接続で `PermitLocalCommand=yes` と専用の `LocalCommand` を指定する。既存の `LocalCommand` が必要な接続には通常の `ssh` を使う。
 
 2026-12-20、Niri 上で暗号化した一時鍵とループバック専用の sshd を使い、`ssh` から直接 Keyveil を呼ぶ場合と、Keyveil 経由で `ssh-add` に鍵を登録した場合の両方で公開鍵認証に成功した。接続先の固定コマンドはいずれも終了コード 0 を返した。
 

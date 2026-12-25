@@ -30,7 +30,7 @@ modules = [
 
 `home-manager switch` で適用し、Wayland セッションで `keyveil doctor` を実行します。この構成で本体と常駐サービスが有効になります。[認証連携](docs/phase-6-desktop/desktop.md#home-manager-の個別設定)は必要なものだけ有効にしてください。
 
-ツールごとの[プラグイン](plugin/README.md)も選べます。ローカルの `nh os switch` で適用前にパッケージ差分を確認するには、[nh プラグイン](plugin/nh/README.md)を有効にしてください。
+ツールごとの[プラグイン](plugin/README.md)も選べます。[SSH プラグイン](plugin/ssh/README.md)を有効にすると、普段の `ssh user@host` で接続完了まで表示できます。[nh プラグイン](plugin/nh/README.md)では、ローカルの `nh os switch` で適用前にパッケージ差分を確認できます。
 
 ### バイナリキャッシュを利用する（任意）
 

@@ -41,6 +41,13 @@ in
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
     systemdPasswordAgent = lib.mkEnableOption "Keyveil systemd user password agent";
     systemdPasswordAgentSystemWide = lib.mkEnableOption "Keyveil for system-wide systemd password requests";
+    plugins.ssh = {
+      enable = lib.mkEnableOption "Keyveil wrapper for the ssh command";
+      package = lib.mkOption {
+        type = lib.types.package;
+        description = "Keyveil SSH plugin package providing ssh";
+      };
+    };
     plugins.nh = {
       enable = lib.mkEnableOption "Keyveil plugin for local nh os switch";
       package = lib.mkOption {
@@ -74,6 +81,7 @@ in
     home.packages = [
       cfg.package
     ]
+    ++ lib.optional cfg.plugins.ssh.enable (lib.hiPrio cfg.plugins.ssh.package)
     ++ lib.optional cfg.plugins.nh.enable (lib.hiPrio cfg.plugins.nh.package)
     ++ lib.optional cfg.plugins.age.enable (lib.hiPrio cfg.plugins.age.package)
     ++ lib.optional cfg.plugins.pkcs11.enable (lib.hiPrio cfg.plugins.pkcs11.package);

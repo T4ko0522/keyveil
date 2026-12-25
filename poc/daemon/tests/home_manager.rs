@@ -1,6 +1,90 @@
 use std::process::Command;
 
 #[test]
+#[ignore = "evaluates the optional SSH plugin without activating it"]
+fn ssh_plugin_uses_the_selected_package_and_preserves_session_settings() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new("nix").current_dir(repo).args(["eval", "--json", "--impure", "--expr", r#"
+let
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ custom = pkgs.runCommand "keyveil-custom" {} "mkdir -p $out";
+ evaluate = enable: ssh: generic: replacement:
+ let c = (project.inputs.home-manager.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
+  home.username = "keyveil-eval";
+  home.homeDirectory = "/tmp/keyveil-eval";
+  home.stateVersion = "26.05";
+  targets.genericLinux.enable = generic;
+  services.keyveil = {
+   inherit enable;
+   plugins.ssh = pkgs.lib.optionalAttrs (ssh != null) { enable = ssh; };
+  } // pkgs.lib.optionalAttrs replacement { package = custom; };
+  home.sessionVariables = {
+   SSH_ASKPASS = "/existing/ssh-askpass";
+   SSH_ASKPASS_REQUIRE = "prefer";
+  };
+ } ]; }).config;
+ in {
+  plugins = builtins.map (p: { name = p.pname; priority = p.meta.priority or 5; })
+   (builtins.filter (p: (p.pname or "") == "keyveil-plugin-ssh") c.home.packages);
+  target = c.services.keyveil.plugins.ssh.package.KEYVEIL_SSH_WRAPPER;
+  original = c.services.keyveil.plugins.ssh.package.KEYVEIL_SSH_PROGRAM;
+  package = toString c.services.keyveil.package;
+  askpass = c.home.sessionVariables.SSH_ASKPASS;
+  require = c.home.sessionVariables.SSH_ASKPASS_REQUIRE;
+  assertions = builtins.all (a: a.assertion) c.assertions;
+ };
+in {
+ disabled = evaluate false true false false;
+ default = evaluate true null false false;
+ enabled = evaluate true true false false;
+ generic = evaluate true true true false;
+ custom = evaluate true true false true;
+ defaultPackage = toString project.packages.${builtins.currentSystem}.default;
+ linuxPackage = toString project.packages.${builtins.currentSystem}.linux;
+ customPackage = toString custom;
+ original = "${pkgs.openssh}/bin/ssh";
+ package = toString project.packages.${builtins.currentSystem}.keyveil-plugin-ssh;
+ check = toString project.checks.${builtins.currentSystem}.keyveil-plugin-ssh;
+}
+"#]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["package"], value["check"]);
+    for case in ["disabled", "default"] {
+        assert_eq!(value[case]["plugins"], serde_json::json!([]));
+    }
+    for (case, package) in [
+        ("enabled", "defaultPackage"),
+        ("generic", "linuxPackage"),
+        ("custom", "customPackage"),
+    ] {
+        assert_eq!(
+            value[case]["plugins"],
+            serde_json::json!([{"name": "keyveil-plugin-ssh", "priority": -10}])
+        );
+        assert_eq!(value[case]["package"], value[package]);
+    }
+    for case in ["disabled", "default", "enabled", "generic", "custom"] {
+        assert_eq!(
+            value[case]["target"],
+            format!(
+                "{}/bin/keyveil-ssh",
+                value[case]["package"].as_str().unwrap()
+            )
+        );
+        assert_eq!(value[case]["original"], value["original"]);
+        assert_eq!(value[case]["askpass"], "/existing/ssh-askpass");
+        assert_eq!(value[case]["require"], "prefer");
+        assert_eq!(value[case]["assertions"], true);
+    }
+}
+
+#[test]
 #[ignore = "generates config.toml from the real Home Manager module without activating it"]
 fn settings_generate_config_toml_only_when_enabled_and_nonempty() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

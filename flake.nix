@@ -104,6 +104,11 @@
           services.keyveil.plugins.nh.package =
             lib.mkDefault
               self.packages.${pkgs.stdenv.hostPlatform.system}.keyveil-plugin-nh;
+          services.keyveil.plugins.ssh.package = lib.mkDefault (
+            pkgs.callPackage ./plugin/ssh/package.nix {
+              keyveil = config.services.keyveil.package;
+            }
+          );
           services.keyveil.plugins.age.package =
             lib.mkDefault
               self.packages.${pkgs.stdenv.hostPlatform.system}.keyveil-plugin-age;
@@ -125,6 +130,9 @@
           linux = package.override { programs = hostPrograms pkgs; };
           appimage = pkgs.callPackage ./nix/appimage.nix { fontPaths = fonts pkgs; };
           preview = package.override { preview = true; };
+          keyveil-plugin-ssh = pkgs.callPackage ./plugin/ssh/package.nix {
+            keyveil = self.packages.${system}.default;
+          };
           keyveil-plugin-nh = pkgs.callPackage ./plugin/nh/package.nix {
             fontPaths = fonts pkgs;
             runtimeLibraryPath = runtimeLibraryPath pkgs;
@@ -164,6 +172,7 @@
               rustc
               rustfmt
               clippy
+              (lib.getBin openssh)
               spirv-tools
               # Tools called by the isolated session, unit, keyboard and OpenCode probes.
               (lib.getBin dbus)

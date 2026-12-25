@@ -7,6 +7,8 @@ repository.workspace = true
 description = "Keyveil dialogs for age-plugin-yubikey and agenix"
 
 [dependencies]
+keyveil-credentials = { path = "../../crates/credentials" }
+keyveil-overlay = { path = "../../crates/overlay" }
 keyveil-plugin-pkcs11 = { path = "../pkcs11" }
 rustix = { version = "1", features = ["process", "event"] }
 

@@ -1,12 +1,16 @@
 //! Private, single-request helper for the bundled age-plugin-yubikey.
-use keyveil_plugin_pkcs11::piv;
+use keyveil_credentials::display::RuneUi;
+use keyveil_overlay::CredentialOperation;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     process::getppid,
 };
 use std::{
     env, fs, io,
-    os::{fd::AsFd, unix::fs::FileTypeExt},
+    os::{
+        fd::AsFd,
+        unix::{fs::FileTypeExt, net::UnixStream},
+    },
     process::ExitCode,
 };
 
@@ -38,10 +42,95 @@ fn run() -> io::Result<()> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let cancelled = || getppid() != Some(parent) || disconnected(&io::stdin(), &response);
+    let (stream, writer) = UnixStream::pair()?;
+    stream.set_nonblocking(true)?;
+    let caller_input = fs::File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let caller_output = response.try_clone()?;
+    let control = fs::File::from(io::stderr().as_fd().try_clone_to_owned()?);
+    std::thread::spawn(move || {
+        relay_control(control, caller_input, caller_output, writer, || {
+            getppid() != Some(parent)
+        })
+    });
+    let ui = RuneUi::load()?;
+    if cancelled() {
+        return Err(io::ErrorKind::NotConnected.into());
+    }
     if action == "touch" {
-        piv::touch("age", cancelled)
+        ui.signing_touch(CredentialOperation::Age, stream);
+        Ok(())
     } else {
-        piv::pin("age", None).run(&response, cancelled)
+        use std::io::Write;
+        let prompt = keyveil_plugin_pkcs11::piv::pin_prompt();
+        // The relay closes this socket if either age or its plugin exits,
+        // including while the PIN request is still queued for a display.
+        let connection = stream.try_clone()?;
+        let (pin, panel) = ui.operation_input(
+            prompt,
+            std::sync::Arc::new(stream),
+            CredentialOperation::Age,
+            connection,
+        );
+        let result = pin
+            .ok_or_else(|| io::Error::from(io::ErrorKind::Interrupted))
+            .and_then(|pin| {
+                pin.expose_secret(|pin| {
+                    if cancelled()
+                        || !(6..=8).contains(&pin.len())
+                        || pin.chars().any(char::is_control)
+                    {
+                        return Err(io::ErrorKind::InvalidInput.into());
+                    }
+                    let mut output = &response;
+                    output.write_all(&[pin.len() as u8])?;
+                    output.write_all(pin.as_bytes())?;
+                    output.flush()
+                })
+            });
+        if result.is_err() {
+            panel.cancel();
+        } else {
+            panel.wait();
+        }
+        result
+    }
+}
+
+fn relay_control(
+    mut control: fs::File,
+    caller_input: fs::File,
+    caller_output: fs::File,
+    mut writer: UnixStream,
+    parent_ended: impl Fn() -> bool,
+) {
+    use std::io::{Read, Write};
+    let mut byte = [0];
+    loop {
+        if parent_ended() || disconnected(&caller_input, &caller_output) {
+            break;
+        }
+        let mut fds = [PollFd::new(&control, PollFlags::IN)];
+        if poll(
+            &mut fds,
+            Some(&Timespec {
+                tv_sec: 0,
+                tv_nsec: 35_000_000,
+            }),
+        )
+        .is_err()
+        {
+            break;
+        }
+        if !fds[0].revents().is_empty()
+            && (control.read(&mut byte).ok() != Some(1)
+                || !matches!(byte[0], b'T' | b'S')
+                || writer.write_all(&byte).is_err())
+        {
+            break;
+        }
+        if byte == *b"S" {
+            break;
+        }
     }
 }
 
@@ -58,6 +147,73 @@ fn disconnected(request: &impl AsFd, reply: &impl AsFd) -> bool {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn completion_is_delivered_once_before_control_eof() {
+        use std::os::fd::OwnedFd;
+        let (request, _age) = io::pipe().unwrap();
+        let (_reply_reader, reply) = io::pipe().unwrap();
+        let (control, mut commands) = io::pipe().unwrap();
+        let (mut panel, writer) = UnixStream::pair().unwrap();
+        panel
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        commands.write_all(b"TSST").unwrap();
+        drop(commands);
+        let thread = std::thread::spawn(move || {
+            relay_control(
+                fs::File::from(OwnedFd::from(control)),
+                fs::File::from(OwnedFd::from(request)),
+                fs::File::from(OwnedFd::from(reply)),
+                writer,
+                || false,
+            )
+        });
+        let mut delivered = Vec::new();
+        panel.read_to_end(&mut delivered).unwrap();
+        assert_eq!(delivered, b"TS");
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn control_transfers_touch_and_ends_without_consuming_the_age_protocol() {
+        use std::os::fd::OwnedFd;
+        for cancel in [false, true] {
+            let (request, mut age) = io::pipe().unwrap();
+            let (_reply_reader, reply) = io::pipe().unwrap();
+            let (control, mut commands) = io::pipe().unwrap();
+            let (mut panel, writer) = UnixStream::pair().unwrap();
+            panel
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            age.write_all(b"age protocol").unwrap();
+            let mut unread = fs::File::from(OwnedFd::from(request));
+            let inspect = unread.try_clone().unwrap();
+            let thread = std::thread::spawn(move || {
+                relay_control(
+                    fs::File::from(OwnedFd::from(control)),
+                    inspect,
+                    fs::File::from(OwnedFd::from(reply)),
+                    writer,
+                    || false,
+                )
+            });
+            commands.write_all(b"T").unwrap();
+            let mut byte = [0];
+            panel.read_exact(&mut byte).unwrap();
+            assert_eq!(byte, *b"T");
+            if cancel {
+                drop(age);
+            } else {
+                drop(commands);
+            }
+            assert_eq!(panel.read(&mut byte).unwrap(), 0);
+            thread.join().unwrap();
+            let mut protocol = [0; 12];
+            unread.read_exact(&mut protocol).unwrap();
+            assert_eq!(&protocol, b"age protocol");
+        }
+    }
 
     #[test]
     fn either_disconnect_cancels_without_reading_the_age_protocol() {

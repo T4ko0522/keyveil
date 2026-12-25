@@ -6,6 +6,18 @@ use keyveil_credentials::{
 };
 use std::io;
 
+pub fn pin_prompt() -> Prompt {
+    Prompt {
+        description: if keyveil_core::japanese() {
+            "YubiKey の PIV PIN（6〜8 バイト）"
+        } else {
+            "YubiKey PIV PIN (6–8 bytes)"
+        }
+        .into(),
+        ..Prompt::default()
+    }
+}
+
 /// Only a count reported for this request can restrict input.
 pub fn pin(source: &'static str, remaining: Option<u8>) -> PinRequest {
     let attempts = match remaining {
@@ -18,14 +30,8 @@ pub fn pin(source: &'static str, remaining: Option<u8>) -> PinRequest {
     PinRequest {
         source,
         prompt: Prompt {
-            description: if keyveil_core::japanese() {
-                "YubiKey の PIV PIN（6〜8 バイト）"
-            } else {
-                "YubiKey PIV PIN (6–8 bytes)"
-            }
-            .into(),
             attempts,
-            ..Prompt::default()
+            ..pin_prompt()
         },
         bytes: 6..=8,
     }

@@ -1,23 +1,24 @@
 --- a/src/key.rs
 +++ b/src/key.rs
-@@ -37,2 +37,5 @@
+@@ -35,0 +36,3 @@
++
 +#[path = "keyveil.rs"]
 +mod keyveil;
-+
- fn metadata_matches(
-     algorithm: yubikey::piv::SlotAlgorithmId,
-@@ -1020,2 +1023,5 @@
-             |prev_error| {
+@@ -918,0 +922 @@
++            keyveil_panel: keyveil::Panel::default(),
+@@ -933,0 +938 @@
++    keyveil_panel: keyveil::Panel,
+@@ -1020,0 +1026,3 @@
 +                if keyveil::identity() {
-+                    return Ok(keyveil::pin().ok_or(()));
++                    return Ok(keyveil::pin(&mut self.keyveil_panel).ok_or(()));
 +                }
-                 callbacks.request_secret(&format!(
-@@ -1028,3 +1034,3 @@
-                     )
+@@ -1029 +1037 @@
 -                ))
 +                )).map(|pin| pin.map_err(|_| ()))
-             },
-@@ -1068,2 +1074,3 @@
-+        let _notice = (needs_touch && keyveil::identity()).then(keyveil::touch);
-         let shared_secret = match decrypt_data(
-             &mut self.yubikey,
+@@ -1044,0 +1053 @@
++            self.keyveil_panel.clear();
+@@ -1067,0 +1077 @@
++        let notice = keyveil::identity().then(|| keyveil::touch(&mut self.keyveil_panel, needs_touch)).flatten();
+@@ -1076,0 +1087,2 @@
++
++        if let Some(notice) = notice { notice.complete(); }

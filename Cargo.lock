@@ -510,6 +510,8 @@ dependencies = [
 name = "keyveil-plugin-age"
 version = "0.1.0"
 dependencies = [
+ "keyveil-credentials",
+ "keyveil-overlay",
  "keyveil-plugin-pkcs11",
  "rune-edit",
  "rustix",

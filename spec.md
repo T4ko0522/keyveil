@@ -29,7 +29,7 @@ Linux の Wayland ユーザーセッションを対象とし、初期検証は N
 | ログイン後のディスク解除・サービス起動時の秘密情報要求 | [systemd Password Agent](https://systemd.io/PASSWORD_AGENTS/) に届く要求のみ。権限と応答経路を検証してから有効化 | 3 |
 | ブラウザの U2F | 検出可能な外部キーのタッチ通知。サイト確認、PIN、アカウント選択はブラウザに任せる | 1 で検証 |
 | WebAuthn ・パスキー | ブラウザ由来のタッチ待機通知を含む連携 | 対応予定なし |
-| age ・ agenix の YubiKey 復号 | [age-plugin-yubikey 連携](plugin/age/README.md) で PIV PIN 入力とタッチ待ちを個別に表示 | 4 |
+| age ・ agenix の YubiKey 復号 | [age-plugin-yubikey 連携](plugin/age/README.md) で PIV PIN 入力からタッチ待ちまで同じ画面に表示 | 4 |
 | PIV ・ PKCS#11 | [yubico-piv-tool と pkcs11-tool の連携](plugin/pkcs11/README.md)でユーザー PIN を入力。YubiKey の鍵の方針に応じてタッチ待ちを表示 | 4 |
 | VPN、KeePassXC のチャレンジレスポンス | 各クライアントが公開する連携経路を調査。検出だけなら通知に限定 | 4 候補 |
 | OATH、TOTP ・ HOTP、OTP | 認証元から求められたワンタイムコードの入力を検討。シード管理・コード生成・キーボード入力の監視は対象外 | 4 候補 |

@@ -60,12 +60,12 @@
 -			rv = p11->C_Sign(session, in_buffer, sz, sig_buffer, &sig_len);
 +			notice = keyveil_touch_start(policy);
 +			rv = p11->C_Sign(session, in_buffer, sz, sig_buffer, &sig_len);
-+			keyveil_touch_stop(notice);
++			keyveil_touch_stop(notice, rv == CKR_OK);
 @@ -2762 +2800,3 @@
 -		rv = p11->C_SignFinal(session, sig_buffer, &sig_len);
 +		notice = keyveil_touch_start(policy);
 +		rv = p11->C_SignFinal(session, sig_buffer, &sig_len);
-+		keyveil_touch_stop(notice);
++		keyveil_touch_stop(notice, rv == CKR_OK);
 @@ -3209 +3249,3 @@
  {
 +	CK_BYTE policy = keyveil_policy(session, key);
@@ -74,9 +74,9 @@
 -		rv = p11->C_Decrypt(session, in_buffer, in_len, out_buffer, &out_len);
 +		notice = keyveil_touch_start(policy);
 +		rv = p11->C_Decrypt(session, in_buffer, in_len, out_buffer, &out_len);
-+		keyveil_touch_stop(notice);
++		keyveil_touch_stop(notice, rv == CKR_OK);
 @@ -3281 +3325,3 @@
 -		rv = p11->C_DecryptFinal(session, out_buffer, &out_len);
 +		notice = keyveil_touch_start(policy);
 +		rv = p11->C_DecryptFinal(session, out_buffer, &out_len);
-+		keyveil_touch_stop(notice);
++		keyveil_touch_stop(notice, rv == CKR_OK);

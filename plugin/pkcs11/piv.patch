@@ -16,7 +16,7 @@
 -  if((rc = ykpiv_sign_data(state, in, len, out, out_len, algorithm, key)) == YKPIV_OK) {
 +  void *notice = keyveil_touch_start(keyveil_policy);
 +  rc = ykpiv_sign_data(state, in, len, out, out_len, algorithm, key);
-+  keyveil_touch_stop(notice);
++  keyveil_touch_stop(notice, rc == YKPIV_OK);
 +  if(rc == YKPIV_OK) {
      return true;
 @@ -2340,3 +2348,6 @@ static bool test_decipher(ykpiv_state *s
@@ -24,7 +24,7 @@
 -      if(ykpiv_decipher_data(state, data, (size_t)len, data, &len2, algorithm, key) != YKPIV_OK) {
 +      void *notice = keyveil_touch_start(keyveil_policy);
 +      ykpiv_rc result = ykpiv_decipher_data(state, data, (size_t)len, data, &len2, algorithm, key);
-+      keyveil_touch_stop(notice);
++      keyveil_touch_stop(notice, result == YKPIV_OK);
 +      if(result != YKPIV_OK) {
          fprintf(stderr, "RSA decrypt failed!\n");
 @@ -2394,3 +2405,6 @@ static bool test_decipher(ykpiv_state *s
@@ -32,7 +32,7 @@
 -      if(ykpiv_decipher_data(state, public_key, (key_len * 2) + 1, secret2, &len, algorithm, key) != YKPIV_OK) {
 +      void *notice = keyveil_touch_start(keyveil_policy);
 +      ykpiv_rc result = ykpiv_decipher_data(state, public_key, (key_len * 2) + 1, secret2, &len, algorithm, key);
-+      keyveil_touch_stop(notice);
++      keyveil_touch_stop(notice, result == YKPIV_OK);
 +      if(result != YKPIV_OK) {
          fprintf(stderr, "Failed ECDH exchange!\n");
 @@ -2690,2 +2704,18 @@ int main(int argc, char *argv[]) {

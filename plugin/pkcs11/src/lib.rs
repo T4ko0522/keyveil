@@ -63,9 +63,13 @@ impl PinRequest {
             return Err(io::ErrorKind::NotConnected.into());
         }
         let ui = RuneUi::load()?;
-        self.respond(output, |source, prompt| {
+        let result = self.respond(output, |source, prompt| {
             ui.agent_pin(source, prompt, &ended).filter(|_| !ended())
-        })
+        });
+        if result.is_ok() && !ended() {
+            ui.response_sent();
+        }
+        result
     }
 
     fn respond(
@@ -79,7 +83,8 @@ impl PinRequest {
             if blocked || !self.bytes.contains(&pin.len()) || pin.chars().any(char::is_control) {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
-            output.write_all(pin.as_bytes())
+            output.write_all(pin.as_bytes())?;
+            output.flush()
         })
     }
 }

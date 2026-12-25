@@ -2,7 +2,7 @@
 use std::{
     env,
     ffi::{CStr, c_char, c_ulong, c_void},
-    io::{self, Read},
+    io::{self, Read, Write},
     net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Child, Command, Stdio},
@@ -39,6 +39,13 @@ impl Dialog {
         output[..pin.len()].copy_from_slice(&pin);
         output[pin.len()] = 0;
         Ok(true)
+    }
+
+    fn finish(mut self, success: bool) {
+        if success && self.client.write_all(b"S").is_ok() {
+            // Keep the control channel open while the displayed completion exits.
+            let _ = self.helper.wait();
+        }
     }
 }
 
@@ -115,10 +122,41 @@ pub extern "C" fn keyveil_touch_start(policy: u8) -> *mut c_void {
 }
 
 /// # Safety
-/// The client passes the result of keyveil_touch_start exactly once.
+/// The client passes the result of keyveil_touch_start exactly once and
+/// reports whether the corresponding card operation returned successfully.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn keyveil_touch_stop(notice: *mut c_void) {
+pub unsafe extern "C" fn keyveil_touch_stop(notice: *mut c_void, success: bool) {
     if !notice.is_null() {
-        drop(unsafe { Box::from_raw(notice.cast::<Dialog>()) });
+        unsafe { Box::from_raw(notice.cast::<Dialog>()) }.finish(success);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn touch_completion_is_sent_only_for_a_successful_card_operation() {
+        for success in [false, true] {
+            let (client, mut receiver) = UnixStream::pair().unwrap();
+            receiver
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let helper = Command::new(env::current_exe().unwrap())
+                .arg("--list")
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let notice = Box::into_raw(Box::new(Dialog { client, helper })).cast();
+            unsafe { keyveil_touch_stop(notice, success) };
+            let mut bytes = Vec::new();
+            receiver.read_to_end(&mut bytes).unwrap();
+            assert_eq!(
+                bytes.as_slice(),
+                if success { b"S".as_slice() } else { b"" }
+            );
+        }
+        unsafe { keyveil_touch_stop(ptr::null_mut(), true) };
     }
 }

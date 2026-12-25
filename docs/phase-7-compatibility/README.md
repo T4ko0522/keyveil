@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+[age のパネル切替 #57](https://github.com/T4ko0522/keyveil/issues/57) を修正。隔離 Sway でダミー PIN の送信後、同じ表示権のまま「処理中」、タッチ案内、青いチェックへ進むことを確認した。PKCS#11 でも模擬のカード操作で完了表示と自動終了を確認し、完了通知のない切断ではチェックが出なかった。両プラグインのビルドと配布版 PIV ・ PKCS#11 の模擬試験 7 件が通過。変更後の実カード操作は未確認。
+
 外部ツール 3 件の入力経路を照合し、[ローカルパッチを維持する](../adr/0003-upstream-plugin-integration.md)と決めた。
 
 [PIV ・ PKCS#11](../../plugin/pkcs11/README.md) を実装。隔離 Sway と模擬トークンで両コマンドの PIN 入力とタッチ方針ごとの通知、PKCS#11 の再認証と残り 1 回・ロック時の停止を確認した。画面を別プロセスに分けて[終了待ちの警告](https://github.com/T4ko0522/keyveil/issues/51#issuecomment-8013232208)を解消した。[実機で PIV PIN の照合と PKCS#11 のログイン・一覧取得](../phase-6-desktop/hardware.md#認証経路)に成功した。鍵ごとの再認証は実機未確認。

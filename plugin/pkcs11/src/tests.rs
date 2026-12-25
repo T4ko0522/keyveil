@@ -90,6 +90,24 @@ fn closed_clients_cannot_start_a_dialog() {
     let error = piv::pin("age", None).run(&mut output, || true).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotConnected);
     assert!(output.is_empty());
-    let error = piv::touch("age", || true).unwrap_err();
+    let (client, stream) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(client);
+    let error = piv::touch("age", stream).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+}
+
+#[test]
+fn a_failed_pin_response_flush_cannot_be_reported_as_complete() {
+    struct BrokenReply;
+    impl std::io::Write for BrokenReply {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    let result = piv::pin("yubico-piv-tool", Some(3))
+        .respond(BrokenReply, |_, _| Some(SecretString::new("012345")));
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
 }

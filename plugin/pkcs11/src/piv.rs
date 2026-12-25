@@ -4,7 +4,7 @@ use keyveil_credentials::{
     display::RuneUi,
     pinentry::{Attempts, Prompt},
 };
-use std::io;
+use std::{io, os::unix::net::UnixStream};
 
 pub fn pin_prompt() -> Prompt {
     Prompt {
@@ -38,10 +38,18 @@ pub fn pin(source: &'static str, remaining: Option<u8>) -> PinRequest {
 }
 
 /// The client decides when a touch is required and when the operation ends.
-pub fn touch(source: &str, ended: impl Fn() -> bool + Send) -> io::Result<()> {
-    if ended() {
+pub fn touch(source: &str, stream: UnixStream) -> io::Result<()> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    if !matches!(
+        poll(
+            &mut [PollFd::new(&stream, PollFlags::empty())],
+            Some(&Timespec::default())
+        ),
+        Ok(0)
+    ) {
         return Err(io::ErrorKind::NotConnected.into());
     }
-    RuneUi::load()?.touch_notification(source, ended);
+    stream.set_nonblocking(true)?;
+    RuneUi::load()?.card_touch(source, stream);
     Ok(())
 }

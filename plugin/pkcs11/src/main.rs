@@ -50,7 +50,7 @@ fn run() -> Option<()> {
                     _ => return None,
                 },
             ) {
-                piv::touch(source, ended).ok()?;
+                piv::touch(source, stream).ok()?;
             }
             return Some(());
         }
@@ -86,4 +86,14 @@ fn touch_wait_ends_on_disconnect_even_if_the_operation_finishes_during_the_cache
     drop(client);
     assert!(disconnected(&dialog, 300));
     assert!(disconnected(&dialog, 0));
+}
+
+#[test]
+fn touch_completed_before_display_is_skipped_including_the_cached_delay() {
+    use std::io::Write;
+    for delay in [0, 300] {
+        let (mut client, dialog) = UnixStream::pair().unwrap();
+        client.write_all(b"S").unwrap();
+        assert!(disconnected(&dialog, delay));
+    }
 }

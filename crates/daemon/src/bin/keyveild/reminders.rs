@@ -60,12 +60,12 @@ fn elapsed(
     delay: Option<Duration>,
     now: Instant,
 ) -> bool {
-    if !active || delay.is_none() {
+    let Some(delay) = delay.filter(|_| active) else {
         *since = None;
         return false;
-    }
+    };
     let started = *since.get_or_insert(now);
-    now.saturating_duration_since(started) >= delay.unwrap()
+    now.saturating_duration_since(started) >= delay
 }
 
 #[cfg(test)]

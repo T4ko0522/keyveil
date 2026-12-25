@@ -171,8 +171,10 @@ impl Manager {
         self.expire(now);
         let (tx, rx) = std::sync::mpsc::sync_channel(32);
         let initial = self.status(now);
-        self.last_status = Some(initial.clone());
-        tx.try_send(initial).unwrap();
+        if tx.try_send(initial.clone()).is_err() {
+            return rx;
+        }
+        self.last_status = Some(initial);
         self.subscribers.insert(owner, tx);
         rx
     }

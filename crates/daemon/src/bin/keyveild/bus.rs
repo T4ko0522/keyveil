@@ -1,4 +1,4 @@
-use super::{Arc, Manager, Mutex, now};
+use super::{Arc, Manager, Mutex, lock, now};
 use keyveil_daemon::Status;
 use std::{sync::mpsc::RecvTimeoutError, thread, time::Duration};
 use zbus::blocking::{Connection, connection::Builder};
@@ -35,12 +35,13 @@ fn update(server: &Connection, status: Status) -> zbus::Result<()> {
 
 fn run(manager: &Mutex<Manager>) -> zbus::Result<()> {
     let address = zbus::Address::session()?;
-    let events = manager.lock().unwrap().subscribe(OWNER, now());
+    let events = lock(manager)?.subscribe(OWNER, now());
     let Ok(initial) = events.recv() else {
         return Ok(());
     };
     let server = publish(address, initial)?;
     loop {
+        drop(lock(manager)?);
         match events.recv_timeout(Duration::from_secs(30)) {
             Ok(status) => update(&server, status)?,
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -56,7 +57,11 @@ pub(super) fn start(manager: Arc<Mutex<Manager>>) {
     thread::spawn(move || {
         loop {
             let _ = run(&manager);
-            manager.lock().unwrap().disconnect(OWNER);
+            let Ok(mut state) = lock(&manager) else {
+                break;
+            };
+            state.disconnect(OWNER);
+            drop(state);
             thread::sleep(Duration::from_secs(2));
         }
     });

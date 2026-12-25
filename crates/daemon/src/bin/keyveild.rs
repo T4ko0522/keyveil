@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), forbid(unsafe_code))]
+
 #[path = "keyveild/bus.rs"]
 mod bus;
 #[path = "keyveild/control.rs"]
@@ -14,15 +16,13 @@ mod sudo_guard;
 mod upgrade;
 use keyveil_core::{Config, Diagnostic, Level, diagnose};
 use keyveil_daemon::{Command, Event, Manager, TouchEvent, WaitingFile, read_frame};
+use rustix::{net::sockopt::socket_peercred, process::geteuid};
 use std::{
     fs,
     io::{self, BufReader, Write},
-    os::{
-        fd::AsRawFd,
-        unix::{
-            fs::{MetadataExt, PermissionsExt},
-            net::{UnixListener, UnixStream},
-        },
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
     },
     path::PathBuf,
     process::{Child, Command as Process, Stdio},
@@ -39,22 +39,13 @@ fn now() -> u64 {
         .as_millis() as u64
 }
 fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    let result = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            &mut cred as *mut _ as *mut _,
-            &mut len,
-        )
-    };
-    if result == -1 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(cred.uid)
-    }
+    Ok(socket_peercred(stream)?.uid.as_raw())
+}
+// Shared authentication state is never reused after an unwinding mutation.
+fn lock<T>(state: &Mutex<T>) -> io::Result<std::sync::MutexGuard<'_, T>> {
+    state
+        .lock()
+        .map_err(|_| io::Error::other("shared daemon state unavailable"))
 }
 fn session_unlocked() -> bool {
     keyveil_daemon::logind::session_active() == Some(true)
@@ -75,6 +66,8 @@ fn serve(
     loop {
         let bytes = read_frame(&mut reader)?;
         let command: Command = serde_json::from_slice(&bytes)?;
+        // Runtime failure must also stop clients whose command only needs Manager.
+        drop(lock(&runtime)?);
         if first {
             first = false;
             match command {
@@ -85,16 +78,12 @@ fn serve(
                     return control::status(stream, &manager, owner, watch);
                 }
                 Command::Focus => {
-                    let event = manager
-                        .lock()
-                        .unwrap()
-                        .command(owner, Command::Focus, now());
+                    let event = lock(&manager)?.command(owner, Command::Focus, now());
                     serde_json::to_writer(&mut stream, &event)?;
                     return stream.write_all(b"\n");
                 }
                 Command::Reload => {
-                    let result =
-                        Config::load().and_then(|config| runtime.lock().unwrap().apply(config));
+                    let result = Config::load().and_then(|config| lock(&runtime)?.apply(config));
                     let event = if result.is_ok() {
                         Event::Reloaded
                     } else {
@@ -111,7 +100,7 @@ fn serve(
             Command::Release { .. } | Command::FinishInteraction { .. }
         );
         let (event, revocation) = {
-            let mut manager = manager.lock().unwrap();
+            let mut manager = lock(&manager)?;
             let event = if matches!(command, Command::Request { .. })
                 && !upgrade::accepting_requests(&stream)?
             {
@@ -124,7 +113,7 @@ fn serve(
         sudo_guard.observe(&command, &event)?;
         if let Some(diagnostic) = transition_log(&previous, &event, release, revocation) {
             diagnose(
-                runtime.lock().unwrap().level,
+                lock(&runtime)?.level,
                 owner,
                 diagnostic,
                 started.elapsed().as_millis() as u64,
@@ -139,7 +128,7 @@ fn runtime_dir() -> io::Result<PathBuf> {
     let dir = keyveil_daemon::runtime_dir()?;
     let root = dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let meta = fs::symlink_metadata(root)?;
-    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+    if !meta.is_dir() || meta.uid() != geteuid().as_raw() || meta.mode() & 0o077 != 0 {
         return Err(io::Error::other("unsafe runtime directory"));
     }
     match fs::create_dir(&dir) {
@@ -148,7 +137,7 @@ fn runtime_dir() -> io::Result<PathBuf> {
         Err(e) => return Err(e),
     }
     let meta = fs::symlink_metadata(&dir)?;
-    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+    if !meta.is_dir() || meta.uid() != geteuid().as_raw() || meta.mode() & 0o077 != 0 {
         return Err(io::Error::other("unsafe socket directory"));
     }
     Ok(dir)
@@ -172,8 +161,9 @@ fn main() -> io::Result<()> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let config = Config::load()?;
-    let runtime = Arc::new(Mutex::new(control::Runtime::default()));
-    runtime.lock().unwrap().apply(config)?;
+    let mut runtime = control::Runtime::default();
+    runtime.apply(config)?;
+    let runtime = Arc::new(Mutex::new(runtime));
     let socket = runtime_dir()?.join("daemon.sock");
     // An existing socket is never removed automatically. This prevents stealing a live endpoint.
     let listener = UnixListener::bind(&socket)?;
@@ -191,7 +181,7 @@ fn main() -> io::Result<()> {
     let sequence = AtomicU64::new(1);
     for incoming in listener.incoming() {
         let stream = incoming?;
-        if peer_uid(&stream)? != unsafe { libc::geteuid() } {
+        if peer_uid(&stream)? != geteuid().as_raw() {
             continue;
         }
         let owner = sequence.fetch_add(1, Ordering::Relaxed);
@@ -200,13 +190,17 @@ fn main() -> io::Result<()> {
         std::thread::spawn(move || {
             let started = Instant::now();
             let _ = serve(stream, manager.clone(), owner, runtime.clone());
-            manager.lock().unwrap().disconnect(owner);
-            diagnose(
-                runtime.lock().unwrap().level,
-                owner,
-                Diagnostic::Disconnected,
-                started.elapsed().as_millis() as u64,
-            );
+            if let Ok(mut manager) = lock(&manager) {
+                manager.disconnect(owner);
+            }
+            if let Ok(runtime) = lock(&runtime) {
+                diagnose(
+                    runtime.level,
+                    owner,
+                    Diagnostic::Disconnected,
+                    started.elapsed().as_millis() as u64,
+                );
+            }
         });
     }
     Ok(())
@@ -293,6 +287,72 @@ impl Drop for Notification {
 mod tests {
     use super::*;
     use keyveil_daemon::{Client, Event, Kind};
+    fn poison<T>(state: &Mutex<T>) {
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = state.lock().unwrap();
+            panic!("interrupted update");
+        });
+        assert!(state.is_poisoned());
+    }
+
+    #[test]
+    fn poisoned_state_rejects_requests_without_panicking() {
+        for poison_manager in [true, false] {
+            let manager = Arc::new(Mutex::new(Manager::default()));
+            let runtime = Arc::new(Mutex::new(control::Runtime::default()));
+            if poison_manager {
+                poison(&manager);
+            } else {
+                poison(&runtime);
+            }
+            let (mut client, server) = UnixStream::pair().unwrap();
+            serde_json::to_writer(&mut client, &Command::Poll).unwrap();
+            client.write_all(b"\n").unwrap();
+            assert!(serve(server, manager, 1, runtime).is_err());
+        }
+    }
+    #[test]
+    fn a_live_lease_disconnects_when_shared_state_is_poisoned() {
+        for poison_manager in [true, false] {
+            let manager = Arc::new(Mutex::new(Manager::default()));
+            manager.lock().unwrap().command(
+                1,
+                Command::Request {
+                    id: "active".into(),
+                    kind: Kind::Interaction,
+                    deadline_ms: now() + 10000,
+                },
+                now(),
+            );
+            let runtime = Arc::new(Mutex::new(control::Runtime::default()));
+            let (mut client, server) = UnixStream::pair().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let state = manager.clone();
+            let settings = runtime.clone();
+            let worker = std::thread::spawn(move || serve(server, state, 1, settings));
+            serde_json::to_writer(&mut client, &Command::Poll).unwrap();
+            client.write_all(b"\n").unwrap();
+            let mut reader = BufReader::new(client.try_clone().unwrap());
+            let reply: Event = serde_json::from_slice(&read_frame(&mut reader).unwrap()).unwrap();
+            assert_eq!(
+                reply,
+                Event::Granted {
+                    id: "active".into()
+                }
+            );
+            if poison_manager {
+                poison(&manager);
+            } else {
+                poison(&runtime);
+            }
+            serde_json::to_writer(&mut client, &Command::Poll).unwrap();
+            client.write_all(b"\n").unwrap();
+            assert!(worker.join().unwrap().is_err());
+            assert!(read_frame(&mut reader).is_err());
+        }
+    }
     #[test]
     fn status_connection_cannot_request_focus() {
         let (mut client, server) = UnixStream::pair().unwrap();
@@ -441,7 +501,7 @@ mod tests {
         let server_manager = manager.clone();
         let thread = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            assert_eq!(peer_uid(&stream).unwrap(), unsafe { libc::geteuid() });
+            assert_eq!(peer_uid(&stream).unwrap(), geteuid().as_raw());
             let _ = serve(stream, server_manager.clone(), 1, Arc::default());
             server_manager.lock().unwrap().disconnect(1);
         });

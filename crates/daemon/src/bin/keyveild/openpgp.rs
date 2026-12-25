@@ -66,7 +66,7 @@ impl Connection {
         )?;
         net::connect(&fd, &SocketAddrUnix::new(path)?)?;
         let socket = UnixStream::from(fd);
-        if super::peer_uid(&socket)? != unsafe { libc::geteuid() } {
+        if super::peer_uid(&socket)? != rustix::process::geteuid().as_raw() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(Self {

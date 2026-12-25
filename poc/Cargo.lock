@@ -446,7 +446,6 @@ dependencies = [
  "futures-lite",
  "getrandom",
  "keyveil-core",
- "libc",
  "rustix",
  "serde",
  "serde_json",

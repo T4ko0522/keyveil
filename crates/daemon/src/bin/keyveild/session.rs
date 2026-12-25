@@ -10,32 +10,39 @@ fn supervise(
     manager: &Mutex<Manager>,
     events: mpsc::Receiver<Change>,
     snapshot: impl Fn() -> bool,
-) {
+) -> io::Result<()> {
     let mut sleeping = true;
     loop {
         match events.recv_timeout(Duration::from_secs(1)) {
             Ok(Change::Ready(value) | Change::Sleep(value)) => sleeping = value,
-            Ok(Change::Invalidate) => manager.lock().unwrap().set_locked(true),
+            Ok(Change::Invalidate) => lock(manager)?.set_locked(true),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => (),
         }
         let locked = sleeping || !snapshot();
-        let mut m = manager.lock().unwrap();
+        let mut m = lock(manager)?;
         m.set_locked(locked);
         m.expire(now());
     }
-    manager.lock().unwrap().set_locked(true);
+    lock(manager)?.set_locked(true);
+    Ok(())
 }
 
 pub(super) fn start(manager: Arc<Mutex<Manager>>) {
-    manager.lock().unwrap().set_locked(true);
+    let Ok(mut state) = lock(&manager) else {
+        return;
+    };
+    state.set_locked(true);
+    drop(state);
     std::thread::spawn(move || {
         loop {
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
                 let _ = monitor(tx);
             });
-            supervise(&manager, rx, session_unlocked);
+            if supervise(&manager, rx, session_unlocked).is_err() {
+                break;
+            }
             std::thread::sleep(Duration::from_secs(1));
         }
     });
@@ -127,7 +134,8 @@ mod tests {
                 ));
             }
             true
-        });
+        })
+        .unwrap();
         assert_eq!(samples.get(), 3);
     }
 }

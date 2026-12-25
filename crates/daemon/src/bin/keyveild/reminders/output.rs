@@ -34,9 +34,11 @@ impl Output {
             let mut previous = State::default();
             let mut previous_config = Notifications::default();
             let mut retry_at: Option<Instant> = None;
-            loop {
+            'worker: loop {
                 let (lock, wake) = &*worker;
-                let mut pending = lock.lock().unwrap();
+                let Ok(mut pending) = lock.lock() else {
+                    break;
+                };
                 while pending.state == previous
                     && pending.config == previous_config
                     && (!pending.stopped || retry_at.is_some())
@@ -46,9 +48,15 @@ impl Output {
                         if remaining.is_zero() {
                             break;
                         }
-                        pending = wake.wait_timeout(pending, remaining).unwrap().0;
+                        pending = match wake.wait_timeout(pending, remaining) {
+                            Ok((pending, _)) => pending,
+                            Err(_) => break 'worker,
+                        };
                     } else {
-                        pending = wake.wait(pending).unwrap();
+                        pending = match wake.wait(pending) {
+                            Ok(pending) => pending,
+                            Err(_) => break 'worker,
+                        };
                     }
                 }
                 let state = pending.state;
@@ -64,8 +72,12 @@ impl Output {
                 previous = state;
                 previous_config = config;
                 if stopped && delivered {
-                    break;
+                    return;
                 }
+            }
+            // A failed producer must not leave a stale reminder on the desktop.
+            while !send(State::default(), previous_config) {
+                std::thread::sleep(Duration::from_secs(1));
             }
         });
         Self { shared }
@@ -76,18 +88,20 @@ impl Output {
     }
     pub fn update_configured(&self, state: State, config: Notifications) {
         let (lock, wake) = &*self.shared;
-        let mut pending = lock.lock().unwrap();
-        pending.state = state;
-        pending.config = config;
+        if let Ok(mut pending) = lock.lock() {
+            pending.state = state;
+            pending.config = config;
+        }
         wake.notify_one();
     }
 }
 impl Drop for Output {
     fn drop(&mut self) {
         let (lock, wake) = &*self.shared;
-        let mut pending = lock.lock().unwrap();
-        pending.state = State::default();
-        pending.stopped = true;
+        if let Ok(mut pending) = lock.lock() {
+            pending.state = State::default();
+            pending.stopped = true;
+        }
         wake.notify_one();
     }
 }
@@ -159,16 +173,19 @@ struct Bus {
 }
 impl Bus {
     fn proxy(&mut self) -> zbus::Result<zbus::blocking::Proxy<'_>> {
-        if self.connection.is_none() {
-            let address = keyveil_core::host::local_bus(zbus::Address::session()?)?;
-            self.connection = Some(
-                zbus::blocking::connection::Builder::address(address)?
-                    .method_timeout(Duration::from_secs(2))
-                    .build()?,
-            );
-        }
+        let connection = match &mut self.connection {
+            Some(connection) => connection,
+            slot => {
+                let address = keyveil_core::host::local_bus(zbus::Address::session()?)?;
+                slot.insert(
+                    zbus::blocking::connection::Builder::address(address)?
+                        .method_timeout(Duration::from_secs(2))
+                        .build()?,
+                )
+            }
+        };
         zbus::blocking::Proxy::new(
-            self.connection.as_ref().unwrap(),
+            connection,
             "org.freedesktop.Notifications",
             "/org/freedesktop/Notifications",
             "org.freedesktop.Notifications",
@@ -391,6 +408,36 @@ mod tests {
             self.closed.push(id);
             !self.fail
         }
+    }
+    #[test]
+    fn poisoned_output_clears_notifications_and_stops_without_panicking() {
+        let (sent, received) = mpsc::channel();
+        let output = Output::spawn(move |state| sent.send(state).is_ok());
+        let waiting = State {
+            waiting_reminder: true,
+            key_left_reminder: false,
+        };
+        output.update(waiting);
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(1)).unwrap(),
+            waiting
+        );
+        let shared = output.shared.clone();
+        assert!(
+            std::thread::spawn(move || {
+                let _guard = shared.0.lock().unwrap();
+                panic!("poison notification state");
+            })
+            .join()
+            .is_err()
+        );
+        output.update(waiting);
+        drop(output);
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(2)).unwrap(),
+            State::default()
+        );
+        assert!(received.recv_timeout(Duration::from_secs(2)).is_err());
     }
     #[test]
     fn failed_delivery_retries_after_delay_without_another_update() {

@@ -54,9 +54,9 @@ pub(super) fn watch_openpgp(
     let result = (|| {
         let mut reader = BufReader::new(stream.try_clone()?);
         loop {
-            let locked = manager.lock().unwrap().is_locked();
+            let locked = lock(manager)?.is_locked();
             let event = {
-                let mut runtime = runtime.lock().unwrap();
+                let mut runtime = lock(runtime)?;
                 if locked || runtime.openpgp.is_none() {
                     runtime.relay.watchers.remove(&owner);
                     Event::Rejected
@@ -75,7 +75,7 @@ pub(super) fn watch_openpgp(
             }
         }
     })();
-    runtime.lock().unwrap().relay.watchers.remove(&owner);
+    lock(runtime)?.relay.watchers.remove(&owner);
     result
 }
 
@@ -105,8 +105,9 @@ pub(super) fn status(
     owner: u64,
     watch: bool,
 ) -> io::Result<()> {
-    let rx = manager.lock().unwrap().subscribe(owner, now());
+    let rx = lock(manager)?.subscribe(owner, now());
     loop {
+        drop(lock(manager)?);
         match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(value) => {
                 serde_json::to_writer(&mut stream, &value)?;
@@ -118,12 +119,9 @@ pub(super) fn status(
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 // No requests are accepted on this read-only connection.
-                let mut fd = libc::pollfd {
-                    fd: stream.as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
-                if unsafe { libc::poll(&mut fd, 1, 0) } != 0 {
+                use rustix::event::{PollFd, PollFlags, Timespec, poll};
+                let mut fds = [PollFd::new(&stream, PollFlags::IN)];
+                if !matches!(poll(&mut fds, Some(&Timespec::default())), Ok(0)) {
                     return Ok(());
                 }
             }
@@ -153,7 +151,7 @@ pub(super) fn notifications(
     runtime: Arc<Mutex<Runtime>>,
     manager: Arc<Mutex<Manager>>,
     executable: PathBuf,
-) {
+) -> io::Result<()> {
     use reminders::{Inputs, Output, Policy, ReminderTracker};
     let mut notification = Notification(None);
     let mut card_notification = Notification(None);
@@ -164,14 +162,14 @@ pub(super) fn notifications(
     let mut settings = Notifications::default();
     let mut tracker = ReminderTracker::new(Policy::default());
     let mut waiting = false;
-    let mut generation = manager.lock().unwrap().lock_generation();
-    let mut revision = runtime.lock().unwrap().revision;
+    let mut generation = lock(&manager)?.lock_generation();
+    let mut revision = lock(&runtime)?.revision;
     let mut next_scan = Instant::now();
     let mut connected = false;
     loop {
         let mut ended = false;
         let config = {
-            let mut r = runtime.lock().unwrap();
+            let mut r = lock(&runtime)?;
             if r.revision != revision {
                 revision = r.revision;
                 waiting = false;
@@ -204,7 +202,7 @@ pub(super) fn notifications(
             next_scan = Instant::now() + Duration::from_secs(1);
         }
         let (locked, current) = {
-            let m = manager.lock().unwrap();
+            let m = lock(&manager)?;
             (
                 m.is_locked() || generation != m.lock_generation(),
                 m.lock_generation(),
@@ -216,7 +214,7 @@ pub(super) fn notifications(
             waiting = false;
         }
         let card_waiting = {
-            let mut runtime = runtime.lock().unwrap();
+            let mut runtime = lock(&runtime)?;
             if locked {
                 runtime.relay = OpenPgpRelay::default();
             }

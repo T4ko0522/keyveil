@@ -1,4 +1,6 @@
 //! Public display-lease protocol. No secret input or execution command is accepted.
+#![cfg_attr(not(test), forbid(unsafe_code))]
+
 pub mod logind;
 pub mod selection;
 mod status;
@@ -332,23 +334,9 @@ pub struct Client {
 }
 impl Client {
     pub fn connect(path: &Path) -> io::Result<Self> {
-        use std::os::fd::AsRawFd;
         let stream = UnixStream::connect(path)?;
-        let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-        let mut size = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-        let status = unsafe {
-            libc::getsockopt(
-                stream.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                &mut cred as *mut _ as *mut _,
-                &mut size,
-            )
-        };
-        if status < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if cred.uid != unsafe { libc::geteuid() } {
+        let cred = rustix::net::sockopt::socket_peercred(&stream)?;
+        if cred.uid != rustix::process::geteuid() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         stream.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
@@ -387,77 +375,63 @@ fn allowed_waiting_file(path: &Path, uid: u32, owner: u32, mode: u32) -> bool {
 
 impl WaitingFile {
     pub fn watch(path: &Path) -> io::Result<Self> {
-        use std::os::{
-            fd::FromRawFd,
-            unix::{ffi::OsStrExt, fs::MetadataExt},
-        };
+        use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+        use std::os::unix::fs::MetadataExt;
         let meta = std::fs::symlink_metadata(path)?;
         if !meta.is_file()
-            || !allowed_waiting_file(path, unsafe { libc::geteuid() }, meta.uid(), meta.mode())
+            || !allowed_waiting_file(
+                path,
+                rustix::process::geteuid().as_raw(),
+                meta.uid(),
+                meta.mode(),
+            )
         {
             return Err(io::Error::other("unsafe waiting file"));
         }
-        let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
-        use std::os::fd::AsRawFd;
-        let wd = unsafe {
-            libc::inotify_add_watch(
-                fd.as_raw_fd(),
-                name.as_ptr(),
-                libc::IN_OPEN
-                    | libc::IN_CLOSE_WRITE
-                    | libc::IN_CLOSE_NOWRITE
-                    | libc::IN_DELETE_SELF
-                    | libc::IN_MOVE_SELF
-                    | libc::IN_DONT_FOLLOW,
-            )
-        };
-        if wd < 0 {
-            return Err(io::Error::last_os_error());
-        }
+        let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
+        inotify::add_watch(
+            &fd,
+            path,
+            WatchFlags::OPEN
+                | WatchFlags::CLOSE_WRITE
+                | WatchFlags::CLOSE_NOWRITE
+                | WatchFlags::DELETE_SELF
+                | WatchFlags::MOVE_SELF
+                | WatchFlags::DONT_FOLLOW,
+        )?;
         Ok(Self { fd })
     }
     /// Nonblocking drain. The caller must already know which operation owns this file.
     pub fn drain(&self) -> io::Result<Vec<TouchEvent>> {
-        use std::os::fd::AsRawFd;
-        let mut bytes = [0u8; 4096];
-        let n = unsafe { libc::read(self.fd.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len()) };
-        if n < 0 {
-            let e = io::Error::last_os_error();
-            return if e.kind() == io::ErrorKind::WouldBlock {
-                Ok(Vec::new())
-            } else {
-                Err(e)
-            };
-        }
-        let mut offset = 0;
+        use rustix::fs::inotify::{ReadFlags, Reader};
+        let mut bytes = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut reader = Reader::new(&self.fd, &mut bytes);
         let mut events = Vec::new();
-        while offset + std::mem::size_of::<libc::inotify_event>() <= n as usize {
-            let event = unsafe {
-                std::ptr::read_unaligned(bytes.as_ptr().add(offset).cast::<libc::inotify_event>())
+        loop {
+            let event = match reader.next() {
+                Ok(event) => event,
+                Err(rustix::io::Errno::AGAIN) => return Ok(events),
+                Err(error) => return Err(error.into()),
             };
-            if event.mask
-                & (libc::IN_Q_OVERFLOW
-                    | libc::IN_IGNORED
-                    | libc::IN_DELETE_SELF
-                    | libc::IN_MOVE_SELF)
-                != 0
-            {
+            let flags = event.events();
+            if flags.intersects(
+                ReadFlags::QUEUE_OVERFLOW
+                    | ReadFlags::IGNORED
+                    | ReadFlags::DELETE_SELF
+                    | ReadFlags::MOVE_SELF,
+            ) {
                 return Err(io::Error::other("waiting observation lost"));
             }
-            if event.mask & libc::IN_OPEN != 0 {
+            if flags.contains(ReadFlags::OPEN) {
                 events.push(TouchEvent::Waiting);
             }
-            if event.mask & (libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE) != 0 {
+            if flags.intersects(ReadFlags::CLOSE_WRITE | ReadFlags::CLOSE_NOWRITE) {
                 events.push(TouchEvent::Ended);
             }
-            offset += std::mem::size_of::<libc::inotify_event>() + event.len as usize;
+            if reader.is_buffer_empty() {
+                return Ok(events);
+            }
         }
-        Ok(events)
     }
 }
 #[cfg(test)]
@@ -474,6 +448,34 @@ mod tests {
         let custom = Path::new("/tmp/pam-u2f-authpending");
         assert!(!allowed_waiting_file(custom, 1000, 0, 0o644));
         assert!(allowed_waiting_file(custom, 1000, 1000, 0o600));
+    }
+    #[test]
+    fn waiting_file_reports_open_close_without_confirming_touch_and_rejects_loss() {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let fixture = Fixture(std::env::temp_dir().join(new_request_id().unwrap()));
+        std::fs::File::create_new(&fixture.0).unwrap();
+        let watch = WaitingFile::watch(&fixture.0).unwrap();
+        assert_eq!(watch.drain().unwrap(), []);
+        let file = std::fs::File::open(&fixture.0).unwrap();
+        assert_eq!(watch.drain().unwrap(), [TouchEvent::Waiting]);
+        drop(file);
+        assert_eq!(watch.drain().unwrap(), [TouchEvent::Ended]);
+        assert_eq!(watch.drain().unwrap(), []);
+        std::fs::remove_file(&fixture.0).unwrap();
+        assert!(watch.drain().is_err());
+    }
+    #[test]
+    fn waiting_file_does_not_follow_symlinks() {
+        let path = std::env::temp_dir().join(new_request_id().unwrap());
+        std::os::unix::fs::symlink("/dev/null", &path).unwrap();
+        let result = WaitingFile::watch(&path);
+        std::fs::remove_file(path).unwrap();
+        assert!(result.is_err());
     }
     fn request(id: &str, kind: Kind) -> Command {
         Command::Request {

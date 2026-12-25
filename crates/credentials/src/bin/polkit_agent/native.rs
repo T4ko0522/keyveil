@@ -61,10 +61,10 @@ unsafe extern "C" fn request(session: Ptr, prompt: *const c_char, _echo: i32, da
         move || stopped.load(Ordering::Acquire),
     );
     if let Some(answer) = answer.filter(|_| !state.stopped.load(Ordering::Acquire)) {
-        answer.expose_secret(|value| {
+        let sent = answer.expose_secret(|value| {
             if value.contains(['\n', '\r', '\0']) {
                 unsafe { (state.cancel)(session) };
-                return;
+                return false;
             }
             if let Ok(value) = CString::new(value) {
                 unsafe { (state.response)(session, value.as_ptr()) };
@@ -75,15 +75,21 @@ unsafe extern "C" fn request(session: Ptr, prompt: *const c_char, _echo: i32, da
                     }
                 }
                 std::sync::atomic::compiler_fence(Ordering::SeqCst);
+                true
             } else {
                 unsafe { (state.cancel)(session) };
+                false
             }
         });
+        drop(answer);
+        if sent && !state.stopped.load(Ordering::Acquire) {
+            state.ui.response_sent();
+        }
     } else {
         unsafe { (state.cancel)(session) };
     }
 }
-unsafe extern "C" fn notice(session: Ptr, text: *const c_char, data: Ptr) {
+unsafe extern "C" fn notice<const ACKNOWLEDGE: bool>(session: Ptr, text: *const c_char, data: Ptr) {
     let state = unsafe { &*data.cast::<Conversation>() };
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
     let stopped = state.stopped.clone();
@@ -94,6 +100,8 @@ unsafe extern "C" fn notice(session: Ptr, text: *const c_char, data: Ptr) {
     );
     if !accepted || state.stopped.load(Ordering::Acquire) {
         unsafe { (state.cancel)(session) };
+    } else if ACKNOWLEDGE {
+        state.ui.response_sent();
     }
 }
 unsafe extern "C" fn completed(_session: Ptr, authorized: i32, data: Ptr) {
@@ -175,7 +183,7 @@ pub fn authenticate(
         connect(
             session,
             c"show-info".as_ptr(),
-            notice as *const () as Ptr,
+            notice::<true> as *const () as Ptr,
             data,
             std::ptr::null_mut(),
             0,
@@ -183,7 +191,7 @@ pub fn authenticate(
         connect(
             session,
             c"show-error".as_ptr(),
-            notice as *const () as Ptr,
+            notice::<false> as *const () as Ptr,
             data,
             std::ptr::null_mut(),
             0,

@@ -4,6 +4,7 @@ pub mod preview;
 mod waiting;
 pub use waiting::Waiting;
 const SUCCESS_DURATION: f64 = 1.5;
+const PROBLEM_DURATION: f64 = 4.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
@@ -13,6 +14,7 @@ pub enum Scene {
     Confirm,
     Countdown,
     Running,
+    Acknowledged,
     Success,
     Error,
     Unknown,
@@ -123,6 +125,7 @@ pub enum CredentialOperation {
     Gpg,
     Ssh,
     SshSign,
+    Age,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -142,6 +145,8 @@ pub struct OverlayState {
     pub secret: rune::SecretInput,
     pub password_feedback: PasswordFeedback,
     pub report_password_cancellation: bool,
+    /// Keep the panel until the integration confirms it sent the answer.
+    pub await_delivery: bool,
     #[cfg(feature = "rune-ui")]
     answer: Option<CredentialAnswer>,
     pub scene: Scene,
@@ -176,7 +181,7 @@ pub struct OverlayState {
     #[cfg(feature = "rune-ui")]
     exit_started: Option<f64>,
     last_scene: Scene,
-    had_padlock: bool,
+    unlock_on_success: bool,
     pub details: String,
     pub directory: Option<String>,
     pub git: Option<GitContext>,
@@ -234,21 +239,23 @@ impl OverlayState {
         self.secret.clear_and_hide();
         self.pin_notice = None;
         self.keyboard.clear();
-        if let Some(operation) = self.operation
-            && self.scene == Scene::Secret
-        {
+        if self.await_delivery || (self.operation.is_some() && self.scene == Scene::Secret) {
             self.scene = Scene::Running;
             self.focused = false;
             self.details.clear();
             self.secret_label.clear();
             self.heading = Some(
-                match (operation, self.japanese) {
-                    (CredentialOperation::Gpg, true) => "GnuPG · 署名中",
-                    (CredentialOperation::Gpg, false) => "GnuPG · Signing",
-                    (CredentialOperation::Ssh, true) => "SSH · 接続中",
-                    (CredentialOperation::Ssh, false) => "SSH · Connecting",
-                    (CredentialOperation::SshSign, true) => "SSH · 署名中",
-                    (CredentialOperation::SshSign, false) => "SSH · Signing",
+                match (self.operation, self.japanese) {
+                    (None, true) => "送信中",
+                    (None, false) => "Sending",
+                    (Some(CredentialOperation::Gpg), true) => "GnuPG · 署名中",
+                    (Some(CredentialOperation::Gpg), false) => "GnuPG · Signing",
+                    (Some(CredentialOperation::Ssh), true) => "SSH · 接続中",
+                    (Some(CredentialOperation::Ssh), false) => "SSH · Connecting",
+                    (Some(CredentialOperation::SshSign), true) => "SSH · 署名中",
+                    (Some(CredentialOperation::SshSign), false) => "SSH · Signing",
+                    (Some(CredentialOperation::Age), true) => "age · 処理中",
+                    (Some(CredentialOperation::Age), false) => "age · Processing",
                 }
                 .into(),
             );
@@ -284,7 +291,7 @@ impl OverlayState {
         theme: Theme,
         japanese: bool,
     ) -> Self {
-        let mut state = Self::new(Scene::Success);
+        let mut state = Self::new(Scene::Running);
         state.theme = theme;
         state.japanese = japanese;
         state.operation = Some(operation);
@@ -292,7 +299,7 @@ impl OverlayState {
         state
     }
 
-    pub fn wait_for_signing_touch(&mut self) {
+    pub fn wait_for_touch(&mut self) {
         if self.closed || self.scene != Scene::Running {
             return;
         }
@@ -301,19 +308,34 @@ impl OverlayState {
             (Some(CredentialOperation::Gpg), false) => "OpenPGP · Touch may be required",
             (Some(CredentialOperation::SshSign), true) => "SSH · キーにタッチ",
             (Some(CredentialOperation::SshSign), false) => "SSH · Touch your security key",
+            (Some(CredentialOperation::Age), true) => "age · キーにタッチ",
+            (Some(CredentialOperation::Age), false) => "age · Touch your security key",
             _ => return,
         };
         self.scene = Scene::Touch;
         self.heading = Some(heading.into());
     }
 
+    /// The integration completed its part, independently of the caller's result.
+    pub fn acknowledge(&mut self, source: &str) {
+        if self.closed || !matches!(self.scene, Scene::Running | Scene::Touch) {
+            return;
+        }
+        self.scene = Scene::Acknowledged;
+        self.heading = Some(format!("{source} · {}", self.label()));
+    }
+
     pub fn finish_operation(&mut self) {
+        if self.closed {
+            return;
+        }
         let Some(operation) = self.operation else {
             return;
         };
-        self.scene = Scene::Success;
         self.heading = Some(
             match (operation, self.japanese) {
+                // Ending a card operation does not confirm that age decrypted the file.
+                (CredentialOperation::Age, _) => return self.acknowledge("age"),
                 (CredentialOperation::Gpg, true) => "GnuPG · 署名完了",
                 (CredentialOperation::Gpg, false) => "GnuPG · Signed",
                 (CredentialOperation::Ssh, true) => "SSH · 接続完了",
@@ -323,6 +345,7 @@ impl OverlayState {
             }
             .into(),
         );
+        self.scene = Scene::Success;
     }
 
     pub fn new(scene: Scene) -> Self {
@@ -335,6 +358,7 @@ impl OverlayState {
             secret: rune::SecretInput::empty(),
             password_feedback: PasswordFeedback::Masked,
             report_password_cancellation: false,
+            await_delivery: false,
             #[cfg(feature = "rune-ui")]
             answer: None,
             touch: Touch::Waiting,
@@ -368,7 +392,7 @@ impl OverlayState {
             #[cfg(feature = "rune-ui")]
             exit_started: None,
             last_scene: scene,
-            had_padlock: false,
+            unlock_on_success: false,
             details: String::new(),
             directory: None,
             git: None,
@@ -463,11 +487,26 @@ impl OverlayState {
             _ => (),
         }
     }
+    fn auto_close_after(&self) -> Option<f64> {
+        match self.scene {
+            Scene::Acknowledged => Some(1.),
+            Scene::Success => Some(SUCCESS_DURATION),
+            Scene::Unknown => Some(PROBLEM_DURATION),
+            // PIN lockouts and other credential errors require dismissal.
+            Scene::Error if !self.command.is_empty() => Some(PROBLEM_DURATION),
+            _ => None,
+        }
+    }
+    fn auto_close_due(&self) -> bool {
+        self.auto_close_after()
+            .is_some_and(|end| self.elapsed_seconds >= end)
+    }
     pub fn tick(&mut self, now: f64) {
         if self.sources.is_none()
-            && matches!(self.scene, Scene::Secret | Scene::Confirm | Scene::Agent)
+            && matches!(self.scene, Scene::Secret | Scene::Confirm)
+            && self.operation != Some(CredentialOperation::Ssh)
         {
-            self.had_padlock = true;
+            self.unlock_on_success = true;
         }
         if self.scene != self.last_scene {
             self.last_scene = self.scene;
@@ -487,16 +526,14 @@ impl OverlayState {
         if self.scene == Scene::Countdown && self.sources.is_none() {
             self.countdown = (3. - self.elapsed_seconds).ceil().max(0.) as u8;
         }
-        if self.scene == Scene::Success && self.elapsed_seconds >= SUCCESS_DURATION {
+        if self.auto_close_due() {
             self.event(Event::Close);
         }
     }
     pub fn label(&self) -> &'static str {
+        let completed = if self.japanese { "完了" } else { "Completed" };
         match (self.scene, self.japanese) {
-            (Scene::Touch, true) if self.touch == Touch::Confirmed => "タッチを確認",
-            (Scene::Touch, false) if self.touch == Touch::Confirmed => "Touch detected",
-            (Scene::Touch, true) if self.touch == Touch::WaitingFinished => "待機終了",
-            (Scene::Touch, false) if self.touch == Touch::WaitingFinished => "Waiting ended",
+            (Scene::Touch, _) if self.touch.shows_check() => completed,
             (Scene::Touch, true) => "キーにタッチ",
             (Scene::Touch, false) => "Touch your security key",
             (Scene::Agent, true) => "エージェント不明 · モデル不明",
@@ -509,8 +546,7 @@ impl OverlayState {
             (Scene::Countdown, false) => "Starting in",
             (Scene::Running, true) => "実行中",
             (Scene::Running, false) => "Running",
-            (Scene::Success, true) => "完了",
-            (Scene::Success, false) => "Completed",
+            (Scene::Acknowledged | Scene::Success, _) => completed,
             (Scene::Error, true) => "失敗",
             (Scene::Error, false) => "Failed",
             (Scene::Unknown, true) => "結果不明",

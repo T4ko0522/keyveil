@@ -16,7 +16,10 @@ pub fn run(source: askpass::Source) -> ExitCode {
         return ExitCode::FAILURE;
     };
     match askpass::respond(answer, &mut io::stdout().lock()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            ui.response_sent();
+            ExitCode::SUCCESS
+        }
         Err(_) => ExitCode::FAILURE,
     }
 }

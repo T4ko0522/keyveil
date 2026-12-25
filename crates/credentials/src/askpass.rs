@@ -14,6 +14,7 @@ pub trait Ui {
     fn input(&mut self, prompt: &str) -> Option<SecretString>;
     fn confirm(&mut self, prompt: &str) -> bool;
     fn notify(&mut self, prompt: &str);
+    fn response_sent(&mut self) {}
 }
 
 #[derive(Debug)]
@@ -34,10 +35,13 @@ pub fn run(
     match mode {
         None => {
             let secret = ui.input(prompt).ok_or(Error::Cancelled)?;
-            respond(secret, output)
+            respond(secret, output)?;
+            ui.response_sent();
+            Ok(())
         }
         Some("confirm") => {
             if ui.confirm(prompt) {
+                ui.response_sent();
                 Ok(())
             } else {
                 Err(Error::Cancelled)

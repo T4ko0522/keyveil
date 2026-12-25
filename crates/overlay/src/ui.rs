@@ -254,8 +254,11 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .font(rune::TextStyle::new(17., 500.)),
         )
         .on_press(|s: &mut OverlayState| s.cancel_credential());
-    let compact =
-        !s.expanded() || matches!(s.scene, Scene::Touch | Scene::Success | Scene::Running);
+    let compact = !s.expanded()
+        || matches!(
+            s.scene,
+            Scene::Touch | Scene::Acknowledged | Scene::Success | Scene::Running
+        );
     let width = if compact {
         (s.theme.width * 380. / Theme::DEFAULT_WIDTH).max(320.)
     } else if s.scene == Scene::Confirm {
@@ -273,7 +276,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     };
     let model_heading = s.sources.is_some() && s.heading.is_some();
     let leading = if let Some((harness, provider)) = &s.sources
-        && s.scene != Scene::Success
+        && !matches!(s.scene, Scene::Success | Scene::Error | Scene::Unknown)
     {
         brands::logos(harness, provider, body_font)
     } else {
@@ -881,7 +884,7 @@ pub fn command_visible(s: &OverlayState) -> bool {
 pub fn finished(s: &OverlayState) -> bool {
     s.closed
         && (!s.theme.animation
-            || (s.scene == Scene::Success && s.elapsed_seconds >= SUCCESS_DURATION)
+            || s.auto_close_due()
             || s.exit_started
                 .is_some_and(|start| s.last_tick - start >= EXIT))
 }
@@ -911,11 +914,9 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
     }
     if s.closed {
         // Closing during automatic dismissal must not restart the exit.
-        let start = if s.scene == Scene::Success && s.elapsed_seconds >= SUCCESS_EXIT {
-            s.last_tick - (s.elapsed_seconds - SUCCESS_EXIT)
-        } else {
-            now
-        };
+        let start = auto_exit(s)
+            .filter(|&exit| s.elapsed_seconds >= exit)
+            .map_or(now, |exit| s.last_tick - (s.elapsed_seconds - exit));
         s.exit_started.get_or_insert(start);
         s.last_tick = now;
         if !finished(s) {
@@ -935,20 +936,15 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
         s.last_tick = now;
     }
     s.tick(now);
-    let exiting =
-        s.theme.animation && s.scene == Scene::Success && s.elapsed_seconds >= SUCCESS_EXIT;
+    let exit = auto_exit(s);
+    let exiting = exit.is_some_and(|start| s.elapsed_seconds >= start);
     let clock = s.scene == Scene::Running || (s.scene == Scene::Countdown && s.sources.is_none());
     if !s.closed {
         if entering || touching || exiting || icon_animating(s) {
             tx.wake_after(std::time::Duration::ZERO);
         } else if clock {
             tx.wake_after(std::time::Duration::from_millis(100));
-        } else if s.scene == Scene::Success {
-            let wake = if s.theme.animation {
-                SUCCESS_EXIT
-            } else {
-                SUCCESS_DURATION
-            };
+        } else if let Some(wake) = exit {
             tx.wake_after(std::time::Duration::from_secs_f64(wake - s.elapsed_seconds));
         }
     }

@@ -7,8 +7,12 @@ struct Dialog {
     prompts: Vec<Prompt>,
     blocked: Vec<Attempts>,
     confirmations: Vec<String>,
+    sent: usize,
 }
 impl Ui for Dialog {
+    fn response_sent(&mut self) {
+        self.sent += 1;
+    }
     fn confirm(&mut self, prompt: Prompt) -> bool {
         self.confirmations.push(prompt.description);
         self.confirmations.len() == 1
@@ -20,6 +24,52 @@ impl Ui for Dialog {
         self.prompts.push(prompt);
         self.answers.pop()
     }
+}
+
+#[test]
+fn response_completion_follows_only_successful_input_or_confirmation_flush() {
+    use std::io::{self, Write};
+    struct Output {
+        flushes: usize,
+        fail_response: bool,
+    }
+    impl Write for Output {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushes += 1;
+            if self.fail_response && self.flushes == 2 {
+                Err(io::ErrorKind::BrokenPipe.into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    for command in ["GETPIN\n", "CONFIRM\n"] {
+        for fail in [false, true] {
+            let mut ui = Dialog::default();
+            ui.answers.push("dummy".into());
+            let mut output = Output {
+                flushes: 0,
+                fail_response: fail,
+            };
+            assert_eq!(
+                run(command.as_bytes(), &mut output, &mut ui, || None).is_ok(),
+                !fail
+            );
+            assert_eq!(ui.sent, usize::from(!fail));
+        }
+    }
+    let mut ui = Dialog::default();
+    run(
+        &b"OPTION grab\nGETPIN\nCONFIRM\nCONFIRM\nBYE\n"[..],
+        &mut Vec::new(),
+        &mut ui,
+        || None,
+    )
+    .unwrap();
+    assert_eq!(ui.sent, 1);
 }
 
 #[test]

@@ -98,6 +98,85 @@ impl Ui for Input {
 }
 
 #[test]
+fn response_completion_requires_a_flushed_answer_and_excludes_notifications() {
+    use std::{
+        cell::Cell,
+        io::{self, Write},
+        rc::Rc,
+    };
+    struct ResponseUi {
+        sent: usize,
+        answer: Option<&'static str>,
+        accepted: bool,
+    }
+    impl Ui for ResponseUi {
+        fn input(&mut self, _: &str) -> Option<SecretString> {
+            self.answer.map(Into::into)
+        }
+        fn confirm(&mut self, _: &str) -> bool {
+            self.accepted
+        }
+        fn notify(&mut self, _: &str) {}
+        fn response_sent(&mut self) {
+            self.sent += 1;
+        }
+    }
+    struct Output {
+        flushed: Rc<Cell<bool>>,
+        fail: bool,
+    }
+    impl Write for Output {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushed.set(true);
+            if self.fail {
+                Err(io::ErrorKind::BrokenPipe.into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    for fail in [false, true] {
+        let flushed = Rc::new(Cell::new(false));
+        let mut output = Output {
+            flushed: flushed.clone(),
+            fail,
+        };
+        let mut ui = ResponseUi {
+            sent: 0,
+            answer: Some("dummy"),
+            accepted: true,
+        };
+        let result = askpass::run(None, "", &mut ui, &mut output);
+        assert!(flushed.get());
+        assert_eq!(result.is_ok(), !fail);
+        assert_eq!(ui.sent, usize::from(!fail));
+    }
+    let mut ui = ResponseUi {
+        sent: 0,
+        answer: Some("dummy"),
+        accepted: true,
+    };
+    askpass::run(Some("none"), "", &mut ui, &mut Vec::new()).unwrap();
+    assert_eq!(ui.sent, 0);
+    askpass::run(Some("confirm"), "", &mut ui, &mut Vec::new()).unwrap();
+    assert_eq!(ui.sent, 1);
+    for answer in [None, Some("invalid\nanswer"), Some("invalid\0answer")] {
+        let mut ui = ResponseUi {
+            sent: 0,
+            answer,
+            accepted: false,
+        };
+        assert!(askpass::run(None, "", &mut ui, &mut Vec::new()).is_err());
+        assert_eq!(ui.sent, 0);
+        assert!(askpass::run(Some("confirm"), "", &mut ui, &mut Vec::new()).is_err());
+        assert_eq!(ui.sent, 0);
+    }
+}
+
+#[test]
 fn input_cannot_be_reused_by_another_invocation() {
     let mut ui = Input(Some(SecretInput::new("dummy").take_secret()));
     let mut output = Vec::new();

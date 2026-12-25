@@ -108,7 +108,13 @@ fn prompt(system: bool, watcher: &std::ffi::OsStr) -> io::Result<ExitCode> {
     });
     match answer {
         Some(PasswordAnswer::Secret(value)) => {
-            let _ = value.expose_secret(|value| request.reply(Some(value)));
+            let sent = value
+                .expose_secret(|value| request.reply(Some(value)))
+                .is_ok();
+            drop(value);
+            if sent {
+                ui.response_sent();
+            }
         }
         // A session unable to show the dialog must not cancel other sessions' requests.
         None if system => {}

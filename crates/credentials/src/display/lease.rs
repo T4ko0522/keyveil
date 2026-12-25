@@ -61,7 +61,7 @@ pub(super) fn agent<T>(
     )
 }
 
-fn fd_disconnected(fd: &impl AsFd) -> bool {
+pub(super) fn fd_disconnected(fd: &impl AsFd) -> bool {
     // Only observe errors and hangups. Never write a probe to the response.
     let mut fds = [PollFd::new(fd, PollFlags::empty())];
     !matches!(poll(&mut fds, Some(&Timespec::default())), Ok(0))

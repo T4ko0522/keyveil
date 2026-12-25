@@ -4,6 +4,7 @@ use rune::{Curve, Easing, Spring};
 pub(super) fn accent(s: &OverlayState) -> Color {
     Color::srgb(match s.scene {
         Scene::Touch if s.touch.shows_check() => 0x0a84ff,
+        Scene::Acknowledged => 0x0a84ff,
         Scene::Touch if s.touch == Touch::Unknown => 0xff9f0a,
         Scene::Touch => 0x64d2ff,
         Scene::Secret | Scene::Confirm | Scene::Agent => 0xbf5af2,
@@ -34,8 +35,12 @@ pub(super) fn control(button: El, animate: bool) -> El {
 
 pub(super) const ENTER: f64 = 0.34;
 pub(super) const EXIT: f64 = 0.22;
-pub(super) const SUCCESS_EXIT: f64 = SUCCESS_DURATION - EXIT;
 pub(super) const PANEL_SPRING: Spring = Spring::new(0.42, 0.12);
+
+pub(super) fn auto_exit(s: &OverlayState) -> Option<f64> {
+    s.auto_close_after()
+        .map(|end| if s.theme.animation { end - EXIT } else { end })
+}
 
 fn entry(time: f64) -> f32 {
     1. - (1. - (time / ENTER).clamp(0., 1.) as f32).powi(3)
@@ -49,8 +54,8 @@ pub(super) fn reveal(s: &OverlayState) -> f32 {
     let instant_entry = s.hyprland_secret && s.scene == Scene::Secret;
     let start = s.exit_started.unwrap_or(s.last_tick);
     let mut elapsed = s.last_tick - start;
-    if s.scene == Scene::Success {
-        elapsed = elapsed.max(s.elapsed_seconds - SUCCESS_EXIT);
+    if let Some(exit) = auto_exit(s) {
+        elapsed = elapsed.max(s.elapsed_seconds - exit);
     }
     let t = (elapsed / EXIT).clamp(0., 1.) as f32;
     let visible = if instant_entry { 1. } else { entry(start) };
@@ -118,7 +123,7 @@ const SETTLED: usize = 84;
 pub(super) fn icon_animating(s: &OverlayState) -> bool {
     s.theme.animation
         && s.scene == Scene::Success
-        && if s.had_padlock {
+        && if s.unlock_on_success {
             unlock_frame(s.elapsed_seconds, true) < OPEN
         } else {
             success_frame(s.elapsed_seconds, true) < SETTLED
@@ -175,7 +180,10 @@ fn success(frame: usize, color: Color) -> El {
 
 pub(super) fn status_icon(s: &OverlayState, color: Color, animate: bool) -> El {
     let (icon, color) = match s.scene {
-        Scene::Success if s.had_padlock => return unlock(unlock_frame(s.elapsed_seconds, animate)),
+        Scene::Acknowledged => return rune::icon(&CHECK, 24.).key("check").color(color),
+        Scene::Success if s.unlock_on_success => {
+            return unlock(unlock_frame(s.elapsed_seconds, animate));
+        }
         Scene::Success => return success(success_frame(s.elapsed_seconds, animate), color),
         Scene::Error => (&ERROR, color),
         Scene::Unknown => (&UNKNOWN, color),

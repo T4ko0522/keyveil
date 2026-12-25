@@ -14,7 +14,11 @@ use rune_edit::SecretString;
 use std::{
     os::unix::net::UnixStream,
     path::PathBuf,
-    sync::{Arc, atomic::Ordering, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -27,8 +31,33 @@ pub enum PasswordAnswer {
     Cancelled,
 }
 
-type Render =
-    fn(OverlayState, keyveil_core::Overlay, Arc<lease::LeaseSignals>) -> Option<CredentialAnswer>;
+type Render = fn(
+    OverlayState,
+    keyveil_core::Overlay,
+    Arc<lease::LeaseSignals>,
+    Option<Delivery>,
+) -> Option<CredentialAnswer>;
+
+struct Delivery {
+    source: String,
+    answer: mpsc::Sender<CredentialAnswer>,
+    sent: mpsc::Receiver<()>,
+}
+
+struct Receipt {
+    sent: mpsc::Sender<()>,
+    worker: thread::JoinHandle<()>,
+}
+
+impl Receipt {
+    fn finish(self, delivered: bool) {
+        if delivered {
+            let _ = self.sent.send(());
+        }
+        drop(self.sent);
+        let _ = self.worker.join();
+    }
+}
 
 pub struct SigningPanel {
     cancel: mpsc::Sender<()>,
@@ -57,9 +86,85 @@ pub struct RuneUi {
     theme: Theme,
     output: keyveil_core::Overlay,
     render: Render,
+    pending: Mutex<Option<Receipt>>,
+}
+
+impl Drop for RuneUi {
+    fn drop(&mut self) {
+        if let Some(receipt) = self.pending.get_mut().unwrap().take() {
+            receipt.finish(false);
+        }
+    }
 }
 
 impl RuneUi {
+    /// Only the caller that actually sent the answer may acknowledge it.
+    pub fn response_sent(&self) {
+        if let Some(receipt) = self.pending.lock().unwrap().take() {
+            receipt.finish(true);
+        }
+    }
+
+    fn prompt(
+        &self,
+        mut state: OverlayState,
+        source: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<CredentialAnswer> {
+        let mut pending = self.pending.lock().unwrap();
+        if let Some(previous) = pending.take() {
+            previous.finish(false);
+        }
+        if cancelled() {
+            return None;
+        }
+        state.await_delivery = true;
+        let (answer, replies) = mpsc::channel();
+        let (sent, delivered) = mpsc::channel();
+        let delivery = Delivery {
+            source: source.into(),
+            answer: answer.clone(),
+            sent: delivered,
+        };
+        let socket = self.socket.clone();
+        let render = self.render;
+        let output = self.output.clone();
+        let withdrawn = Arc::new(AtomicBool::new(false));
+        let stop = withdrawn.clone();
+        let worker = thread::spawn(move || {
+            let result = lease::agent(
+                &socket,
+                || stop.load(Ordering::Acquire),
+                |signals| render(state, output, signals, Some(delivery)),
+            );
+            // Explicit cancellation (systemd) is returned only after lease validation.
+            if let Some(value) = result {
+                let _ = answer.send(value);
+            }
+        });
+        let receipt = Receipt { sent, worker };
+        // The request validity check may borrow the caller's socket or session.
+        loop {
+            let reply = replies.recv_timeout(Duration::from_millis(15));
+            if cancelled() {
+                withdrawn.store(true, Ordering::Release);
+                receipt.finish(false);
+                return None;
+            }
+            match reply {
+                Ok(answer) => {
+                    *pending = Some(receipt);
+                    return Some(answer);
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    receipt.finish(false);
+                    return None;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => (),
+            }
+        }
+    }
+
     /// Display a touch explicitly requested by the calling integration.
     pub fn touch_notification(&self, source: &str, cancelled: impl Fn() -> bool + Send) {
         let mut state = self.prepare(Scene::Touch, source, Prompt::default());
@@ -69,7 +174,7 @@ impl RuneUi {
             format!("{source} · Touch your security key")
         });
         lease::notice(&self.socket, true, cancelled, |signals| {
-            (self.render)(state, self.output.clone(), signals);
+            (self.render)(state, self.output.clone(), signals, None);
         });
     }
 
@@ -86,7 +191,7 @@ impl RuneUi {
             });
             state.details = prompt.into();
             lease::notice(&self.socket, false, cancelled, |signals| {
-                (self.render)(state, self.output.clone(), signals);
+                (self.render)(state, self.output.clone(), signals, None);
             });
         }
     }
@@ -103,49 +208,79 @@ impl RuneUi {
             theme,
             output,
             render: launch,
+            pending: Mutex::default(),
         }
     }
+
     pub fn operation_completed(&self, operation: CredentialOperation) {
         let state = OverlayState::completed_operation(operation, self.theme.clone(), japanese());
         lease::notify(&self.socket, |revoked| {
-            (self.render)(state, self.output.clone(), revoked);
+            (self.render)(state, self.output.clone(), revoked, None);
         });
     }
 
-    pub(crate) fn signing_touch(&self, operation: CredentialOperation, stream: UnixStream) {
+    pub fn signing_touch(&self, operation: CredentialOperation, stream: UnixStream) {
         let mut state = OverlayState::new(Scene::Running);
         state.theme = self.theme.clone();
         state.japanese = japanese();
         state.operation = Some(operation);
-        state.wait_for_signing_touch();
+        state.wait_for_touch();
+        self.watch_touch(state, stream, None);
+    }
+
+    pub fn card_touch(&self, source: &str, stream: UnixStream) {
+        let mut state = self.prepare(Scene::Touch, source, Prompt::default());
+        state.heading = Some(format!("{source} · {}", state.label()));
+        self.watch_touch(state, stream, Some(source.to_owned()));
+    }
+
+    fn watch_touch(&self, mut state: OverlayState, stream: UnixStream, card: Option<String>) {
         // Hand the channel from the queue monitor to the panel exactly once.
+        let replay = matches!(
+            state.operation,
+            Some(CredentialOperation::Gpg | CredentialOperation::SshSign)
+        );
         let queued = std::sync::Mutex::new(Some((stream, None::<std::time::Instant>)));
         lease::notice(
             &self.socket,
             true,
             || {
                 let mut pending = queued.lock().unwrap();
-                let Some((stream, signed)) = pending.as_mut() else {
+                let Some((stream, completed)) = pending.as_mut() else {
                     return false;
                 };
-                if let Some(at) = signed {
+                if let Some(at) = completed {
                     return at.elapsed() >= Duration::from_secs(5);
                 }
-                match status(stream) {
-                    Status::Stopped => return true,
-                    Status::Signed => *signed = Some(std::time::Instant::now()),
-                    Status::Touch | Status::Waiting => {}
+                // The touch hint and completion can both arrive before the grant.
+                loop {
+                    match status(stream) {
+                        Status::Waiting => return false,
+                        Status::Touch => continue,
+                        Status::Completed if replay => {
+                            *completed = Some(std::time::Instant::now());
+                            return false;
+                        }
+                        Status::Stopped | Status::Completed => return true,
+                    }
                 }
-                false
             },
             |signals| {
-                let (stream, signed) = queued.lock().unwrap().take().unwrap();
-                if signed.is_some() {
+                let (stream, completed) = queued.lock().unwrap().take().unwrap();
+                if completed.is_some() {
                     state.finish_operation();
-                    (self.render)(state, self.output.clone(), signals);
+                    (self.render)(state, self.output.clone(), signals, None);
                 } else {
                     run_panel(state, self.output.clone(), move |handle, stopped| {
-                        wait_for_signature(handle, &signals, stopped, &stream, None, false);
+                        wait_for_operation(
+                            handle,
+                            &signals,
+                            stopped,
+                            &stream,
+                            None,
+                            false,
+                            card.as_deref(),
+                        );
                         None
                     });
                 }
@@ -214,6 +349,7 @@ impl RuneUi {
     ) -> (Option<SecretString>, SigningPanel) {
         let source = match operation {
             CredentialOperation::Gpg => "GnuPG",
+            CredentialOperation::Age => "age",
             CredentialOperation::Ssh | CredentialOperation::SshSign => "SSH",
         };
         let mut state = self.prepare(Scene::Secret, source, prompt);
@@ -233,6 +369,7 @@ impl RuneUi {
                         stream,
                         canceled,
                     }),
+                    None,
                 );
                 None::<()>
             });
@@ -242,12 +379,7 @@ impl RuneUi {
 
     fn show(&self, scene: Scene, source: &str, prompt: Prompt) -> Option<CredentialAnswer> {
         let state = self.prepare(scene, source, prompt);
-        lease::interact(
-            &self.socket,
-            Duration::from_secs(120),
-            std::io::stdout(),
-            |revoked| (self.render)(state, self.output.clone(), revoked),
-        )
+        self.prompt(state, source, || lease::fd_disconnected(&std::io::stdout()))
     }
 }
 
@@ -260,7 +392,7 @@ fn completion(state: &mut OverlayState, invalid: bool) -> DialogStatus {
     if invalid {
         state.event(keyveil_overlay::Event::Close);
         DialogStatus::Finished(None)
-    } else if state.operation.is_some()
+    } else if (state.operation.is_some() || state.await_delivery)
         && state.scene == Scene::Running
         && !state.closed
         && let Some(answer) = state.take_answer()
@@ -304,8 +436,9 @@ fn launch(
     state: OverlayState,
     output: keyveil_core::Overlay,
     revoked: Arc<lease::LeaseSignals>,
+    delivery: Option<Delivery>,
 ) -> Option<CredentialAnswer> {
-    launch_panel(state, output, revoked, None)
+    launch_panel(state, output, revoked, None, delivery)
 }
 
 fn launch_panel(
@@ -313,6 +446,7 @@ fn launch_panel(
     output: keyveil_core::Overlay,
     revoked: Arc<lease::LeaseSignals>,
     signing: Option<Signing>,
+    delivery: Option<Delivery>,
 ) -> Option<CredentialAnswer> {
     run_panel(state, output, move |handle, stopped| {
         let mut pending_touch = false;
@@ -321,7 +455,7 @@ fn launch_panel(
                 match status(&signing.stream) {
                     Status::Waiting => {}
                     Status::Touch => pending_touch = true,
-                    Status::Stopped | Status::Signed => {
+                    Status::Stopped | Status::Completed => {
                         let _ = snapshot.send(DialogStatus::Finished(None));
                         return;
                     }
@@ -337,20 +471,53 @@ fn launch_panel(
                 invalid
             });
         });
-        if let Some(signing) = signing {
+        if let Some(delivery) = delivery
+            && let Some(answer @ (CredentialAnswer::Secret(_) | CredentialAnswer::Confirmed)) =
+                answer
+        {
+            handle.release_keys();
+            if revoked.continue_notification() && delivery.answer.send(answer).is_ok() {
+                let mut sent = false;
+                monitor(&revoked.revoked, stopped, |snapshot| {
+                    let mut acknowledge = None;
+                    if !sent {
+                        match delivery.sent.try_recv() {
+                            Ok(()) => {
+                                sent = true;
+                                acknowledge = Some(delivery.source.clone());
+                            }
+                            Err(mpsc::TryRecvError::Empty) => (),
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                let _ = snapshot.send(DialogStatus::Finished(None));
+                                return;
+                            }
+                        }
+                    }
+                    handle.update_if(move |state, _| {
+                        if let Some(source) = &acknowledge {
+                            state.acknowledge(source);
+                        }
+                        let _ = snapshot.send(completion(state, false));
+                        acknowledge.is_some()
+                    });
+                });
+            }
+            None
+        } else if let Some(signing) = signing {
             handle.release_keys();
             if let Some(CredentialAnswer::Secret(pin)) = answer
                 && revoked.continue_notification()
                 && signing.reply.send(pin).is_ok()
             {
                 drop(signing.reply);
-                wait_for_signature(
+                wait_for_operation(
                     handle,
                     &revoked,
                     stopped,
                     &signing.stream,
                     Some(&signing.canceled),
                     pending_touch,
+                    None,
                 );
             }
             None
@@ -384,24 +551,26 @@ fn run_panel(
     answer
 }
 
-fn wait_for_signature(
+fn wait_for_operation(
     handle: &ui::Panel,
     signals: &lease::LeaseSignals,
     stopped: &mpsc::Receiver<()>,
     stream: &UnixStream,
     canceled: Option<&mpsc::Receiver<()>>,
     mut pending_touch: bool,
+    card: Option<&str>,
 ) {
     // A fast signature should still show Running without delaying the caller.
     let start = std::time::Instant::now();
-    let mut signed = false;
+    let mut completed = false;
+    let mut card = card.map(str::to_owned);
     monitor(&signals.revoked, stopped, |snapshot| {
         let mut touch = std::mem::take(&mut pending_touch);
-        if !signed {
+        if !completed {
             match status(stream) {
                 Status::Waiting => {}
                 Status::Touch => touch = true,
-                Status::Signed => signed = true,
+                Status::Completed => completed = true,
                 Status::Stopped => {
                     let _ = snapshot.send(DialogStatus::Finished(None));
                     return;
@@ -412,15 +581,20 @@ fn wait_for_signature(
             let _ = snapshot.send(DialogStatus::Finished(None));
             return;
         }
-        let ready = signed && start.elapsed() >= Duration::from_millis(300);
+        let ready = completed && start.elapsed() >= Duration::from_millis(300);
+        let source = if ready { card.take() } else { None };
         handle.update_if(move |state, _| {
             if touch {
-                state.wait_for_signing_touch();
+                state.wait_for_touch();
             }
             let show =
                 ready && matches!(state.scene, Scene::Running | Scene::Touch) && !state.closed;
             if show {
-                state.finish_operation();
+                if let Some(source) = source {
+                    state.acknowledge(&source);
+                } else {
+                    state.finish_operation();
+                }
             }
             let _ = snapshot.send(completion(state, false));
             show || touch
@@ -437,12 +611,10 @@ impl RuneUi {
         cancelled: impl Fn() -> bool + Send,
     ) -> Option<CredentialAnswer> {
         let state = self.prepare(scene, source, prompt);
-        lease::agent(&self.socket, cancelled, |signals| {
-            (self.render)(state, self.output.clone(), signals)
-        })
+        self.prompt(state, source, cancelled)
     }
 
-    /// The caller checks request validity until the display lease is returned.
+    /// Check request validity until the answer is handed to the caller.
     pub fn agent_input(
         &self,
         source: &str,
@@ -480,9 +652,7 @@ impl RuneUi {
         state
             .secret
             .set_revealed(feedback == PasswordFeedback::Echo);
-        match lease::agent(&self.socket, cancelled, |signals| {
-            (self.render)(state, self.output.clone(), signals)
-        })? {
+        match self.prompt(state, source, cancelled)? {
             CredentialAnswer::Secret(value) => Some(PasswordAnswer::Secret(value)),
             CredentialAnswer::Cancelled => Some(PasswordAnswer::Cancelled),
             _ => None,
@@ -515,6 +685,9 @@ impl RuneUi {
 }
 
 impl askpass::Ui for RuneUi {
+    fn response_sent(&mut self) {
+        RuneUi::response_sent(self);
+    }
     fn input(&mut self, prompt: &str) -> Option<SecretString> {
         self.askpass_input(askpass::Source::Ssh, prompt)
     }
@@ -536,6 +709,9 @@ fn askpass_prompt(prompt: &str) -> Prompt {
 }
 
 impl pinentry::Ui for RuneUi {
+    fn response_sent(&mut self) {
+        RuneUi::response_sent(self);
+    }
     fn input(&mut self, prompt: Prompt) -> Option<SecretString> {
         match self.show(Scene::Secret, "GnuPG", prompt)? {
             CredentialAnswer::Secret(value) => Some(value),

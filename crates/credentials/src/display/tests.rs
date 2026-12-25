@@ -51,6 +51,49 @@ fn queued_interaction() -> (tempfile::TempDir, thread::JoinHandle<()>) {
 }
 
 #[test]
+fn standalone_askpass_holds_the_panel_until_the_answer_is_written() {
+    let (dir, server) = peer(|mut p| {
+        let Command::Request { id, .. } = command(&mut p) else {
+            panic!()
+        };
+        reply(&mut p, Event::Granted { id: id.clone() });
+        let mut transferred = false;
+        loop {
+            match command(&mut p) {
+                Command::ContinueNotification { id: owner } if owner == id => {
+                    assert!(!transferred);
+                    transferred = true;
+                }
+                Command::Poll => (),
+                Command::Release { id: owner } if owner == id && transferred => break,
+                _ => panic!(),
+            }
+            reply(&mut p, Event::Granted { id: id.clone() });
+        }
+        reply(&mut p, Event::Idle);
+    });
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |mut state, _, signals, delivery| {
+        let delivery = delivery.unwrap();
+        state.secret.insert("example");
+        state.submit_credential();
+        assert_eq!(state.scene, Scene::Running);
+        assert!(signals.continue_notification());
+        delivery.answer.send(state.take_answer().unwrap()).unwrap();
+        delivery.sent.recv_timeout(Duration::from_secs(3)).unwrap();
+        None
+    };
+    let mut output = Vec::new();
+    askpass::run(None, "Password", &mut ui, &mut output).unwrap();
+    assert_eq!(output, b"example\n");
+    server.join().unwrap();
+}
+
+#[test]
 fn queued_input_waits_for_grant_and_finishes_on_the_same_connection() {
     let (dir, server) = queued_interaction();
     let mut ui = RuneUi::new(
@@ -58,7 +101,7 @@ fn queued_input_waits_for_grant_and_finishes_on_the_same_connection() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |mut state, _, _| {
+    ui.render = |mut state, _, _, _| {
         assert_eq!(state.scene, Scene::Secret);
         assert_eq!(state.details, "SSH passphrase");
         state.secret.insert("dummy");
@@ -85,7 +128,7 @@ fn wrong_grant_or_revoked_queue_never_opens_a_dialog() {
             Theme::default(),
             Default::default(),
         );
-        ui.render = |_, _, _| panic!("unleased dialog");
+        ui.render = |_, _, _, _| panic!("unleased dialog");
         assert!(!askpass::Ui::confirm(&mut ui, "confirm"));
         server.join().unwrap();
     }
@@ -99,7 +142,7 @@ fn pinentry_shows_the_attempt_notice_outside_the_description() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |mut state, _, _| {
+    ui.render = |mut state, _, _, _| {
         assert_eq!(state.scene, Scene::Secret);
         assert_eq!(state.secret_label, "PIN");
         assert_eq!(state.details, "Try again\nPlease unlock the card");
@@ -142,7 +185,7 @@ fn disconnect_and_lock_discard_pending_pin() {
             Theme::default(),
             Default::default(),
         );
-        ui.render = |state, _, revoked| {
+        ui.render = |state, _, revoked, _| {
             assert_eq!(state.scene, Scene::Secret);
             assert_eq!(state.details, "Sign");
             assert_eq!(state.secret_label, "PIN");
@@ -187,7 +230,7 @@ fn loss_during_window_teardown_cannot_authorize_confirmation() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |state, _, _| {
+    ui.render = |state, _, _, _| {
         assert_eq!(state.scene, Scene::Confirm);
         Some(CredentialAnswer::Confirmed)
     };
@@ -247,7 +290,7 @@ fn pinentry_returns_the_secret_after_a_slow_frame_instead_of_canceling_getpin() 
         Theme::default(),
         Default::default(),
     );
-    ui.render = |mut state, _, revoked| {
+    ui.render = |mut state, _, revoked, _| {
         let (_shutdown, stopped) = mpsc::channel();
         state.theme.animation = false;
         let mut first = true;
@@ -325,7 +368,7 @@ fn signature_completion_auto_dismisses_without_secrets() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |mut state, _, _| {
+    ui.render = |mut state, _, _, _| {
         assert_eq!(state.scene, Scene::Success);
         assert!(state.heading.as_deref().unwrap().starts_with("GnuPG"));
         assert!(state.details.is_empty() && state.secret.is_empty());
@@ -474,7 +517,7 @@ fn desktop_askpass_identifies_the_caller_and_returns_only_the_answer() {
             Theme::default(),
             Default::default(),
         );
-        ui.render = |mut state, _, _| {
+        ui.render = |mut state, _, _, _| {
             assert_eq!(state.scene, Scene::Secret);
             let heading = state.heading.as_deref().unwrap();
             match state.details.as_str() {
@@ -516,7 +559,7 @@ fn agent_cancellation_during_finish_discards_the_answer() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |state, _, _| {
+    ui.render = |state, _, _, _| {
         assert!(state.heading.unwrap().starts_with("systemd · "));
         assert_eq!(state.details, "Unlock");
         Some(CredentialAnswer::Secret("discard".into()))
@@ -545,7 +588,7 @@ fn agent_disconnection_while_queued_prevents_display() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |_, _, _| panic!("request was withdrawn");
+    ui.render = |_, _, _, _| panic!("request was withdrawn");
     assert!(!ui.agent_confirm("Polkit", "Authorize", move || !matches!(
         cancelled.try_recv(),
         Err(mpsc::TryRecvError::Empty)
@@ -573,7 +616,7 @@ fn shared_agent_cancellation_prevents_confirmation() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |_, _, signals| {
+    ui.render = |_, _, signals, _| {
         let start = std::time::Instant::now();
         while !signals.revoked.load(Ordering::Acquire) {
             assert!(start.elapsed() < Duration::from_secs(3));
@@ -616,7 +659,7 @@ fn plugin_touch_uses_its_source_and_ends_when_cancelled() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |state, _, signals| {
+    ui.render = |state, _, signals, _| {
         assert_eq!(state.scene, Scene::Touch);
         assert_eq!(
             state.heading.as_deref(),
@@ -666,7 +709,7 @@ fn ssh_touch_is_a_notification_without_key_context_or_answer() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |state, _, _| {
+    ui.render = |state, _, _, _| {
         assert_eq!(state.scene, Scene::Touch);
         assert!(state.heading.unwrap().starts_with("SSH · "));
         assert!(state.details.is_empty());
@@ -702,7 +745,7 @@ fn ended_ssh_notification_is_discarded_while_queued() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |_, _, _| panic!("ended touch must not be replayed");
+    ui.render = |_, _, _, _| panic!("ended touch must not be replayed");
     ui.ssh_notification(
         "Confirm user presence for key ED25519-SK SHA256:dummy",
         || ended.load(Ordering::Acquire),
@@ -736,7 +779,7 @@ fn other_ssh_notifications_do_not_claim_a_touch() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |state, _, _| {
+    ui.render = |state, _, _, _| {
         assert_ne!(state.scene, Scene::Touch);
         assert_eq!(state.details, "Information");
         None
@@ -758,7 +801,7 @@ fn password_feedback_reaches_the_dialog_without_changing_secret_ownership() {
             Theme::default(),
             Default::default(),
         );
-        ui.render = |mut state, _, _| {
+        ui.render = |mut state, _, _, _| {
             assert_eq!(
                 state.secret.is_revealed(),
                 state.password_feedback == PasswordFeedback::Echo
@@ -808,12 +851,12 @@ fn password_dialog_distinguishes_user_cancellation_from_revocation() {
             Default::default(),
         );
         ui.render = if user_cancel {
-            |mut state, _, _| {
+            |mut state, _, _, _| {
                 state.cancel_credential();
                 state.take_answer()
             }
         } else {
-            |mut state, _, _| {
+            |mut state, _, _, _| {
                 state.event(keyveil_overlay::Event::Close);
                 state.take_answer()
             }
@@ -837,7 +880,7 @@ fn agent_pin_stops_before_the_last_attempt_and_never_returns_a_secret() {
             Theme::default(),
             Default::default(),
         );
-        ui.render = |state, _, _| {
+        ui.render = |state, _, _, _| {
             assert_eq!(state.scene, Scene::Error);
             assert!(state.heading.unwrap().starts_with("PIV · "));
             Some(CredentialAnswer::Secret("discard".into()))
@@ -880,6 +923,38 @@ fn failed_signing_drops_queued_touch_before_a_grant() {
 }
 
 #[test]
+fn card_completion_while_queued_is_not_replayed() {
+    for age in [true, false] {
+        let (mut card, stream) = UnixStream::pair().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let (dir, server) = peer(move |mut p| {
+            assert!(matches!(
+                command(&mut p),
+                Command::Request {
+                    kind: Kind::Touch,
+                    ..
+                }
+            ));
+            card.write_all(if age { b"TS" } else { b"S" }).unwrap();
+            reply(&mut p, Event::Queued);
+            assert!(read_frame(&mut p).is_err());
+        });
+        let mut ui = RuneUi::new(
+            dir.path().join("daemon.sock"),
+            Theme::default(),
+            Default::default(),
+        );
+        ui.render = |_, _, _, _| panic!("stale touch");
+        if age {
+            ui.signing_touch(CredentialOperation::Age, stream);
+        } else {
+            ui.card_touch("pkcs11-tool", stream);
+        }
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn queued_signing_keeps_success_after_the_signer_exits() {
     let (mut signer, panel) = UnixStream::pair().unwrap();
     panel.set_nonblocking(true).unwrap();
@@ -911,7 +986,7 @@ fn queued_signing_keeps_success_after_the_signer_exits() {
         Theme::default(),
         Default::default(),
     );
-    ui.render = |state, _, _| {
+    ui.render = |state, _, _, _| {
         assert_eq!(state.scene, Scene::Success);
         assert_eq!(state.operation, Some(CredentialOperation::Gpg));
         None

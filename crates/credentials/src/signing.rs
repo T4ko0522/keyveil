@@ -120,7 +120,7 @@ impl Listener {
 pub(crate) enum Status {
     Waiting,
     Touch,
-    Signed,
+    Completed,
     Stopped,
 }
 
@@ -129,7 +129,7 @@ pub(crate) fn status(mut stream: &UnixStream) -> Status {
     let mut byte = [0];
     match stream.read(&mut byte) {
         Ok(1) if byte == *b"T" => Status::Touch,
-        Ok(1) if byte == *b"S" => Status::Signed,
+        Ok(1) if byte == *b"S" => Status::Completed,
         Err(e)
             if matches!(
                 e.kind(),
@@ -152,7 +152,7 @@ mod tests {
         for (message, expected) in [
             (b"".as_slice(), Status::Stopped),
             (b"X", Status::Stopped),
-            (b"S", Status::Signed),
+            (b"S", Status::Completed),
         ] {
             let (mut sender, receiver) = UnixStream::pair().unwrap();
             receiver.set_nonblocking(true).unwrap();
@@ -181,7 +181,7 @@ fn touch_and_result_share_the_signing_channel() {
         assert_eq!(
             status(&reader),
             if success {
-                Status::Signed
+                Status::Completed
             } else {
                 Status::Stopped
             }

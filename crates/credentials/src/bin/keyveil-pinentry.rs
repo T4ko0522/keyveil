@@ -22,6 +22,11 @@ impl Session {
     }
 }
 impl Ui for Session {
+    fn response_sent(&mut self) {
+        if self.panel.is_none() {
+            self.ui.response_sent();
+        }
+    }
     fn input(&mut self, prompt: Prompt) -> Option<SecretString> {
         if let Some(stream) = self.listener.take().and_then(Listener::accept) {
             // gpg-agent waits for its direct child to exit before signing. The child

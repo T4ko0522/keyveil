@@ -169,9 +169,52 @@ fn clock_counts_down_tracks_runtime_and_closes_confirmed_success() {
     assert!(!success.closed);
     success.tick(1.5);
     assert!(success.closed);
-    let mut unknown = OverlayState::new(Scene::Unknown);
-    unknown.tick(100.);
-    assert!(!unknown.closed);
+    let mut pin_warning = OverlayState::new(Scene::Error);
+    pin_warning.tick(100.);
+    assert!(!pin_warning.closed);
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn agent_results_replace_logos_and_close_from_the_time_of_the_result() {
+    for (scene, icon, duration) in [
+        (Scene::Success, "SUCCESS", 1.5),
+        (Scene::Error, "ERROR", 4.),
+        (Scene::Unknown, "UNKNOWN", 4.),
+    ] {
+        for animation in [true, false] {
+            let mut s = OverlayState::new(Scene::Running);
+            s.theme.animation = animation;
+            s.command = "sudo example".into();
+            s.sources = Some(("codex".into(), "openai".into()));
+            s.heading = Some("Model".into());
+            let mut tx = rune::Tx::default();
+            ui::poll(&mut s, 60., &mut tx);
+            s.scene = scene;
+            ui::poll(&mut s, 60., &mut tx);
+            let mut tx = rune::Tx::default();
+            ui::poll(&mut s, 61., &mut tx);
+            let delay = duration - 1. - if animation { 0.22 } else { 0. };
+            assert!(
+                tx.wakes
+                    .contains(&std::time::Duration::from_secs_f64(delay)),
+                "{scene:?}"
+            );
+            ui::poll(&mut s, 60. + duration - 0.01, &mut tx);
+            assert!(!s.closed);
+            ui::poll(&mut s, 60. + duration, &mut tx);
+            assert!(ui::finished(&s));
+        }
+        let mut s = OverlayState::new(scene);
+        s.theme.animation = false;
+        s.sources = Some(("codex".into(), "openai".into()));
+        s.heading = Some("Model".into());
+        s.command = "sudo example".into();
+        let mut rt = rune::Runtime::new(s, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(rt.find(icon).is_some(), "{scene:?}");
+        assert!(rt.find("agent-model").is_some());
+    }
 }
 #[test]
 fn confirmed_touch_crossfades_on_consecutive_frames() {
@@ -253,11 +296,13 @@ fn long_heading_preserves_close_button_in_viewport() {
 fn confirmed_touch_no_longer_prompts_for_another_touch() {
     let mut state = OverlayState::new(Scene::Touch);
     state.event(Event::TouchConfirmed);
-    assert_eq!(state.label(), "タッチを確認");
+    assert_eq!(state.touch, Touch::Confirmed);
+    assert_eq!(state.label(), "完了");
     state.japanese = false;
-    assert_eq!(state.label(), "Touch detected");
+    assert_eq!(state.label(), "Completed");
     state.event(Event::WaitEnded);
-    assert_eq!(state.label(), "Touch detected");
+    assert_eq!(state.touch, Touch::Confirmed);
+    assert_eq!(state.label(), "Completed");
 }
 
 #[cfg(feature = "rune-ui")]
@@ -763,6 +808,7 @@ fn agent_failure_keeps_model_and_shows_status_in_both_layouts() {
             rt.state.collapsed = collapsed;
             rt.invalidate();
             rt.frame(1. / 60.);
+            assert!(rt.find("ERROR").is_some());
             let elements = rt.elements();
             let model = elements
                 .iter()
@@ -927,10 +973,10 @@ fn ssh_waits_for_authentication_before_announcing_connection() {
 fn pam_waiting_end_is_not_a_touch_confirmation() {
     let mut s = OverlayState::new(Scene::Touch);
     s.event(Event::WaitingFinished);
-    assert_ne!(s.touch, Touch::Confirmed);
-    assert_eq!(s.label(), "待機終了");
+    assert_eq!(s.touch, Touch::WaitingFinished);
+    assert_eq!(s.label(), "完了");
     s.japanese = false;
-    assert_eq!(s.label(), "Waiting ended");
+    assert_eq!(s.label(), "Completed");
     s.tick(0.32);
     assert_eq!(s.touch_progress, 1.);
 }

@@ -19,6 +19,7 @@ pub trait Ui {
     fn confirm(&mut self, prompt: Prompt) -> bool;
     fn blocked(&mut self, prompt: Prompt);
     fn input(&mut self, prompt: Prompt) -> Option<SecretString>;
+    fn response_sent(&mut self) {}
 }
 
 const CANCELED: &str = "ERR 83886179 canceled";
@@ -46,6 +47,7 @@ pub fn run<'a>(
         }
         let (cmd, arg) = line.split_once(' ').unwrap_or((line, ""));
         let mut status = "OK";
+        let mut answered = false;
         match cmd {
             "OPTION"
                 if matches!(arg, "no-grab" | "grab")
@@ -74,6 +76,8 @@ pub fn run<'a>(
                 prompt.error.clear();
                 if !ui.confirm(current) {
                     status = CANCELED;
+                } else {
+                    answered = true;
                 }
             }
             "GETPIN" if arg.is_empty() => {
@@ -89,6 +93,7 @@ pub fn run<'a>(
                     status = CANCELED;
                 } else if let Some(secret) = ui.input(current) {
                     send(out, secret)?;
+                    answered = true;
                 } else {
                     status = CANCELED;
                 }
@@ -101,6 +106,9 @@ pub fn run<'a>(
         }
         writeln!(out, "{status}")?;
         out.flush()?;
+        if answered {
+            ui.response_sent();
+        }
     }
 }
 

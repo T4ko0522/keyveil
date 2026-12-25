@@ -206,21 +206,105 @@ fn eye_clicks_toggle_the_mask_and_keep_input_focus() {
 }
 
 #[test]
-fn signing_keeps_the_panel_mapped_from_submission_through_success() {
-    use keyveil_overlay::CredentialOperation::*;
-    for (operation, running, done) in [
-        (Gpg, "GnuPG · 署名中", "GnuPG · 署名完了"),
-        (Ssh, "SSH · 接続中", "SSH · 接続完了"),
-        (SshSign, "SSH · 署名中", "SSH · 署名完了"),
-    ] {
-        assert_operation_unlocks(operation, running, done);
+fn sending_an_answer_waits_for_delivery_before_showing_blue() {
+    for scene in [Scene::Secret, Scene::Confirm] {
+        let mut rt = runtime(scene);
+        rt.state.await_delivery = true;
+        rt.state.secret.insert("sample");
+        rt.state.details = "Prompt".into();
+        rt.poll = Some(ui::poll);
+        rt.frame(0.);
+        rt.state.submit_credential();
+        assert!(rt.state.take_answer().is_some());
+        assert!(rt.state.secret.is_empty() && rt.state.details.is_empty());
+        assert_eq!(rt.state.scene, Scene::Running);
+        rt.frame(0.1);
+        assert!(rt.find("check").is_none());
+        rt.state.acknowledge("Git");
+        rt.frame(0.1);
+        assert_eq!(rt.state.scene, Scene::Acknowledged);
+        assert_eq!(rt.state.heading.as_deref(), Some("Git · 完了"));
+        assert!(rt.find("check").is_some());
+        assert!(rt.find("unlock").is_none());
+        rt.frame(1.2);
+        assert!(ui::finished(&rt.state));
     }
 }
 
-fn assert_operation_unlocks(
+#[test]
+fn a_late_card_completion_cannot_reopen_a_dismissed_panel() {
+    let mut state = OverlayState::new(Scene::Touch);
+    state.operation = Some(keyveil_overlay::CredentialOperation::Age);
+    state.event(Event::Close);
+    state.finish_operation();
+    assert!(state.closed);
+    assert_eq!(state.scene, Scene::Touch);
+}
+
+#[test]
+fn age_acknowledges_only_the_completed_card_operation_on_the_pin_panel() {
+    for (ja, processing, waiting) in [
+        (true, "age · 処理中", "age · キーにタッチ"),
+        (false, "age · Processing", "age · Touch your security key"),
+    ] {
+        let mut rt = runtime(Scene::Secret);
+        rt.state.japanese = ja;
+        rt.state.operation = Some(keyveil_overlay::CredentialOperation::Age);
+        rt.state.secret.insert("dummy!");
+        rt.poll = Some(ui::poll);
+        rt.frame(0.);
+        rt.state.submit_credential();
+        assert!(matches!(
+            rt.state.take_answer(),
+            Some(CredentialAnswer::Secret(_))
+        ));
+        assert!(rt.state.secret.is_empty());
+        assert!(!rt.state.closed);
+        assert_eq!(rt.state.heading.as_deref(), Some(processing));
+        rt.state.wait_for_touch();
+        rt.invalidate();
+        rt.frame(0.1);
+        assert_eq!(rt.state.heading.as_deref(), Some(waiting));
+        assert!(rt.find("fingerprint").is_some());
+        assert!(rt.find("secret").is_none());
+        assert!(!rt.state.closed);
+        rt.state.finish_operation();
+        rt.invalidate();
+        rt.frame(0.02);
+        assert!(!rt.state.closed);
+        assert_ne!(rt.state.scene, Scene::Success);
+        assert_eq!(
+            rt.state.heading.as_deref(),
+            Some(if ja {
+                "age · 完了"
+            } else {
+                "age · Completed"
+            })
+        );
+        assert!(rt.find("check").is_some());
+        assert!(rt.find("unlock").is_none() && rt.find("SUCCESS").is_none());
+        rt.frame(1.2);
+        assert!(ui::finished(&rt.state));
+    }
+}
+
+#[test]
+fn connection_checks_and_signatures_unlock_on_the_same_input_panel() {
+    use keyveil_overlay::CredentialOperation::*;
+    for (operation, running, done, icon) in [
+        (Gpg, "GnuPG · 署名中", "GnuPG · 署名完了", "unlock"),
+        (Ssh, "SSH · 接続中", "SSH · 接続完了", "SUCCESS"),
+        (SshSign, "SSH · 署名中", "SSH · 署名完了", "unlock"),
+    ] {
+        assert_operation_result(operation, running, done, icon);
+    }
+}
+
+fn assert_operation_result(
     operation: keyveil_overlay::CredentialOperation,
     running: &str,
     done: &str,
+    icon: &str,
 ) {
     let mut rt = runtime(Scene::Secret);
     rt.state.theme.animation = true;
@@ -258,7 +342,7 @@ fn assert_operation_unlocks(
     }
     assert_eq!(rt.state.scene, Scene::Success);
     assert_eq!(rt.state.heading.as_deref(), Some(done));
-    assert!(rt.find("unlock").is_some());
+    assert!(rt.find(icon).is_some(), "{operation:?} should show {icon}");
     for _ in 0..65 {
         rt.frame(1. / 60.);
     }
@@ -327,7 +411,7 @@ fn signing_touch_keeps_the_capsule_and_the_original_success_icon() {
                 rt.state.submit_credential();
                 drop(rt.state.take_answer());
             }
-            rt.state.wait_for_signing_touch();
+            rt.state.wait_for_touch();
             for _ in 0..45 {
                 rt.frame(1. / 60.);
             }

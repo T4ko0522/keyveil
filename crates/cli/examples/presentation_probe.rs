@@ -3,6 +3,8 @@ use keyveil_agent::{DirectChild, Invocation, LaunchGate};
 use keyveil_overlay::{Event, OverlayState, Scene, ui};
 use std::{
     env,
+    os::unix::fs::{FileTypeExt, PermissionsExt},
+    path::Path,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -19,14 +21,8 @@ fn main() -> Result<(), String> {
     }
     let root = env::current_dir().unwrap();
     let socket = env::var_os("WAYLAND_DISPLAY").unwrap();
-    assert!(
-        std::path::Path::new(&socket).parent() == Some(&root)
-            && root
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("keyveil-wayland-")
-    );
+    let runtime = env::var_os("XDG_RUNTIME_DIR").unwrap();
+    assert!(isolated(&root, Path::new(&runtime), Path::new(&socket)));
     let exe = env::current_exe().unwrap();
     let invocation = Invocation::parse(
         &["--impact", "test", "--", exe.to_str().unwrap(), "--marker"].map(String::from),
@@ -127,4 +123,52 @@ fn main() -> Result<(), String> {
     completed
         .try_recv()
         .map_err(|_| "probe incomplete".to_string())
+}
+
+fn isolated(root: &Path, runtime: &Path, socket: &Path) -> bool {
+    let fixture_name = root.file_name().and_then(|name| name.to_str());
+    let fixture_pid = fixture_name.and_then(|name| name.strip_prefix("kv-w-"));
+    root == runtime
+        && fixture_pid.is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|c| c.is_ascii_digit()))
+        && root
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o777 == 0o700)
+        && socket.parent() == Some(root)
+        && socket
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("wayland-"))
+        && socket
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_socket())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        os::unix::{fs::PermissionsExt, net::UnixListener},
+        path::Path,
+    };
+
+    #[test]
+    fn accepts_fixture_socket_and_rejects_other_paths() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("kv-w-123");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = root.join("wayland-1");
+        let _listener = UnixListener::bind(&socket).unwrap();
+        assert!(isolated(&root, &root, &socket));
+        assert!(!isolated(&root, parent.path(), &socket));
+        assert!(!isolated(&root, &root, Path::new("/tmp/wayland-1")));
+        let regular = root.join("wayland-2");
+        std::fs::write(&regular, "").unwrap();
+        assert!(!isolated(&root, &root, &regular));
+        let link = root.join("wayland-3");
+        std::os::unix::fs::symlink(&socket, &link).unwrap();
+        assert!(!isolated(&root, &root, &link));
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!isolated(&root, &root, &socket));
+    }
 }

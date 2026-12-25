@@ -1,5 +1,7 @@
 # Phase 2　Rune UI
 
+[隔離 Sway の起動失敗 #48](https://github.com/T4ko0522/keyveil/issues/48) を修正。[P04 の試験](../poc/p04-presentation/implementation.md#隔離した-sway-での起動許可)で古い許可の失効と検証用プロセスの単一起動を確認した。
+
 [コード周辺の余白 #54](https://github.com/T4ko0522/keyveil/issues/54) を調整。1 行表示はボタンの上下に 4 px ずつ余白を取り、文字とボタンを中央にそろえた。差分は表示欄の縮小に合わせて隠す。模擬描画 849 件と対象テスト 59 件で、複数行のスクロール、開閉の反転、コピーと選択を確認した。修正を単独で切り出した後も対象テスト 55 件が通り、開閉を途中で反転しても説明文が二重に描画されないことを確認した。
 
 CPU 描画と Vulkan 描画の[表示中の負荷と提示間隔](../poc/p13-performance/implementation.md#表示中の負荷と提示間隔)を Niri 実機で比較。360 Hz のパネル開閉で CPU 使用率が増えるため [#50](https://github.com/T4ko0522/keyveil/issues/50) に記録した。

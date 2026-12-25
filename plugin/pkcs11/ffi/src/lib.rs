@@ -1,16 +1,15 @@
 //! Private C ABI for the two clients. The UI runs in a disposable process.
 use std::{
     env,
-    ffi::{CStr, c_char, c_ulong, c_void},
+    ffi::{CStr, c_char, c_ulong},
     io::{self, Read, Write},
     net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Child, Command, Stdio},
-    ptr,
 };
 use zeroize::Zeroizing;
 
-struct Dialog {
+pub struct Dialog {
     client: UnixStream,
     helper: Child,
 }
@@ -108,26 +107,24 @@ pub unsafe extern "C" fn keyveil_piv_pin(output: *mut u8, capacity: usize, remai
         )
 }
 
+/// The C client treats this nullable, Rust-owned pointer as an opaque handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn keyveil_touch_start(policy: u8) -> *mut c_void {
+pub extern "C" fn keyveil_touch_start(policy: u8) -> Option<Box<Dialog>> {
     // YKPIV_TOUCHPOLICY_ALWAYS / CACHED, also used by YKCS11.
     let policy = match policy {
         2 => "always",
         3 => "cached",
-        _ => return ptr::null_mut(),
+        _ => return None,
     };
-    Dialog::launch(&["touch", policy]).map_or(ptr::null_mut(), |notice| {
-        Box::into_raw(Box::new(notice)).cast()
-    })
+    Dialog::launch(&["touch", policy]).ok().map(Box::new)
 }
 
-/// # Safety
 /// The client passes the result of keyveil_touch_start exactly once and
 /// reports whether the corresponding card operation returned successfully.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn keyveil_touch_stop(notice: *mut c_void, success: bool) {
-    if !notice.is_null() {
-        unsafe { Box::from_raw(notice.cast::<Dialog>()) }.finish(success);
+pub extern "C" fn keyveil_touch_stop(notice: Option<Box<Dialog>>, success: bool) {
+    if let Some(notice) = notice {
+        notice.finish(success);
     }
 }
 
@@ -148,8 +145,8 @@ mod tests {
                 .stdout(Stdio::null())
                 .spawn()
                 .unwrap();
-            let notice = Box::into_raw(Box::new(Dialog { client, helper })).cast();
-            unsafe { keyveil_touch_stop(notice, success) };
+            let notice = Box::new(Dialog { client, helper });
+            keyveil_touch_stop(Some(notice), success);
             let mut bytes = Vec::new();
             receiver.read_to_end(&mut bytes).unwrap();
             assert_eq!(
@@ -157,6 +154,8 @@ mod tests {
                 if success { b"S".as_slice() } else { b"" }
             );
         }
-        unsafe { keyveil_touch_stop(ptr::null_mut(), true) };
+        let disabled = keyveil_touch_start(0);
+        assert!(disabled.is_none());
+        keyveil_touch_stop(disabled, true);
     }
 }

@@ -15,6 +15,25 @@ pub(super) struct Paint {
     regions: Vec<[f32; 4]>,
 }
 
+fn paint_threads((width, height): (u32, u32)) -> usize {
+    // On a standard panel the cost of waking workers outweighs the parallelism.
+    let (w, h) = crate::ui::OVERLAY_SIZE;
+    if width <= w as u32 && height <= h as u32 {
+        1
+    } else {
+        4
+    }
+}
+
+fn damage(kept: bool, rects: &[[u32; 4]]) -> Put<'_> {
+    // Empty damage skips the Wayland commit, including any presentation request.
+    if !kept || rects.is_empty() {
+        Put::All
+    } else {
+        Put::Rects(rects)
+    }
+}
+
 // During reveal the card slides down from above the surface. Wayland
 // regions are in logical surface coordinates, independent of buffer scale.
 fn visible_region(rect: [f32; 4], (w, h): (f32, f32)) -> Option<[f32; 4]> {
@@ -47,7 +66,7 @@ impl Paint {
         .ok_or("cannot initialize Wayland shared-memory buffers")?;
         Ok(Self {
             frames,
-            painter: CpuPainter::new(4),
+            painter: CpuPainter::new(paint_threads(size)),
             regions: Vec::new(),
         })
     }
@@ -62,10 +81,13 @@ impl Paint {
         if !matches!(&live.backing, Backing::Layer(layer) if layer.can_present()) {
             return Err("Wayland layer surface is unavailable".into());
         }
+        let previous = self.frames.painted_size();
         let Some(canvas) = self.frames.begin(size) else {
             return Ok(false);
         };
-        if !canvas.kept {
+        if previous.is_some_and(|old| paint_threads(old) != paint_threads(size)) {
+            self.painter = CpuPainter::new(paint_threads(size));
+        } else if !canvas.kept {
             self.painter.forget();
         }
         let rt = app.rt_mut();
@@ -82,9 +104,11 @@ impl Paint {
             scene = scene.spatial_nodes(rt.spatial_nodes());
         }
         let mut target = Target::with_stride(canvas.bytes, size.0, size.1, canvas.stride);
-        self.painter
+        let painted = self
+            .painter
             .paint(&scene, &mut target)
             .map_err(|why| format!("CPU overlay cannot render: {why:?}"))?;
+        let put = damage(canvas.kept, &painted.rects);
         self.painter
             .sync_resident_caches(&mut rt.text.atlas.resident_caches);
         // Publish hit regions only after painting succeeds and just before
@@ -129,7 +153,7 @@ impl Paint {
         if layer.flush_staged() {
             layer.flush_checked();
         }
-        if !self.frames.present(Put::All) {
+        if !self.frames.present(put) {
             core.record_overlay_presented(&mut **app, ids, None);
             core.note_overlay_committed(&mut **app, false, false);
             return Err("Wayland shared-memory commit failed".into());
@@ -149,7 +173,25 @@ impl Paint {
 
 #[cfg(test)]
 mod tests {
-    use super::visible_region;
+    use super::{damage, paint_threads, visible_region};
+
+    #[test]
+    fn standard_panel_does_not_wake_workers_but_hidpi_keeps_parallel_painting() {
+        assert_eq!(paint_threads((644, 328)), 1);
+        assert!(paint_threads((1288, 656)) > 1);
+    }
+
+    #[test]
+    fn only_retained_buffers_can_present_partial_changes() {
+        let changed = [[0, 0, 64, 32], [128, 32, 192, 64]];
+        assert_eq!(
+            damage(true, &changed).present_rects(),
+            Some(changed.as_slice())
+        );
+        assert_eq!(damage(false, &changed).present_rects(), None);
+        // Even identical pixels may carry a new presentation request.
+        assert!(!damage(true, &[]).is_empty());
+    }
 
     #[test]
     fn sliding_content_accepts_input_only_inside_the_layer() {

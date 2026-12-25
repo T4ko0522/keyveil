@@ -138,26 +138,51 @@ impl Panel {
         }
     }
 
+    // A failed switch may have moved the secret or launch permit already.
+    // Discard both queues rather than guessing which surface owns the request.
+    fn selection(&self) -> Option<std::sync::MutexGuard<'_, bool>> {
+        match self.active.lock() {
+            Ok(active) => Some(active),
+            Err(error) => {
+                drop(error);
+                self.close();
+                None
+            }
+        }
+    }
+
+    fn is_exclusive(&self) -> Option<bool> {
+        Some(*self.selection()?)
+    }
+
     pub fn update_if(&self, f: impl FnOnce(&mut OverlayState, &mut Tx) -> bool + Send + 'static) {
-        let active = self.active.lock().unwrap();
+        let Some(active) = self.selection() else {
+            return;
+        };
         let exclusive = *active;
         let panel = self.clone();
         self.surface(exclusive).update_if(move |state, tx| {
             // A preceding update can have moved the request since enqueue.
-            if *panel.active.lock().unwrap() != exclusive {
+            let Some(current) = panel.is_exclusive() else {
+                return false;
+            };
+            if current != exclusive {
                 panel.update_if(f);
                 return false;
             }
             let changed = f(state, tx);
             let pressed = std::mem::take(&mut state.remap_on_press);
+            let Some(current) = panel.is_exclusive() else {
+                return false;
+            };
             if exclusive
-                && *panel.active.lock().unwrap()
+                && current
                 && (state.collapsed || state.hidden || !interactive(state.scene))
             {
                 panel.switch(state, false);
             } else if exclusive && state.closed {
                 panel.exclusive.release_keys();
-            } else if !exclusive && !*panel.active.lock().unwrap() {
+            } else if !exclusive && !current {
                 sync_on_demand(&panel.normal, state);
                 if pressed && state.scene == Scene::Secret && wants_on_demand(state) {
                     remap_secret(&panel.normal);
@@ -182,7 +207,9 @@ impl Panel {
     }
 
     fn switch(&self, state: &mut OverlayState, exclusive: bool) {
-        let mut active = self.active.lock().unwrap();
+        let Some(mut active) = self.selection() else {
+            return;
+        };
         let old = self.surface(*active);
         old.release_keys();
         old.hide();
@@ -216,22 +243,27 @@ impl Panel {
     }
 
     pub(super) fn remap(&self, state: &mut OverlayState) {
-        if *self.active.lock().unwrap() {
-            self.switch(state, false);
-        } else {
-            self.show();
+        match self.is_exclusive() {
+            Some(true) => self.switch(state, false),
+            Some(false) => self.show(),
+            None => (),
         }
     }
     pub(super) fn show(&self) {
         show_unfocused(&self.normal);
     }
     pub(super) fn hide(&self) {
-        let surface = self.surface(*self.active.lock().unwrap());
+        let Some(exclusive) = self.is_exclusive() else {
+            return;
+        };
+        let surface = self.surface(exclusive);
         surface.release_keys();
         surface.hide();
     }
     pub(super) fn resize(&self, size: (f32, f32)) {
-        self.surface(*self.active.lock().unwrap()).resize(size);
+        if let Some(active) = self.selection() {
+            self.surface(*active).resize(size);
+        }
     }
     pub(super) fn set_display(&self, target: DisplayTarget) {
         self.normal.set_display(target.clone());
@@ -242,7 +274,7 @@ impl Panel {
         self.exclusive.release_keys();
     }
     pub fn close(&self) {
-        self.exclusive.release_keys();
+        self.release_keys();
         self.exclusive.close();
         self.normal.close();
     }
@@ -268,10 +300,10 @@ pub fn focus(panel: &Panel) {
             return;
         }
         state.event(Event::Focus);
-        if *handle.active.lock().unwrap() {
-            take_keys(&handle.exclusive, state, tx);
-        } else {
-            handle.switch(state, true);
+        match handle.is_exclusive() {
+            Some(true) => take_keys(&handle.exclusive, state, tx),
+            Some(false) => handle.switch(state, true),
+            None => (),
         }
     });
 }
@@ -305,4 +337,36 @@ fn peeking_never_enables_keyboard_input_until_explicit_expansion() {
         state.event(Event::Hidden(true));
         assert!(!wants_on_demand(&state));
     }
+}
+
+#[test]
+fn poisoned_surface_selection_discards_both_queues() {
+    use std::sync::mpsc::{self, TryRecvError};
+    let state = OverlayState::new(Scene::Secret);
+    let spec = rune::AppSpec::new(
+        "test",
+        overlay_size(&state.theme),
+        || OverlayState::new(Scene::Touch),
+        view,
+    );
+    let mut app = rune::App::new(spec).windowless();
+    let panel = Panel::new(&mut app, state, DisplayTarget::default());
+    let (pending, rx) = mpsc::channel::<()>();
+    for surface in [&panel.normal, &panel.exclusive] {
+        let held = pending.clone();
+        surface.update(move |_, _| drop(held));
+    }
+    drop(pending);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    let active = panel.active.clone();
+    assert!(
+        std::thread::spawn(move || {
+            let _guard = active.lock().unwrap();
+            panic!("interrupted surface switch");
+        })
+        .join()
+        .is_err()
+    );
+    panel.update(|_, _| {});
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
 }

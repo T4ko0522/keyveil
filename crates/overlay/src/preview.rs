@@ -55,6 +55,10 @@ fn agent_preview(s: &mut OverlayState) {
 }
 
 fn nh_preview(s: &mut OverlayState) {
+    nh_changes(s, false);
+}
+
+fn nh_changes(s: &mut OverlayState, version: bool) {
     agent_preview(s);
     s.japanese = false;
     s.details = "Activate the NixOS configuration now and on next boot".into();
@@ -65,25 +69,35 @@ fn nh_preview(s: &mut OverlayState) {
     });
     s.provider_command = Some("nh os switch".into());
     s.command = r#"sudo "-k" "-A" "--" "/nix/store/example-nh/bin/nh" "__privileged" "{\"op\":{\"NixosActivate\":{\"action\":\"Switch\",\"system\":\"/nix/store/example-nixos-system-desktop\"}}}""#.into();
-    let mut plan = ReviewPlan::new("Package diff (2)");
+    let (summary, size, elapsed) = if version {
+        (
+            "Package diff (3)",
+            (18_874_368, 5_872_026),
+            Duration::from_secs(83),
+        )
+    } else {
+        (
+            "Package diff (2)",
+            (2456, 2152),
+            Duration::from_millis(8200),
+        )
+    };
+    let mut plan = ReviewPlan::new(summary);
     plan.provider = Some(ProviderSummary {
         note: "Provider · nh os switch · State may change".into(),
-        size: Some((2456, 2152)),
-        elapsed: Some(Duration::from_millis(8200)),
+        size: Some(size),
+        elapsed: Some(elapsed),
     });
     plan.push(PlanTone::Removed, "- hm_keyveilconfig.toml");
     plan.push(PlanTone::Added, "\n+ keyveil-config.toml");
+    if version {
+        add_version_change(&mut plan);
+    }
     s.plan = Some(plan);
     s.event(crate::Event::TogglePlan);
 }
 
-fn nh_version_preview(s: &mut OverlayState) {
-    nh_preview(s);
-    let plan = s.plan.as_mut().unwrap();
-    plan.summary = "Package diff (3)".into();
-    let provider = plan.provider.as_mut().unwrap();
-    provider.size = Some((18_874_368, 5_872_026));
-    provider.elapsed = Some(Duration::from_secs(83));
+fn add_version_change(plan: &mut ReviewPlan) {
     plan.push(PlanTone::Plain, "\n  ");
     plan.push(PlanTone::Target, "neovim");
     plan.push(PlanTone::Plain, "  ");
@@ -260,7 +274,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             ("check", |s| s.event(crate::Event::TouchConfirmed)),
             ("agent", agent_preview),
             ("nh", nh_preview),
-            ("nh-version", nh_version_preview),
+            ("nh-version", |s| nh_changes(s, true)),
             ("nh-flake", |s| {
                 nh_preview(s);
                 s.provider_command = Some("nh os switch --ask .#desktop".into());
@@ -273,9 +287,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             ("plan", |s| {
                 agent_preview(s);
                 s.details = "ログの閲覧を所有者だけに制限".into();
-                s.command = "sudo \"-k\" \"-A\" \"--\" \"/bin/chmod\" \"600\" \"app.log\"".into();
-                let start = s.command.find("\"600\"").unwrap();
-                s.warnings.push(start..start + 5);
+                let prefix = "sudo \"-k\" \"-A\" \"--\" \"/bin/chmod\" ";
+                let mode = "\"600\"";
+                s.command = format!("{prefix}{mode} \"app.log\"");
+                s.warnings.push(prefix.len()..prefix.len() + mode.len());
                 let mut plan = ReviewPlan::new("⚠ 要確認");
                 plan.push(PlanTone::Source, "Native");
                 plan.push(PlanTone::Plain, " · app.log  0644 → 0600\n");

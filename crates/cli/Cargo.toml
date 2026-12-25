@@ -19,7 +19,7 @@ keyveil-daemon={path="../daemon"}
 keyveil-overlay={path="../overlay",features=["rune-ui"]}
 serde_json="1"
 libc="0.2"
-rustix={version="1",features=["net","process"]}
+rustix={version="1",features=["net","process","pty","fs","event"]}
 
 [dev-dependencies]
 tempfile="3"

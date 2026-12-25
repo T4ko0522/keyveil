@@ -6,12 +6,9 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     io::{self, BufRead, BufReader, Write},
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::{
-            fs::{MetadataExt, PermissionsExt},
-            net::{UnixListener, UnixStream},
-        },
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -199,6 +196,41 @@ mod tests {
         assert!(memory.0.is_empty());
     }
     #[test]
+    fn broker_connection_rejects_unrepresentable_paths() {
+        for path in ["x".repeat(108), "x\0y".into()] {
+            assert_eq!(
+                connect(Path::new(&path)).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+    }
+
+    #[test]
+    fn broker_connection_owns_cloexec_fd_and_identifies_the_peer() {
+        use rustix::{
+            fs::fcntl_getfl,
+            io::{FdFlags, fcntl_getfd},
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("broker.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let client = connect(&path).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        assert_eq!(peer(&client).unwrap(), std::process::id());
+        assert_eq!(peer(&server).unwrap(), std::process::id());
+        assert!(fcntl_getfd(&client).unwrap().contains(FdFlags::CLOEXEC));
+        assert!(
+            !fcntl_getfl(&client)
+                .unwrap()
+                .contains(rustix::fs::OFlags::NONBLOCK)
+        );
+        (&client).write_all(b"x").unwrap();
+        let mut byte = [0];
+        std::io::Read::read_exact(&mut server, &mut byte).unwrap();
+        assert_eq!(byte, [b'x']);
+    }
+
+    #[test]
     fn process_stat_uses_start_time_after_command_with_spaces() {
         let stat = "17 (a ) b) S 42 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 999 20";
         assert_eq!(process_stat(stat), Some((42, 999)));
@@ -299,31 +331,18 @@ fn scoped_session(pid: u32, anchor: u32, started: u64, harness: &str) -> Option<
     })
 }
 fn peer(stream: &UnixStream) -> io::Result<u32> {
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut length = std::mem::size_of_val(&cred) as libc::socklen_t;
-    if unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            &mut cred as *mut _ as *mut _,
-            &mut length,
-        )
-    } == -1
-    {
-        return Err(io::Error::last_os_error());
-    }
-    if cred.uid != unsafe { libc::geteuid() } || cred.pid <= 0 {
+    let cred = rustix::net::sockopt::socket_peercred(stream)?;
+    if cred.uid != rustix::process::geteuid() || cred.pid.as_raw_nonzero().get() <= 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    Ok(cred.pid as u32)
+    Ok(cred.pid.as_raw_nonzero().get() as u32)
 }
 fn endpoint(scope: &Scope) -> io::Result<PathBuf> {
     let root = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?);
     let metadata = fs::symlink_metadata(&root)?;
     if !root.is_absolute()
         || !metadata.is_dir()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != rustix::process::geteuid().as_raw()
         || metadata.mode() & 0o077 != 0
     {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -337,37 +356,21 @@ fn endpoint(scope: &Scope) -> io::Result<PathBuf> {
     )))
 }
 fn connect(path: &Path) -> io::Result<UnixStream> {
+    use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
     use std::os::unix::ffi::OsStrExt;
-    let path = path.as_os_str().as_bytes();
-    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    if path.len() >= address.sun_path.len() || path.contains(&0) {
+    // Keep a trailing NUL within Linux's 108-byte sun_path field.
+    if path.as_os_str().as_bytes().len() >= 108 {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
-    for (target, byte) in address.sun_path.iter_mut().zip(path) {
-        *target = *byte as libc::c_char;
-    }
-    let fd = unsafe {
-        libc::socket(
-            libc::AF_UNIX,
-            libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
-            0,
-        )
-    };
-    if fd == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    let stream = unsafe { UnixStream::from_raw_fd(fd) };
-    if unsafe {
-        libc::connect(
-            fd,
-            &address as *const _ as *const libc::sockaddr,
-            std::mem::size_of_val(&address) as libc::socklen_t,
-        )
-    } == -1
-    {
-        return Err(io::Error::last_os_error());
-    }
+    let address = SocketAddrUnix::new(path)?;
+    let fd = net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        None,
+    )?;
+    net::connect(&fd, &address)?;
+    let stream = UnixStream::from(fd);
     stream.set_nonblocking(false)?;
     Ok(stream)
 }
@@ -508,13 +511,13 @@ fn previous_inner(inv: &Invocation) -> io::Result<Option<Comparison>> {
 }
 /// Internal broker entry point. No command arguments are accepted on its command line.
 pub fn serve() -> io::Result<()> {
-    let limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    rustix::process::setrlimit(
+        rustix::process::Resource::Core,
+        rustix::process::Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        },
+    )?;
     let expected = broker_scope(std::process::id()).ok_or(io::ErrorKind::NotFound)?;
     let socket = endpoint(&expected)?;
     let listener = UnixListener::bind(&socket)?;
@@ -626,7 +629,7 @@ fn main() {{
             .arg(root.join("codex"))
             .arg("-L")
             .arg(format!("dependency={}", deps.display()));
-        for name in ["keyveil_agent", "serde_json", "libc"] {
+        for name in ["keyveil_agent", "serde_json", "libc", "rustix"] {
             let artifact = fs::read_dir(&deps)
                 .unwrap()
                 .filter_map(Result::ok)

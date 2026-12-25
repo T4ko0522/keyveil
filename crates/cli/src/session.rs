@@ -41,11 +41,15 @@ fn accepting(idle: Duration) -> bool {
     idle < Duration::from_secs(300)
 }
 fn sid(pid: i32) -> io::Result<i32> {
-    let sid = unsafe { libc::getsid(pid) };
-    if sid < 1 {
-        return Err(io::Error::last_os_error());
+    if pid < 0 {
+        return Err(DENIED.into());
     }
-    Ok(sid)
+    let pid = if pid == 0 {
+        None
+    } else {
+        Some(rustix::process::Pid::from_raw(pid).ok_or(DENIED)?)
+    };
+    Ok(rustix::process::getsid(pid)?.as_raw_nonzero().get())
 }
 fn daemon_pid(dir: &Path) -> io::Result<i32> {
     let socket = UnixStream::connect(dir.join("daemon.sock"))?;
@@ -307,6 +311,11 @@ pub fn serve(dir: &Path, key: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_lookup_rejects_negative_process_ids() {
+        assert!(sid(-1).is_err());
+        assert_eq!(sid(0).unwrap(), sid(std::process::id() as i32).unwrap());
+    }
     #[test]
     fn service_paths_reject_expansion_and_command_prefixes() {
         for path in [

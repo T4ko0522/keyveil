@@ -20,7 +20,9 @@ impl Subscription {
         thread::spawn(move || {
             let mut client = StatusClient::connect(&path, true);
             if let Ok(client) = &client {
-                let mut socket = shutdown.lock().unwrap();
+                let Ok(mut socket) = shutdown.lock() else {
+                    return;
+                };
                 if socket.0 {
                     return;
                 }
@@ -32,7 +34,10 @@ impl Subscription {
                 let Some(updates) = updates.upgrade() else {
                     break;
                 };
-                *updates.lock().unwrap() = Some(value);
+                let Ok(mut latest) = updates.lock() else {
+                    break;
+                };
+                *latest = Some(value);
                 if failed {
                     break;
                 }
@@ -41,12 +46,20 @@ impl Subscription {
         Self { latest, socket }
     }
     pub fn take(&self) -> Option<Option<Status>> {
-        self.latest.lock().unwrap().take()
+        match self.latest.lock() {
+            Ok(mut latest) => latest.take(),
+            Err(_) => Some(None),
+        }
     }
 }
 impl Drop for Subscription {
     fn drop(&mut self) {
-        let mut connection = self.socket.lock().unwrap();
+        // A poisoned subscription is never resumed. Recover only its socket
+        // to shut down the blocked reader and discard the subscription.
+        let mut connection = match self.socket.lock() {
+            Ok(connection) => connection,
+            Err(poisoned) => poisoned.into_inner(),
+        };
         connection.0 = true;
         if let Some(socket) = connection.1.take() {
             let _ = socket.shutdown(std::net::Shutdown::Both);
@@ -106,6 +119,33 @@ mod tests {
         server.join().unwrap();
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn poisoned_updates_clear_waiting_and_drop_without_panicking() {
+        use std::io::Read;
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(std::time::Duration::from_secs(1)))
+            .unwrap();
+        let subscription = Subscription {
+            latest: Arc::new(Mutex::new(None)),
+            socket: Arc::new(Mutex::new((false, Some(client)))),
+        };
+        let latest = subscription.latest.clone();
+        let _ = thread::spawn(move || {
+            let _guard = latest.lock().unwrap();
+            panic!("poison status updates");
+        })
+        .join();
+        assert!(matches!(subscription.take(), Some(None)));
+        let socket = subscription.socket.clone();
+        let _ = thread::spawn(move || {
+            let _guard = socket.lock().unwrap();
+            panic!("poison subscription shutdown");
+        })
+        .join();
+        drop(subscription);
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    }
+
     #[test]
     fn authentication_deadline_is_unknown_and_countdown_is_preserved() {
         let mut state = OverlayState::new(Scene::Countdown);

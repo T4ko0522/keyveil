@@ -2,57 +2,29 @@
 use std::{fs::File, io};
 
 pub fn attach() -> io::Result<(File, File)> {
-    use std::{
-        ffi::CStr,
-        os::fd::{AsRawFd, FromRawFd},
+    use rustix::{
+        fs::{Mode, OFlags, open},
+        process::{getpid, getsid, ioctl_tiocsctty},
+        pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
     };
     // A session leader must have no controlling terminal before acquiring this one.
-    if unsafe { libc::getsid(0) } != unsafe { libc::getpid() } {
+    if getsid(None)? != getpid() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let tty = unsafe {
-        libc::open(
-            c"/dev/tty".as_ptr(),
-            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
-        )
-    };
-    if tty >= 0 {
-        drop(unsafe { File::from_raw_fd(tty) });
-        return Err(io::ErrorKind::AlreadyExists.into());
+    let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+    match open(c"/dev/tty", flags, Mode::empty()) {
+        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+        Err(rustix::io::Errno::NXIO) => (),
+        Err(error) => return Err(error.into()),
     }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() != Some(libc::ENXIO) {
-        return Err(error);
-    }
-    let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let master = unsafe { File::from_raw_fd(fd) };
-    if unsafe { libc::grantpt(fd) } != 0 || unsafe { libc::unlockpt(fd) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let mut name = [0 as libc::c_char; 128];
-    let result = unsafe { libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) };
-    if result != 0 {
-        return Err(io::Error::from_raw_os_error(result));
-    }
-    let path = unsafe { CStr::from_ptr(name.as_ptr()) };
-    let fd = unsafe {
-        libc::open(
-            path.as_ptr(),
-            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let slave = unsafe { File::from_raw_fd(fd) };
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
+    grantpt(&master)?;
+    unlockpt(&master)?;
+    let path = ptsname(&master, Vec::new())?;
+    let slave = open(path, flags, Mode::empty())?;
     // Zero refuses to steal a terminal belonging to another session.
-    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSCTTY, 0) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok((master, slave))
+    ioctl_tiocsctty(&slave)?;
+    Ok((File::from(master), File::from(slave)))
 }
 
 #[cfg(test)]

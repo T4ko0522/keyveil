@@ -1,5 +1,7 @@
 # Phase 4　AI Sudo と実行履歴
 
+[短いコマンドの結果不明 #56](https://github.com/T4ko0522/keyveil/issues/56) を修正。終了コードによる判定、認証拒否の区別、描画の遅延・通知欠落時の実行中表示をテストした。変更後の実機表示は未確認。
+
 [自己更新時の中断 #55](https://github.com/T4ko0522/keyveil/issues/55) の修正版 `1aadbf4` を desktop に適用。`nh os switch` は終了コード 0 で成功し、稼働中と次回起動用の構成が第 408 世代で一致した。Keyveil の履歴は成功で、再起動後の keyveild は待機状態に戻った。完了アニメーションは目視未確認。
 
 ドライランと一時サービスの検証に加え、[再起動待機の結合試験](../../poc/daemon/tests/upgrade.rs) 1 件と単体試験 5 件が通過。隔離した D-Bus で実際の keyveild と systemctl を使い、表示権の返却後に再起動を要求し、完了待ちの間は新しい表示要求を拒否することを確認した。

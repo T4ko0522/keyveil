@@ -127,6 +127,49 @@ fn dismiss(
     finished
 }
 
+#[derive(Default)]
+struct ResultPresentation {
+    running_since: Option<Instant>,
+    pending: Option<(Report, Instant)>,
+}
+impl ResultPresentation {
+    const MIN_RUNNING: Duration = Duration::from_millis(300);
+    // A missing frame callback must not leave a completed command on screen.
+    const FRAME_TIMEOUT: Duration = Duration::from_secs(1);
+
+    fn running(&mut self, presented: Instant) {
+        self.running_since = Some(presented);
+        if let Some((_, until)) = &mut self.pending {
+            *until = presented + Self::MIN_RUNNING;
+        }
+    }
+
+    fn finish(&mut self, report: Report, now: Instant) -> bool {
+        // Short commands may exit between two /proc samples.
+        let show_running = report.reason != Some(Reason::AuthenticationRejected)
+            && matches!(
+                report.result,
+                keyveil_core::Outcome::Success | keyveil_core::Outcome::Failed
+            );
+        let until = if show_running {
+            self.running_since
+                .map_or(now + Self::FRAME_TIMEOUT, |at| at + Self::MIN_RUNNING)
+        } else {
+            now
+        };
+        self.pending = Some((report, until));
+        show_running && self.running_since.is_none()
+    }
+
+    fn ready(&mut self, now: Instant) -> Option<Report> {
+        let (_, until) = self.pending?;
+        if now < until {
+            return None;
+        }
+        self.pending.take().map(|(report, _)| report)
+    }
+}
+
 pub fn show(
     id: String,
     mut state: OverlayState,
@@ -194,6 +237,24 @@ pub fn show(
             let mut observed = 0;
             let mut requested = false;
             let mut completed = None;
+            let mut result_presentation = ResultPresentation::default();
+            let (frame, running_frame) = mpsc::channel();
+            let mut frame = Some(frame);
+            let mut show_running = || {
+                if let Some(frame) = frame.take() {
+                    handle.update(move |s, tx| {
+                        if !s.closed {
+                            s.scene = Scene::Running;
+                            s.collapsed = true;
+                            tx.after_presented(move |_: &mut OverlayState, outcome, _| {
+                                if matches!(outcome, ui::PresentedOutcome::Presented(_)) {
+                                    let _ = frame.send(Instant::now());
+                                }
+                            });
+                        }
+                    });
+                }
+            };
             let mut progress = None;
             let reason = loop {
                 if disconnected
@@ -255,6 +316,9 @@ pub fn show(
                 if dismiss(&mut request, &mut completed, closed, finished) {
                     break Reason::User;
                 }
+                if let Ok(at) = running_frame.try_recv() {
+                    result_presentation.running(at);
+                }
                 if let Request::Sudo(exec) = &mut request
                     && completed.is_none()
                 {
@@ -310,17 +374,17 @@ pub fn show(
                             Err(reason) => break reason,
                             Ok(Some(report)) => {
                                 completed = Some(report);
-                                handle.update(move |s, _| report.display(s));
+                                if result_presentation.finish(report, Instant::now()) {
+                                    show_running();
+                                }
                             }
+                            Ok(None) if exec.running() => show_running(),
                             Ok(None) => {
-                                let active = exec.running();
                                 let seconds = exec.countdown();
-                                if progress != Some((active, seconds)) {
-                                    progress = Some((active, seconds));
+                                if progress != Some(seconds) {
+                                    progress = Some(seconds);
                                     handle.update_if(move |s, _| {
-                                        let scene = if active {
-                                            Scene::Running
-                                        } else if seconds.is_some() {
+                                        let scene = if seconds.is_some() {
                                             Scene::Countdown
                                         } else {
                                             Scene::Agent
@@ -328,9 +392,6 @@ pub fn show(
                                         let changed = s.scene != scene
                                             || seconds.is_some_and(|n| s.countdown != n);
                                         s.scene = scene;
-                                        if active {
-                                            s.collapsed = true;
-                                        }
                                         if let Some(n) = seconds {
                                             s.countdown = n
                                         }
@@ -340,6 +401,13 @@ pub fn show(
                             }
                         }
                     }
+                }
+                if !closed && let Some(report) = result_presentation.ready(Instant::now()) {
+                    handle.update(move |s, _| {
+                        if !s.closed {
+                            report.display(s);
+                        }
+                    });
                 }
                 thread::sleep(Duration::from_millis(35));
             };
@@ -556,5 +624,70 @@ mod dismissal_tests {
         assert_eq!(completed.code, Some(0));
         assert_eq!(completed.reason, None);
         assert!(completed.stopped);
+    }
+}
+
+#[cfg(test)]
+mod result_presentation_tests {
+    use super::*;
+    use keyveil_core::Outcome;
+
+    fn report(result: Outcome) -> Report {
+        Report {
+            result,
+            code: Some(if result == Outcome::Success { 0 } else { 1 }),
+            reason: None,
+            stopped: true,
+        }
+    }
+    #[test]
+    fn short_commands_get_a_running_phase_timed_from_the_first_frame() {
+        for outcome in [Outcome::Success, Outcome::Failed] {
+            let mut presentation = ResultPresentation::default();
+            let now = Instant::now();
+            assert!(presentation.finish(report(outcome), now));
+            let frame = now + Duration::from_millis(400);
+            assert!(presentation.ready(frame).is_none());
+            presentation.running(frame);
+            assert!(
+                presentation
+                    .ready(frame + Duration::from_millis(299))
+                    .is_none()
+            );
+            assert_eq!(
+                presentation
+                    .ready(frame + Duration::from_millis(300))
+                    .unwrap()
+                    .result,
+                outcome
+            );
+            assert!(presentation.ready(frame + Duration::from_secs(1)).is_none());
+        }
+    }
+
+    #[test]
+    fn missing_frame_feedback_does_not_block_the_result() {
+        let mut presentation = ResultPresentation::default();
+        let now = Instant::now();
+        assert!(presentation.finish(report(Outcome::Success), now));
+        assert!(presentation.ready(now + Duration::from_secs(1)).is_some());
+    }
+
+    #[test]
+    fn observed_running_does_not_delay_an_already_visible_phase() {
+        let now = Instant::now();
+        let mut presentation = ResultPresentation::default();
+        presentation.running(now);
+        assert!(!presentation.finish(report(Outcome::Failed), now + Duration::from_secs(1)));
+        assert!(presentation.ready(now + Duration::from_secs(1)).is_some());
+    }
+    #[test]
+    fn authentication_rejection_does_not_claim_execution_started() {
+        let now = Instant::now();
+        let mut presentation = ResultPresentation::default();
+        let mut rejection = report(Outcome::Failed);
+        rejection.reason = Some(Reason::AuthenticationRejected);
+        assert!(!presentation.finish(rejection, now));
+        assert!(presentation.ready(now).is_some());
     }
 }

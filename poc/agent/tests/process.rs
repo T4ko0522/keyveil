@@ -72,24 +72,30 @@ fn repeated_cancellation_is_rejected_after_reaping() {
     assert!(child.cancel_group().is_err());
 }
 #[test]
-fn unconfirmed_start_stays_unknown_for_zero_and_nonzero_exit() {
+fn exit_code_classifies_unobserved_execution_without_implying_authentication() {
     use keyveil_agent::{AuthenticationState, ExecutionState, Outcome};
-    for args in [
-        &[
-            "mock-cache",
-            "true",
-            "-A",
-            "--",
-            "/mock/unused-target",
-            "literal argument",
-        ][..],
-        &["echo"][..],
+    for (args, code, expected) in [
+        (
+            &[
+                "mock-cache",
+                "true",
+                "-A",
+                "--",
+                "/mock/unused-target",
+                "literal argument",
+            ][..],
+            0,
+            Outcome::Success,
+        ),
+        (&["echo"][..], 7, Outcome::Failed),
     ] {
         let mut gate = LaunchGate::new(false);
         gate.presented(Some(1), 0).unwrap();
         let child = DirectChild::spawn(&invocation(args), &mut gate, 0).unwrap();
-        child.wait_observed(&mut gate).unwrap();
-        assert_eq!(gate.execution(), ExecutionState::Finished(Outcome::Unknown));
+        let output = child.wait_observed(&mut gate).unwrap();
+        assert_eq!(output.status.code(), Some(code));
+        assert_eq!(gate.exit_code(), Some(code));
+        assert_eq!(gate.execution(), ExecutionState::Finished(expected));
         assert_eq!(gate.authentication(), AuthenticationState::Unknown);
     }
 }
@@ -141,7 +147,7 @@ fn authentication_and_unconfirmed_stop_are_independent_observations() {
     assert_eq!(gate.authentication(), AuthenticationState::Rejected);
 }
 #[test]
-fn explicit_authentication_success_does_not_turn_unconfirmed_exit_into_success() {
+fn explicit_authentication_and_successful_exit_remain_independent_after_completion() {
     use keyveil_agent::{AuthenticationState, ExecutionState, Outcome};
     let mut gate = LaunchGate::new(false);
     gate.presented(Some(1), 0).unwrap();
@@ -162,10 +168,12 @@ fn explicit_authentication_success_does_not_turn_unconfirmed_exit_into_success()
     child.wait_observed(&mut gate).unwrap();
     assert_eq!(gate.exit_code(), Some(0));
     assert_eq!(gate.authentication(), AuthenticationState::Accepted);
-    assert_eq!(gate.execution(), ExecutionState::Finished(Outcome::Unknown));
+    assert_eq!(gate.execution(), ExecutionState::Finished(Outcome::Success));
     assert!(gate.observe_execution_started().is_err());
     gate.cancel();
-    assert_eq!(gate.execution(), ExecutionState::Finished(Outcome::Unknown));
+    assert_eq!(gate.exit_code(), Some(0));
+    assert_eq!(gate.authentication(), AuthenticationState::Accepted);
+    assert_eq!(gate.execution(), ExecutionState::Finished(Outcome::Success));
 }
 #[test]
 fn confirmed_stop_is_required_to_report_cancelled_after_launch() {

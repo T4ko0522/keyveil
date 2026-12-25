@@ -212,6 +212,16 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
 
     #[test]
+    fn signal_without_an_exit_code_remains_unknown() {
+        let mut gate = LaunchGate::new(false);
+        gate.presented(Some(1), 1).unwrap();
+        gate.mark_started(1).unwrap();
+        gate.observe_execution_started().unwrap();
+        let report = Report::exited(&mut gate, ExitStatus::from_raw(9));
+        assert_eq!(report.result, Outcome::Unknown);
+        assert_eq!(report.code, None);
+    }
+    #[test]
     fn explicit_authentication_rejection_is_not_an_unknown_exit() {
         let mut gate = LaunchGate::new(false);
         gate.presented(Some(5), 5).unwrap();
@@ -249,13 +259,24 @@ mod tests {
         assert_eq!(state.details, "終了コード 0\n構成を適用");
     }
     #[test]
-    fn exit_without_start_keeps_code_and_unknown_result() {
+    fn exit_without_start_classifies_the_exit_code_without_claiming_authentication() {
         for code in [0, 1, 7] {
             let mut gate = LaunchGate::new(false);
             gate.presented(Some(5), 5).unwrap();
             gate.mark_started(5).unwrap();
             let report = Report::exited(&mut gate, ExitStatus::from_raw(code << 8));
-            assert_eq!(report.result, Outcome::Unknown);
+            assert_eq!(
+                report.result,
+                if code == 0 {
+                    Outcome::Success
+                } else {
+                    Outcome::Failed
+                }
+            );
+            assert_eq!(
+                gate.authentication(),
+                keyveil_agent::AuthenticationState::Unknown
+            );
             assert_eq!(report.code, Some(code));
             assert_eq!(report.status(), code as u8);
         }

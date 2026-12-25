@@ -20,7 +20,7 @@ fn directory() -> io::Result<PathBuf> {
     let metadata = fs::symlink_metadata(&root)?;
     if !root.is_absolute()
         || !metadata.is_dir()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != rustix::process::geteuid().as_raw()
         || metadata.mode() & 0o077 != 0
     {
         return Err(io::Error::other("invalid runtime directory"));
@@ -35,7 +35,7 @@ fn directory() -> io::Result<PathBuf> {
         }
         let metadata = fs::symlink_metadata(path)?;
         if !metadata.is_dir()
-            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.uid() != rustix::process::geteuid().as_raw()
             || metadata.mode() & 0o022 != 0
         {
             return Err(io::Error::other("invalid request directory"));

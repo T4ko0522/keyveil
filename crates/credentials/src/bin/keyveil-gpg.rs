@@ -65,7 +65,9 @@ fn watch_touch(display: Arc<Mutex<Option<SigningDisplay>>>) {
         loop {
             match client.send(&Request::WatchOpenPgp) {
                 Ok(Event::OpenPgpWaiting) if !waiting => {
-                    let mut current = display.lock().unwrap();
+                    let Ok(mut current) = display.lock() else {
+                        return;
+                    };
                     let Some(panel) = current.as_mut() else {
                         return;
                     };
@@ -133,12 +135,18 @@ fn main() -> io::Result<ExitCode> {
                 if let Some(stream) = signing::connect(pid) {
                     next.attach(stream);
                 }
-                *display.lock().unwrap() = Some(next);
+                if let Ok(mut panel) = display.lock() {
+                    *panel = Some(next);
+                }
             }
         },
     );
     let exit = child.wait()?;
-    let mut panel = display.lock().unwrap().take().unwrap();
+    let mut panel = display
+        .lock()
+        .map_err(|_| io::Error::other("signing display unavailable"))?
+        .take()
+        .ok_or_else(|| io::Error::other("signing display unavailable"))?;
     on_signed(created, exit.success(), || panel.complete())?;
     Ok(ExitCode::from(
         exit.code()

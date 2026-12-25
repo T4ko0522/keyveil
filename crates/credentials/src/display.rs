@@ -91,16 +91,36 @@ pub struct RuneUi {
 
 impl Drop for RuneUi {
     fn drop(&mut self) {
-        if let Some(receipt) = self.pending.get_mut().unwrap().take() {
+        // Take poisoned data solely to discard the pending answer and stop
+        // its worker. Never acknowledge or reuse a partially updated receipt.
+        let pending = match self.pending.get_mut() {
+            Ok(pending) => pending,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(receipt) = pending.take() {
             receipt.finish(false);
         }
     }
 }
 
 impl RuneUi {
+    fn lock_pending(&self) -> Option<std::sync::MutexGuard<'_, Option<Receipt>>> {
+        match self.pending.lock() {
+            Ok(pending) => Some(pending),
+            Err(poisoned) => {
+                if let Some(receipt) = poisoned.into_inner().take() {
+                    receipt.finish(false);
+                }
+                None
+            }
+        }
+    }
+
     /// Only the caller that actually sent the answer may acknowledge it.
     pub fn response_sent(&self) {
-        if let Some(receipt) = self.pending.lock().unwrap().take() {
+        if let Some(mut pending) = self.lock_pending()
+            && let Some(receipt) = pending.take()
+        {
             receipt.finish(true);
         }
     }
@@ -111,7 +131,7 @@ impl RuneUi {
         source: &str,
         cancelled: impl Fn() -> bool,
     ) -> Option<CredentialAnswer> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.lock_pending()?;
         if let Some(previous) = pending.take() {
             previous.finish(false);
         }
@@ -245,7 +265,9 @@ impl RuneUi {
             &self.socket,
             true,
             || {
-                let mut pending = queued.lock().unwrap();
+                let Ok(mut pending) = queued.lock() else {
+                    return true;
+                };
                 let Some((stream, completed)) = pending.as_mut() else {
                     return false;
                 };
@@ -266,7 +288,13 @@ impl RuneUi {
                 }
             },
             |signals| {
-                let (stream, completed) = queued.lock().unwrap().take().unwrap();
+                let Ok(mut pending) = queued.lock() else {
+                    return;
+                };
+                let Some((stream, completed)) = pending.take() else {
+                    return;
+                };
+                drop(pending);
                 if completed.is_some() {
                     state.finish_operation();
                     (self.render)(state, self.output.clone(), signals, None);

@@ -7,6 +7,28 @@ use std::{
 };
 
 type Peer = BufReader<UnixStream>;
+
+#[test]
+fn poisoned_delivery_is_cancelled_and_future_prompts_are_rejected() {
+    let ui = RuneUi::new(PathBuf::new(), Theme::default(), Default::default());
+    let (sent, delivered) = mpsc::channel();
+    let (finished, observed) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let _ = finished.send(delivered.recv().is_ok());
+    });
+    *ui.pending.lock().unwrap() = Some(Receipt { sent, worker });
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = ui.pending.lock().unwrap();
+        panic!("interrupted delivery");
+    }));
+    ui.response_sent();
+    assert!(!observed.recv_timeout(Duration::from_secs(1)).unwrap());
+    assert!(
+        ui.prompt(OverlayState::new(Scene::Secret), "test", || false)
+            .is_none()
+    );
+    drop(ui);
+}
 fn peer(events: impl FnOnce(Peer) + Send + 'static) -> (tempfile::TempDir, thread::JoinHandle<()>) {
     let dir = tempfile::tempdir().unwrap();
     let socket = UnixListener::bind(dir.path().join("daemon.sock")).unwrap();

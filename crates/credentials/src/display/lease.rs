@@ -24,7 +24,12 @@ pub(super) struct LeaseSignals {
 impl LeaseSignals {
     pub fn continue_notification(&self) -> bool {
         let (tx, rx) = mpsc::channel();
-        *self.transfer.lock().unwrap() = Some(tx);
+        let Ok(mut pending) = self.transfer.lock() else {
+            self.revoked.store(true, Ordering::Release);
+            return false;
+        };
+        *pending = Some(tx);
+        drop(pending);
         rx.recv_timeout(Duration::from_secs(1)).is_ok() && !self.revoked.load(Ordering::Acquire)
     }
     pub fn take_focus(&self) -> bool {
@@ -162,7 +167,13 @@ fn with_lease<T>(
                     flag.revoked.store(true, Ordering::Release);
                     break;
                 }
-                let transfer = flag.transfer.lock().unwrap().take();
+                let transfer = match flag.transfer.lock() {
+                    Ok(mut pending) => pending.take(),
+                    Err(_) => {
+                        flag.revoked.store(true, Ordering::Release);
+                        break;
+                    }
+                };
                 let command = if transfer.is_some() {
                     Command::ContinueNotification { id: owner.clone() }
                 } else {
@@ -216,6 +227,16 @@ mod tests {
         io::{BufReader, Write},
         os::unix::net::UnixListener,
     };
+    #[test]
+    fn poisoned_transfer_revokes_the_display_lease() {
+        let signals = LeaseSignals::default();
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = signals.transfer.lock().unwrap();
+            panic!("interrupted transfer");
+        });
+        assert!(!signals.continue_notification());
+        assert!(signals.revoked.load(Ordering::Acquire));
+    }
     #[test]
     fn focus_request_keeps_the_dialog_lease_and_is_consumed_once() {
         let tmp = tempfile::tempdir().unwrap();

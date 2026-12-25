@@ -79,7 +79,7 @@ fn run() -> Result<(), ()> {
         }
         // notify_start's stdout may be inherited from a terminal, not a response pipe.
         // OpenSSH terminates the notifier on completion and on failed attempts.
-        let parent = unsafe { libc::getppid() };
+        let parent = rustix::process::getppid();
         // SAFETY: the handler only stores to a lock-free atomic. Install it
         // before starting any UI threads and leave it active until exit.
         let previous = unsafe {
@@ -94,8 +94,8 @@ fn run() -> Result<(), ()> {
         let ui = RuneUi::load().map_err(|_| ())?;
         ui.ssh_notification(&prompt, || {
             NOTIFICATION_ENDED.load(Ordering::Acquire)
-                || unsafe { libc::getppid() } != parent
-                || parent <= 1
+                || rustix::process::getppid() != parent
+                || parent.is_none_or(|pid| pid.as_raw_nonzero().get() <= 1)
         });
         return Ok(());
     }

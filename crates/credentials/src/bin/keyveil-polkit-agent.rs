@@ -13,11 +13,22 @@ use std::{
 use zbus::{message::Header, zvariant::OwnedValue};
 const PATH: &str = "/org/keyveil/AuthenticationAgent";
 const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
+type Pending = (String, Arc<AtomicBool>);
 struct Agent {
     authority: String,
-    active: Mutex<Option<(String, Arc<AtomicBool>)>>,
+    active: Mutex<Option<Pending>>,
 }
 impl Agent {
+    fn pending(&self) -> zbus::fdo::Result<std::sync::MutexGuard<'_, Option<Pending>>> {
+        self.active.lock().map_err(|poisoned| {
+            // A partial request is only taken to cancel and discard it. The
+            // poisoned state remains unavailable for subsequent requests.
+            if let Some((_, stop)) = poisoned.into_inner().take() {
+                stop.store(true, Ordering::Release);
+            }
+            zbus::fdo::Error::Failed("Authentication state unavailable".into())
+        })
+    }
     fn sender(&self, header: &Header<'_>) -> zbus::fdo::Result<()> {
         if header.sender().map(|s| s.as_str()) != Some(self.authority.as_str()) {
             return Err(zbus::fdo::Error::AccessDenied(
@@ -52,7 +63,7 @@ impl Agent {
         }
         let stopped = Arc::new(AtomicBool::new(false));
         {
-            let mut active = self.active.lock().unwrap();
+            let mut active = self.pending()?;
             if active.is_some() {
                 return Err(zbus::fdo::Error::Failed(
                     "Authentication already active".into(),
@@ -109,7 +120,7 @@ impl Agent {
                 Err(_) => async_io::Timer::after(Duration::from_millis(20)).await,
             };
         };
-        self.active.lock().unwrap().take();
+        self.pending()?.take();
         if stopped.load(Ordering::Acquire) {
             return Err(zbus::fdo::Error::Failed("Authentication cancelled".into()));
         }
@@ -121,7 +132,7 @@ impl Agent {
         #[zbus(header)] header: Header<'_>,
     ) -> zbus::fdo::Result<()> {
         self.sender(&header)?;
-        if let Some((current, stop)) = self.active.lock().unwrap().as_ref()
+        if let Some((current, stop)) = self.pending()?.as_ref()
             && current == cookie
         {
             stop.store(true, Ordering::Release);
@@ -150,7 +161,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "org.freedesktop.login1.Session",
     )?;
     let (uid, _): (u32, zbus::zvariant::OwnedObjectPath) = session.get_property("User")?;
-    if uid != unsafe { libc::getuid() }
+    if uid != rustix::process::getuid().as_raw()
         || !session.get_property::<bool>("Active")?
         || session.get_property::<bool>("Remote")?
     {
@@ -192,7 +203,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => break,
         }
     }
-    if let Some((_, stop)) = guard.active.lock().unwrap().as_ref() {
+    if let Some((_, stop)) = guard.pending()?.as_ref() {
         stop.store(true, Ordering::Release);
     }
     Err("Polkit authority disconnected".into())
@@ -210,6 +221,25 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poisoned_pending_request_is_cancelled_and_rejected() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let agent = Agent {
+            authority: ":1.42".into(),
+            active: Mutex::new(Some(("cookie".into(), stopped.clone()))),
+        };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = agent.active.lock().unwrap();
+            panic!("interrupted request");
+        }));
+        assert!(
+            agent
+                .cancel_authentication("cookie", header(":1.42").header())
+                .is_err()
+        );
+        assert!(stopped.load(Ordering::Acquire));
+    }
     fn header(sender: &str) -> zbus::Message {
         zbus::Message::method_call(PATH, "CancelAuthentication")
             .unwrap()

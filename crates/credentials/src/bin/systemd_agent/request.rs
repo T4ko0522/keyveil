@@ -51,15 +51,9 @@ fn read(path: &Path, uid: u32) -> io::Result<(fs::Metadata, String)> {
     }
     Ok((metadata, text))
 }
-fn now() -> io::Result<u64> {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(time.tv_sec as u64 * 1_000_000 + time.tv_nsec as u64 / 1000)
+fn now() -> u64 {
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    time.tv_sec as u64 * 1_000_000 + time.tv_nsec as u64 / 1000
 }
 
 enum Destination {
@@ -223,7 +217,7 @@ impl Request {
         identity(&metadata) == self.id
             && text == self.text
             && identity(&socket) == self.socket_id
-            && (self.deadline == 0 || now().is_ok_and(|now| now < self.deadline))
+            && (self.deadline == 0 || now() < self.deadline)
             && socket.uid() == self.owner
             && matches!(poll(&mut fds, Some(&Timespec::default())), Ok(0))
     }

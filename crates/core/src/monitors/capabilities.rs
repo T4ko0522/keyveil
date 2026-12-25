@@ -1,7 +1,7 @@
 //! Read-only registry capabilities. No output or toplevel objects are bound.
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
     io,
-    os::fd::AsRawFd,
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -102,17 +102,11 @@ pub(super) fn wait_for<D: 'static>(
         if remaining.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        let mut fd = libc::pollfd {
-            fd: connection.backend().poll_fd().as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let result = unsafe { libc::poll(&mut fd, 1, remaining.as_millis().max(1) as i32) };
-        if result == 0 {
+        let timeout = Timespec::try_from(remaining).map_err(io::Error::other)?;
+        let backend = connection.backend();
+        let fd = PollFd::from_borrowed_fd(backend.poll_fd(), PollFlags::IN);
+        if poll(&mut [fd], Some(&timeout))? == 0 {
             return Err(io::ErrorKind::TimedOut.into());
-        }
-        if result < 0 {
-            return Err(io::Error::last_os_error());
         }
         guard.read().map_err(io::Error::other)?;
     }

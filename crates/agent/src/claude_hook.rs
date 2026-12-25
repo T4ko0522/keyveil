@@ -32,8 +32,9 @@ fn start(pid: u32) -> Option<u64> {
         .ok()
 }
 fn safe(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .is_ok_and(|m| m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0)
+    fs::symlink_metadata(path).is_ok_and(|m| {
+        m.is_dir() && m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0
+    })
 }
 fn directory(root: &Path) -> Option<PathBuf> {
     if !root.is_absolute() || !safe(root) {
@@ -159,7 +160,7 @@ pub(super) fn apply(id: &mut Identity, ctx: &Context<'_>) {
             .ok()?;
         let meta = file.metadata().ok()?;
         if !meta.is_file()
-            || meta.uid() != unsafe { libc::geteuid() }
+            || meta.uid() != rustix::process::geteuid().as_raw()
             || meta.mode() & 0o077 != 0
             || meta.len() > 4096
         {

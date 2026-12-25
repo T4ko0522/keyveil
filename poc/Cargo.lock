@@ -406,6 +406,7 @@ dependencies = [
  "http",
  "keyveil-core",
  "libc",
+ "rustix",
  "serde",
  "serde_json",
  "toml",
@@ -428,6 +429,7 @@ name = "keyveil-core"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "rustix",
  "serde",
  "serde_json",
  "toml",

@@ -1,4 +1,6 @@
 //! Literal command contracts and launch sequencing. No privileged command is executed here.
+#![cfg_attr(not(test), forbid(unsafe_code))]
+
 mod claude;
 pub mod claude_hook;
 mod codex;
@@ -564,16 +566,19 @@ impl DirectChild {
             return Err(std::io::Error::other("cancellation already requested"));
         }
         self.cancellation_requested = true;
-        let group = -(self.child.id() as i32);
+        use rustix::{
+            io::Errno,
+            process::{Pid, Signal, kill_process_group, test_kill_process_group},
+        };
+        let group = Pid::from_child(&self.child);
         // The group was created for this child before exec. No host group is targeted.
-        let result = unsafe { libc::kill(group, libc::SIGKILL) };
-        if result != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
-            return Err(std::io::Error::last_os_error());
+        match kill_process_group(group, Signal::KILL) {
+            Ok(()) | Err(Errno::SRCH) => {}
+            Err(error) => return Err(error.into()),
         }
         let child_status = self.child.wait()?;
         // Zombies or descendants that changed groups prevent a general stop guarantee.
-        let group_gone = unsafe { libc::kill(group, 0) } != 0
-            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        let group_gone = test_kill_process_group(group) == Err(Errno::SRCH);
         Ok(Cancellation {
             child_status,
             group_gone,
@@ -692,8 +697,9 @@ fn environment(key: &str) -> Option<String> {
 
 fn resolve_hints(id: &mut Identity, ctx: &context::Context<'_>) {
     if id.harness.source == Source::Detected {
-        let name = id.harness.value.clone().unwrap();
-        resolve(id, &name, &[], ctx);
+        if let Some(name) = id.harness.value.take() {
+            resolve(id, &name, &[], ctx);
+        }
     } else if id.harness.source == Source::Inferred
         && id.harness.value.as_deref() == Some("opencode")
     {

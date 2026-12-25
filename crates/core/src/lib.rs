@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), forbid(unsafe_code))]
+
 pub mod host;
 pub mod monitors;
 pub mod usb;

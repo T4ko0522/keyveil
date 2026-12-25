@@ -110,10 +110,10 @@ fn sway(path: &Path, kind: u32) -> io::Result<Value> {
     stream.write_all(&kind.to_ne_bytes())?;
     let mut header = [0; 14];
     stream.read_exact(&mut header)?;
-    if &header[..6] != b"i3-ipc" || u32::from_ne_bytes(header[10..14].try_into().unwrap()) != kind {
+    if &header[..6] != b"i3-ipc" || header[10..] != kind.to_ne_bytes() {
         return Err(invalid());
     }
-    let len = u32::from_ne_bytes(header[6..10].try_into().unwrap()) as usize;
+    let len = u32::from_ne_bytes(header[6..10].try_into().map_err(|_| invalid())?) as usize;
     if len > 4 * 1024 * 1024 {
         return Err(invalid());
     }

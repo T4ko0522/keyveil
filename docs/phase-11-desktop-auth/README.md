@@ -1,0 +1,9 @@
+# Phase 11　デスクトップ認証の拡張
+
+GCR 4 用の[本体と Home Manager の個別設定](desktop-auth.md#導入と復旧)を実装。[登録直後の要求失敗 #77](https://github.com/T4ko0522/keyveil/issues/77)と[非空入力を空と判定する問題 #79](https://github.com/T4ko0522/keyveil/issues/79)を修正し、隔離 Sway で実キーリングの作成・解除・取消と登録交代を確認した。
+
+[ロック後の再入力試験の時間切れ #80](https://github.com/T4ko0522/keyveil/issues/80)を受け、試験で画面の描画を待つようにした。再開後の最終確認を含め、変更後は 6 要求を 3 回完走した。
+
+PoC の実 UI と表示権を接続。両 GCR で入力・再入力・ロック後の破棄を確認した。[終了異常 #76](https://github.com/T4ko0522/keyveil/issues/76)を再現し、ワーカー回収とイベントへの同期を修正した後は GCR 3 の 3 回連続、計 15 会話が正常終了した。[手順と検証範囲](../poc/p16-desktop-agents/implementation.md#gcr-と実-ui-の結合)を参照。
+
+単一モードの[待機再開問題 #60](https://github.com/T4ko0522/keyveil/issues/60)を避けるため、複数モードで要求を分離した。Pinentry の区間計測から事前起動は見送った。

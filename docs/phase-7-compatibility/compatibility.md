@@ -60,7 +60,7 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 ## 追加候補の経路別評価
 
-以下は実装と一次資料による評価で、追加環境での実測ではない。現在の接続検出は `crates/core/src/usb/yubikey.rs` の Yubico VID `1050` に限定される。[P07](../poc/p07-touch/summary.md) で確認した FIDO 選択要求は試験プログラム自身が発行したもの。
+以下は実装と一次資料に基づく評価。隔離環境での検証結果は経路ごとに後述する。現在の接続検出は `crates/core/src/usb/yubikey.rs` の Yubico VID `1050` に限定される。[P07](../poc/p07-touch/summary.md) で確認した FIDO 選択要求は試験プログラム自身が発行したもの。
 
 | 対象 | 既存経路との関係と次の確認 |
 | --- | --- |
@@ -108,6 +108,12 @@ Pi では一時 HOME に Home Manager の 2 世代を順に適用した。`home.
 
 ## OpenVPN と実 AskPass UI
 
-外部通信を遮断した環境で、OpenVPN 2.6.23 の管理用 Unix ソケットと実 SSH AskPass を一時的な Rust 試験で接続した。専用 Sway と実デーモン、模擬 logind を使用した。
+外部通信を遮断し、OpenVPN 2.6.23 の管理用 Unix ソケットと実 SSH AskPass を専用 Sway ・実デーモン・模擬 logind で接続した。通常要求では入力後の Escape とロックで回答が破棄され、次の要求で管理チャネルがダミーのユーザー名とパスワードを受理した。
 
-入力後の Escape と入力中のロックでは AskPass が回答を返さず、試験側も認証コマンドを送らなかった。次の要求ではダミーのユーザー名とパスワードを管理チャネルが受理した。3 件とも管理ソケットを切断すると OpenVPN が終了した。製品への専用連携の追加、実 VPN の接続・認証、追加質問の実画面、OTP の方式判定は対象外。
+[追加質問の試験](../../poc/overlay/tests/openvpn.rs)では、`static-challenge` を受けてパスワードと追加回答を別々の画面に入力した。追加回答の入力後に Escape またはロックで取り消すと、先のパスワードも含めて認証コマンドを送らなかった。次の要求では異なる 2 値を `SCRV1` にまとめ、管理チャネルがユーザー名と回答を受理した。3 条件とも管理ソケット切断後に OpenVPN が終了した。接続処理は試験専用で、実 VPN の認証や OTP の方式・期限は未検証。
+
+本体の `keyveil-ssh-askpass` と `keyveild` を debug ビルドし、ソフトウェア Vulkan ドライバーの JSON を `VK_DRIVER_FILES` に指定して実行する。
+
+```sh
+nix develop -c nix shell nixpkgs#sway nixpkgs#openvpn -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-poc-overlay --test openvpn -- --ignored
+```

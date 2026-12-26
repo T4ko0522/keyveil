@@ -13,6 +13,8 @@ mod hyprland;
 mod keyboard;
 #[path = "wayland/niri.rs"]
 mod niri;
+#[path = "wayland/openvpn.rs"]
+mod openvpn;
 use std::{
     env, fs,
     io::{BufRead, BufReader},
@@ -110,7 +112,7 @@ fn main() {
     let preview = fs::canonicalize(env::args_os().nth(1).expect("preview binary")).unwrap();
     let basic = matches!(
         env::args().nth(2).as_deref(),
-        Some("--basic" | "--applications")
+        Some("--basic" | "--applications" | "--openvpn")
     );
     // Hyprland appends its instance signature to the Unix socket path.
     let root = env::temp_dir().join(format!("kv-w-{}", std::process::id()));
@@ -164,6 +166,9 @@ fn main() {
     exit.arg("-s").arg(&ipc).arg("exit").stderr(Stdio::null());
     let _sway = Sway { launcher, exit };
     let wayland = socket(&root, "wayland-");
+    if env::args().nth(2).as_deref() == Some("--openvpn") {
+        return openvpn::exercise(&root, &wayland, &preview, run);
+    }
     if env::args().nth(2).as_deref() == Some("--applications") {
         return applications::exercise(&root, &wayland, &preview, run);
     }

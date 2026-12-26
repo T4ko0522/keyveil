@@ -2,7 +2,7 @@
 
 [実行前フック](compatibility.md#実行前フックの配布と登録)を FUSE なしの最小 AppImage と Home Manager で検証した。
 
-[OpenVPN の管理用ソケットと実 AskPass 画面](compatibility.md#openvpn-と実-askpass-ui)で、取消・ロック時の回答破棄と次の要求への応答を確認した。KeePassXC CLI でも同じ 3 条件を再検証した。
+[OpenVPN と実 AskPass](compatibility.md#openvpn-と実-askpass-ui) で通常要求と追加質問を検証した。追加質問の取消・ロック時は回答を送らず、次の要求で両方の入力を管理チャネルが受理した。KeePassXC CLI でも取消・ロック・再要求を確認した。
 
 [FUSE を使えない環境での Git 署名 #96](https://github.com/T4ko0522/keyveil/issues/96) の起動条件を設定出力に追記。隔離した最小 AppImage で Git から OpenPGP と SSH のダミーヘルパーを起動し、実鍵は使用していない。
 

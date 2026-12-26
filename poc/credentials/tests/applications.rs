@@ -1,4 +1,7 @@
 //! Opt-in observations. No user's home, keys, configuration or network access.
+#[path = "../../openvpn.rs"]
+mod openvpn;
+use openvpn::{base64, challenge_reply};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
@@ -24,29 +27,6 @@ fn askpass_reply_and_cancellation_are_distinct() {
     assert_eq!(base64(b"f"), "Zg==");
     assert_eq!(base64(b"fo"), "Zm8=");
     assert_eq!(base64(b"foo"), "Zm9v");
-}
-
-fn base64(input: &[u8]) -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut output = String::new();
-    for chunk in input.chunks(3) {
-        let a = chunk[0];
-        let b = chunk.get(1).copied().unwrap_or(0);
-        let c = chunk.get(2).copied().unwrap_or(0);
-        output.push(ALPHABET[(a >> 2) as usize] as char);
-        output.push(ALPHABET[((a & 3) << 4 | b >> 4) as usize] as char);
-        output.push(if chunk.len() > 1 {
-            ALPHABET[((b & 15) << 2 | c >> 6) as usize] as char
-        } else {
-            '='
-        });
-        output.push(if chunk.len() > 2 {
-            ALPHABET[(c & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    output
 }
 
 fn input_reply(prompt: &str, answer: Option<&str>) -> Option<Vec<u8>> {
@@ -101,19 +81,12 @@ fn openvpn_password_and_static_challenge_have_distinct_prompts() {
                 (challenge || !cancelled).then_some("example-fixture"),
             );
             let response = if challenge {
-                input_reply(
+                let answer = input_reply(
                     "Fixture response",
                     (!cancelled).then_some("fixture-response"),
-                )
-                .map(|response| {
-                    let password = password.unwrap();
-                    format!(
-                        "SCRV1:{}:{}\n",
-                        base64(password.strip_suffix(b"\n").unwrap()),
-                        base64(response.strip_suffix(b"\n").unwrap())
-                    )
-                    .into_bytes()
-                })
+                );
+                challenge_reply(password.as_deref(), answer.as_deref())
+                    .map(|value| format!("{value}\n").into_bytes())
             } else {
                 password
             };

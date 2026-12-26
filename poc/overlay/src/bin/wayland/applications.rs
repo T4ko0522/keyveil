@@ -97,33 +97,7 @@ pub(super) fn exercise(
             Event::Focused
         );
         thread::sleep(Duration::from_millis(500));
-        let client = |name: &Path| {
-            let mut command = run(name);
-            command
-                .env("WAYLAND_DISPLAY", wayland)
-                .env("SWAYSOCK", super::socket(root, "sway-ipc."));
-            command
-        };
-        let x = output_x(&client) + 500;
-        for request in [
-            "focus output HEADLESS-1".to_owned(),
-            format!("seat seat0 cursor set {x} 89"),
-            "seat seat0 cursor press button1".into(),
-            "seat seat0 cursor release button1".into(),
-        ] {
-            assert!(
-                client(Path::new("swaymsg"))
-                    .arg(request)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
-        await_value(|| {
-            input_ready
-                .load(std::sync::atomic::Ordering::Acquire)
-                .then_some(())
-        });
+        focus_field(root, wayland, &run, &input_ready);
         key(30);
         match mode {
             "cancel" => key(1),
@@ -147,4 +121,39 @@ pub(super) fn exercise(
         idle();
         println!("KEYVEIL_APPLICATION keepassxc {mode}=ok");
     }
+}
+
+pub(super) fn focus_field(
+    root: &Path,
+    wayland: &Path,
+    run: &impl Fn(&Path) -> Command,
+    input_ready: &std::sync::atomic::AtomicBool,
+) {
+    let client = |name: &Path| {
+        let mut command = run(name);
+        command
+            .env("WAYLAND_DISPLAY", wayland)
+            .env("SWAYSOCK", super::socket(root, "sway-ipc."));
+        command
+    };
+    let x = output_x(&client) + 500;
+    for request in [
+        "focus output HEADLESS-1".to_owned(),
+        format!("seat seat0 cursor set {x} 89"),
+        "seat seat0 cursor press button1".into(),
+        "seat seat0 cursor release button1".into(),
+    ] {
+        assert!(
+            client(Path::new("swaymsg"))
+                .arg(request)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    await_value(|| {
+        input_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+            .then_some(())
+    });
 }

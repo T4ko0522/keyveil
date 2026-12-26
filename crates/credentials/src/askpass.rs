@@ -61,9 +61,11 @@ pub fn respond(secret: SecretString, output: &mut impl Write) -> Result<(), Erro
         if value.contains(['\n', '\r', '\0']) {
             return Err(Error::InvalidInput);
         }
-        writeln!(output, "{value}").map_err(Error::Output)?;
-        output.flush().map_err(Error::Output)
-    })
+        writeln!(output, "{value}").map_err(Error::Output)
+    })?;
+    // The writer no longer borrows the response. A flush may block.
+    drop(secret);
+    output.flush().map_err(Error::Output)
 }
 
 /// OpenSSH's user-presence notification. Other `none` hints remain informational.

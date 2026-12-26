@@ -19,6 +19,9 @@ extern "C" fn notification_ended(_: libc::c_int) {
 }
 
 fn main() -> ExitCode {
+    if keyveil_credentials::memory::protect().is_err() {
+        return ExitCode::FAILURE;
+    }
     if run().is_ok() {
         ExitCode::SUCCESS
     } else {
@@ -144,7 +147,7 @@ fn run() -> Result<(), ()> {
         mode.as_deref(),
         &prompt,
         &mut ui,
-        &mut std::io::stdout().lock(),
+        &mut keyveil_credentials::memory::response_file().map_err(|_| ())?,
     )
     .map_err(|_| ())
 }

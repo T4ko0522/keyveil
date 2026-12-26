@@ -166,6 +166,9 @@ fn run() -> io::Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    if keyveil_credentials::memory::protect().is_err() {
+        return ExitCode::FAILURE;
+    }
     match run() {
         Ok(status) => status,
         Err(_) => {

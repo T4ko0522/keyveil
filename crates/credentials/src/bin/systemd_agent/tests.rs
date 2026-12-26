@@ -5,6 +5,123 @@ use std::{
 };
 
 #[test]
+fn isolated_relay_withdrawal_and_partial_disconnect_do_not_contaminate_next_reply() {
+    use std::{
+        io::{Read, Write},
+        net::Shutdown,
+        os::unix::net::UnixStream,
+        process::{Command, Stdio},
+        thread,
+        time::{Duration, Instant},
+    };
+    const CHILD: &str = "KEYVEIL_PHASE8_SYSTEMD_CHILD";
+    const SECRET: &str = "phase8-private-systemd-password";
+    if std::env::var_os(CHILD).is_some() {
+        keyveil_credentials::memory::protect().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let file = root.path().join("ask.fixture");
+        let socket = root.path().join("socket");
+        let receiver = UnixDatagram::bind(&socket).unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_millis(30)))
+            .unwrap();
+        let owner = rustix::process::geteuid().as_raw();
+        for action in ["answer", "cancel", "withdraw", "partial", "answer"] {
+            fs::write(
+                &file,
+                format!(
+                    "[Ask]\nPID={}\nSocket={}\nMessage=current-question\n",
+                    std::process::id(),
+                    socket.display()
+                ),
+            )
+            .unwrap();
+            let (mut client, server) = UnixStream::pair().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            thread::scope(|scope| {
+                let worker = scope.spawn(|| super::relay::serve(server, root.path()));
+                if action == "partial" {
+                    let expected = request::Request::load(&file).unwrap().snapshot();
+                    client.write_all(b"ask.fixture\n").unwrap();
+                    let mut snapshot = vec![0; expected.len()];
+                    client.read_exact(&mut snapshot).unwrap();
+                    assert_eq!(snapshot, expected.as_bytes());
+                    client
+                        .write_all(&((SECRET.len() + 2) as u16).to_be_bytes())
+                        .unwrap();
+                    client.write_all(b"+").unwrap();
+                    client.write_all(SECRET.as_bytes()).unwrap();
+                    client.shutdown(Shutdown::Both).unwrap();
+                } else {
+                    let query = request::Request::via_relay(&file, client, owner).unwrap();
+                    match action {
+                        "answer" => query.reply(Some(SECRET)).unwrap(),
+                        "cancel" => query.reply(None).unwrap(),
+                        "withdraw" => (),
+                        _ => unreachable!(),
+                    }
+                    drop(query);
+                }
+                assert_eq!(worker.join().unwrap().is_ok(), action != "partial");
+            });
+            let mut data = [0; 128];
+            match action {
+                "answer" => {
+                    let size = receiver.recv(&mut data).unwrap();
+                    assert_eq!(&data[..size], format!("+{SECRET}").as_bytes());
+                }
+                "cancel" => {
+                    assert_eq!(receiver.recv(&mut data).unwrap(), 1);
+                    assert_eq!(data[0], b'-');
+                }
+                "withdraw" | "partial" => assert!(receiver.recv(&mut data).is_err()),
+                _ => unreachable!(),
+            }
+            assert!(
+                receiver.recv(&mut data).is_err(),
+                "duplicate or stale reply"
+            );
+        }
+        return;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::isolated_relay_withdrawal_and_partial_disconnect_do_not_contaminate_next_reply",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(15) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("isolated systemd relay fixture timed out");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    for log in [&output.stdout, &output.stderr] {
+        assert!(
+            !log.windows(SECRET.len())
+                .any(|bytes| bytes == SECRET.as_bytes())
+        );
+    }
+    assert!(
+        output.status.success(),
+        "isolated systemd relay fixture failed"
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"));
+}
+
+#[test]
 fn request_rejects_expiration_and_replacement_before_reply() {
     let root = tempfile::tempdir().unwrap();
     fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
@@ -267,7 +384,10 @@ fn relay_startup_race_retries_the_pending_request_without_a_new_file_event() {
     let path = root.path().join("ask.1");
     fs::write(&path, "fixture").unwrap();
     let mut watcher = super::watch::Watcher::default();
-    assert_eq!(watcher.pending(root.path()).unwrap(), [path.clone()]);
+    assert_eq!(
+        watcher.pending(root.path()).unwrap(),
+        std::slice::from_ref(&path)
+    );
     watcher.retry(&path);
     watcher.wait().unwrap();
     assert_eq!(watcher.pending(root.path()).unwrap(), [path]);
@@ -331,6 +451,10 @@ fn relay_withdrawal_and_invalid_frames_never_send_a_datagram() {
     .unwrap();
     for packet in [
         b"".as_slice(),
+        b"\0",
+        b"\0\0",
+        b"\xff\xff",
+        b"\0\x02+\xff",
         b"\0\x02--",
         b"\0\x03+\0a",
         b"\0\x04+ab",

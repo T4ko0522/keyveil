@@ -59,16 +59,80 @@ pub fn serve(mut stream: UnixStream, directory: &Path) -> io::Result<()> {
     }
     stream.read_exact(&mut len[1..])?;
     let size = usize::from(u16::from_be_bytes(len));
+    receive_packet(stream, size, |answer| request.reply(answer))
+}
+
+fn receive_packet(
+    mut stream: impl Read,
+    size: usize,
+    reply: impl FnOnce(Option<&str>) -> io::Result<()>,
+) -> io::Result<()> {
     if !(1..=MAX_PASSWORD_BYTES + 1).contains(&size) {
         return Err(invalid());
     }
     let mut packet = Zeroizing::new(vec![0u8; size]);
     stream.read_exact(&mut packet)?;
     match packet.as_slice() {
-        b"-" => request.reply(None),
-        [b'+', value @ ..] => {
-            request.reply(Some(std::str::from_utf8(value).map_err(|_| invalid())?))
-        }
+        b"-" => reply(None),
+        [b'+', value @ ..] => reply(Some(std::str::from_utf8(value).map_err(|_| invalid())?)),
         _ => Err(invalid()),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/support/secret_allocation.rs"]
+mod allocation;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ObservedPacket<'a> {
+        data: &'a [u8],
+        tracked: bool,
+    }
+
+    impl Read for ObservedPacket<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if !self.tracked {
+                // receive_packet initializes the whole buffer even on short input.
+                allocation::track(buf);
+                self.tracked = true;
+            }
+            self.data.read(buf)
+        }
+    }
+
+    #[test]
+    fn relay_wipes_the_packet_on_success_withdrawal_and_failure() {
+        drop(allocation::fixture());
+        allocation::observed(false);
+        for (data, size, expected, fail) in [
+            (b"+abc".as_slice(), 4, Some(Some("abc")), false),
+            (b"+abc", 4, Some(Some("abc")), true),
+            (b"-", 1, Some(None), false),
+            (b"+ab", 4, None, false),
+            (b"+\xff", 2, None, false),
+            (b"?abc", 4, None, false),
+        ] {
+            let reader = ObservedPacket {
+                data,
+                tracked: false,
+            };
+            let mut called = false;
+            let result = receive_packet(reader, size, |answer| {
+                assert!(allocation::pending());
+                assert_eq!(Some(answer), expected);
+                called = true;
+                if fail {
+                    Err(io::ErrorKind::BrokenPipe.into())
+                } else {
+                    Ok(())
+                }
+            });
+            allocation::observed(true);
+            assert_eq!(called, expected.is_some());
+            assert_eq!(result.is_ok(), called && !fail);
+        }
     }
 }

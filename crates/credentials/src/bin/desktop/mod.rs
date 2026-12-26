@@ -1,7 +1,10 @@
 use keyveil_credentials::{askpass, display::RuneUi};
-use std::{env, io, process::ExitCode};
+use std::{env, process::ExitCode};
 
 pub fn run(source: askpass::Source) -> ExitCode {
+    if keyveil_credentials::memory::protect().is_err() {
+        return ExitCode::FAILURE;
+    }
     let mut args = env::args_os().skip(1);
     let Some(prompt) = args.next().and_then(|arg| arg.into_string().ok()) else {
         return ExitCode::FAILURE;
@@ -15,7 +18,10 @@ pub fn run(source: askpass::Source) -> ExitCode {
     let Some(answer) = ui.askpass_input(source, &prompt) else {
         return ExitCode::FAILURE;
     };
-    match askpass::respond(answer, &mut io::stdout().lock()) {
+    let Ok(mut response) = keyveil_credentials::memory::response_file() else {
+        return ExitCode::FAILURE;
+    };
+    match askpass::respond(answer, &mut response) {
         Ok(()) => {
             ui.response_sent();
             ExitCode::SUCCESS

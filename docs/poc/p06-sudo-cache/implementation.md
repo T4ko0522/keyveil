@@ -52,3 +52,9 @@ Niri の一時設定で `agent_sudo.use_auth_cache = true` とし、`keyveil sud
 ## 起動前の再確認が遅延した場合
 
 [P05 の隔離 VM](../p05-sudo-lifecycle/implementation.md#起動前の再確認の遅延) で各設定につき 5 件の要求を送った。試験用 PAM の認証はキャッシュ無効時に 5 回、有効時は初回の 1 回だけだった。有効時は保留後の再開を含めて同じ昇格セッションを再利用した。実機の sudo キャッシュの端末間共有と失効時刻は未検証。
+
+## 端末別の認証と失効
+
+隔離 VM で sudo に `timestamp_type=tty`、`timestamp_timeout=0.1`（6 秒）を指定した。別セッションの制御端末 A、B からゲストの `/run/wrappers/bin/sudo` を直接呼び、試験用 PAM の認証回数を記録した。
+
+A、B、A、B、8 秒待機後の A の順に実行すると、累積認証回数は 1、2、2、2、3 回だった。終了コードは全て 0。Keyveil 独自のセッション再利用や実機の設定はこの試験の対象外。

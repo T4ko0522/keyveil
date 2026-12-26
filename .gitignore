@@ -1,3 +1,4 @@
 /target/
 /poc/target/
+/poc/agent/kani/target/
 /.codex-attachments/

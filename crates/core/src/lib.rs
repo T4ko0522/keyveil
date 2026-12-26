@@ -33,7 +33,8 @@ mod tests {
     fn defaults_are_private() {
         let c: Config = toml::from_str("").unwrap();
         assert!(
-            !c.agent_sudo.use_auth_cache
+            !c.agent_sudo.mcp
+                && !c.agent_sudo.use_auth_cache
                 && c.audit.enabled
                 && !c.audit.include_arguments
                 && !c.audit.include_impact
@@ -74,6 +75,7 @@ pub struct Overlay {
 #[serde(default, deny_unknown_fields)]
 pub struct AgentSudo {
     pub use_auth_cache: bool,
+    pub mcp: bool,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

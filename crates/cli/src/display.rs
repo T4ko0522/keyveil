@@ -209,6 +209,9 @@ pub fn show(
         deadline_ms,
     };
     loop {
+        if matches!(&request, Request::Sudo(exec) if exec.withdrawn()) {
+            return Report::interrupted(Reason::User, true);
+        }
         if now_ms() >= deadline_ms {
             return Report::interrupted(Reason::Deadline, true);
         }
@@ -290,6 +293,9 @@ pub fn show(
                     .is_err_and(|e| e == mpsc::TryRecvError::Disconnected)
                 {
                     break Reason::UiDisconnected;
+                }
+                if matches!(&request, Request::Sudo(exec) if exec.withdrawn()) {
+                    break Reason::User;
                 }
                 if now_ms() >= deadline_ms {
                     break Reason::Deadline;

@@ -43,6 +43,7 @@ pub struct Execution {
     cache: bool,
     may_delegate: bool,
     gate: LaunchGate,
+    pub(crate) control: Option<std::sync::Arc<std::os::unix::net::UnixStream>>,
     binding: Option<crate::session::Binding>,
     child: Option<Sudo>,
     origin: Option<Instant>,
@@ -54,6 +55,7 @@ impl Execution {
             cache,
             may_delegate: false,
             gate: LaunchGate::new(cache),
+            control: None,
             binding: None,
             child: None,
             origin: None,
@@ -64,6 +66,9 @@ impl Execution {
             may_delegate: true,
             ..Self::new(invocation, false)
         }
+    }
+    pub fn withdrawn(&self) -> bool {
+        self.control.as_deref().is_some_and(crate::mcp::withdrawn)
     }
     pub fn bind(&mut self, id: &str, deadline: u64) -> std::io::Result<()> {
         if self.binding.is_some() || self.origin.is_some() {
@@ -132,6 +137,10 @@ impl Execution {
             if let Err(reason) = check_lease() {
                 child.abandon();
                 return Err(reason);
+            }
+            if self.withdrawn() {
+                child.abandon();
+                return Err(Reason::User);
             }
             match commit_launch(
                 &mut self.gate,

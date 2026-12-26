@@ -50,9 +50,11 @@ Nix パッケージには専用コマンドを含める。MCP はローカル実
 
 `[agent_sudo]` の `mcp = true` でのみ `keyveil mcp` を起動できる。[stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) で sudo 一つを公開。impact、executable、arguments、正規化済みの絶対パス cwd が必須。要求は 1 行 8 KiB 以内、同時に 1 件、同じ接続で 4,096 個までの一意な ID に限る。応答は requestId、outcome、exitCode。子の出力は返さない。
 
+MCP の受付・終了履歴のロック待ちはそれぞれ最大 5 秒で、取消・切断時には待機を打ち切る。受付記録に失敗した要求は実行せず、`failed` と終了コードなしを返す。終了記録の失敗時は確定済みの結果と終了コードを保持する。どちらの場合も応答に `warning` として `history-save-failed` を加える。
+
 入力と ID の検査、制御ソケットの切断、出力停止の試験が成功。出力待ちが取消伝達を止めないよう専用書込スレッドと上限付きキューを使う。MCP と認証キャッシュは既定で無効。
 
-`cargo test -j1 -p keyveil-cli --test mcp` で 3 件成功。専用 HOME と模擬デーモンで実 CLI と stdio サーバーを動かし、キャッシュの有無それぞれで、空引数・改行・引用符・作業場所・影響説明と拒否結果が履歴上で一致した。ID の再利用、無効時の起動を拒否し、表示待ちの取消と EOF は取り消しとして記録された。
+`cargo test -j1 -p keyveil-cli --test mcp` で 11 件成功。専用 HOME と模擬デーモンで実 CLI と stdio サーバーを動かし、キャッシュの有無それぞれで、空引数・改行・引用符・作業場所・影響説明と拒否結果が履歴上で一致した。ID の再利用、無効時の起動を拒否し、表示待ちの取消と EOF は取り消しとして記録された。履歴保存失敗と worker 通信断の応答、標準入力終了時の送信完了、出力停止中の取消も確認した。
 
 [起動境界](../phase-8-security/security.md#起動照合)で両経路の表示文字列とコマンドを比較し、許可消費後の最終照合中に切断した場合も起動を拒否した。[使い捨て VM](../poc/p05-sudo-lifecycle/implementation.md#microvmnix-での実行) ではキャッシュの有無それぞれで実 sudo を経由し、実引数、作業場所、終了コード、履歴を照合した。起動前後の明示取消と EOF の 4 通りが成功。
 

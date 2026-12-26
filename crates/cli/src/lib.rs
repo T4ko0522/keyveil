@@ -6,6 +6,7 @@ mod display;
 mod execution;
 mod export;
 mod history;
+mod mcp;
 pub mod plugin;
 mod session;
 mod status;
@@ -19,7 +20,8 @@ use keyveil_agent::{
 use keyveil_core::{Config, japanese, xdg_dir};
 use keyveil_history::{History, Observation, Record};
 use std::{
-    env, io,
+    env,
+    io::{self, Write},
     process::{Command, ExitCode},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -109,6 +111,12 @@ fn run() -> io::Result<u8> {
         return Ok(0);
     }
     let config = Config::load()?;
+    if cmd == "mcp" && rest.is_empty() {
+        return mcp::serve(config);
+    }
+    if cmd == "mcp-sudo" {
+        return mcp::worker(config, rest);
+    }
     if cmd == "notify" {
         use display::TouchSource;
         let source = match rest {
@@ -147,6 +155,39 @@ fn run_sudo(
     inv: Invocation,
     provider: Option<&dyn ProviderAdapter>,
 ) -> io::Result<u8> {
+    let (report, history_failed) = match run_request(config, inv, provider, None)? {
+        RequestResult::ReceiptFailed(error) => return Err(error),
+        RequestResult::Finished {
+            report,
+            history_failed,
+        } => (report, history_failed),
+    };
+    if history_failed {
+        let warning = if japanese() {
+            "終了履歴の保存に失敗しました。"
+        } else {
+            "Could not save history for the completed request."
+        };
+        let _ = writeln!(io::stderr().lock(), "{warning}");
+    }
+    Ok(report.status())
+}
+
+enum RequestResult {
+    // No display or execution exists until the receipt has been saved.
+    ReceiptFailed(io::Error),
+    Finished {
+        report: execution::Report,
+        history_failed: bool,
+    },
+}
+
+fn run_request(
+    config: Config,
+    inv: Invocation,
+    provider: Option<&dyn ProviderAdapter>,
+    control: Option<std::sync::Arc<std::os::unix::net::UnixStream>>,
+) -> io::Result<RequestResult> {
     let id = keyveil_daemon::new_request_id()?;
     let start = Instant::now();
     let plan = provider
@@ -162,7 +203,15 @@ fn run_sudo(
     if provider.is_some() {
         row.kind = "plugin-sudo".into();
     }
-    store.record(row.clone())?;
+    let record = |row| match control.as_deref() {
+        Some(stream) => {
+            store.record_interruptible(row, mcp::AUDIT_LOCK_TIMEOUT, || mcp::withdrawn(stream))
+        }
+        None => store.record(row),
+    };
+    if let Err(error) = record(row.clone()) {
+        return Ok(RequestResult::ReceiptFailed(error));
+    }
     let mut state = display::agent(&inv, &row.identity, cache, config.theme);
     if row.identity.harness.source == keyveil_agent::Source::Unknown
         && let Some(keyveil_agent::preview::Source::Provider { tool, .. }) =
@@ -176,11 +225,12 @@ fn run_sudo(
         .then(|| comparison::previous(&inv))
         .flatten();
     display::review::attach(&mut state, &inv, &id, previous, plan);
-    let execution = if provider.is_some() {
+    let mut execution = if provider.is_some() {
         execution::Execution::plugin(inv)
     } else {
         execution::Execution::new(inv, cache)
     };
+    execution.control = control.clone();
     let report = display::show(
         id,
         state,
@@ -194,8 +244,11 @@ fn run_sudo(
         exit_code: report.code,
         reason: report.reason,
     };
-    store.record(row)?;
-    Ok(report.status())
+    // Once execution has finished, an audit error cannot change its outcome.
+    Ok(RequestResult::Finished {
+        report,
+        history_failed: record(row).is_err(),
+    })
 }
 
 #[test]

@@ -93,3 +93,66 @@ KEYVEIL_POLKIT_AGENT="$PWD/target/debug/keyveil-polkit-agent" nix develop -c car
 同じ親プロセスで正しい入力、誤入力、正しい入力後の Escape、再認証を順に試した。成功時は終了コード 0 で root の UID を出力した。誤入力と Escape ではどちらも 127 で出力は空だった。各回で表示権は解放された。
 
 Escape の試験で一度タイムアウトした。同じゲスト構成での再実行と、文字入力と確定・取消の間隔を空けた後の再検証は成功した。原因は未特定で、仮想入力のタイミングは固定している。
+
+## SystemPrompter
+
+`cargo test -j1 --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test keyring` で、専用バスの登録競合・復帰、要求の照合・失効、子プロセスの完了検査の 4 件が成功した。実ライブラリを使う試験は別プロセスで実行し、親が試験 1 件成功と完了マーカーを照合する。0 件実行や処理の未実行は成功と扱わない。
+
+### 実 GCR の秘密交換
+
+```sh
+KEYVEIL_GCR_LIBRARY=/絶対パス/libgcr-base-3.so.1 nix develop -c cargo test -j1 --offline --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test keyring standard_library_dummy_input -- --ignored --nocapture
+```
+
+GCR 4 は `libgcr-4.so.4` を指定する。子プロセスだけに専用バスと一時 HOME ・ XDG ディレクトリを設定し、画面表示を無効にする。GCR 同梱の模擬画面が公開ダミー入力を供給し、`SystemPrompt`・`SystemPrompter` と秘密交換は実ライブラリを使う。通常のデスクトップのバス・資格情報は使用しない。
+
+GCR 3.41.2 と 4.4.1 で次を確認した。
+
+- 解除用入力と新規作成フラグ付き入力が往復し、確認と取消を区別できた。新規作成時の再入力 UI は模擬のため対象外。
+- 同じ送信元で異なるコールバック、別送信元で同じコールバック、終了後の元の送信元からの要求が、入力を処理する前に拒否された。
+- 表示を待つ送信元の切断でプロンプトが破棄され、その後に新しく要求すると準備完了になった。
+- 入力処理中に要求元の接続を閉じ、`GCancellable` で明示的に失効させると、遅延したダミー入力は返らなかった。接続切断だけでクライアント側の待機が終わることは保証しない。
+
+単一モードで次の要求を待機させると、両バージョンで `StopPrompting` 後は次の `PromptReady` が届き、先行送信元の切断後は 2 秒以内に届かなかった。[Issue #60](https://github.com/T4ko0522/keyveil/issues/60) の再現試験は通常の試験対象から除外している。
+
+```sh
+KEYVEIL_GCR_LIBRARY=/絶対パス/libgcr-base-3.so.1 nix develop -c cargo test -j1 --offline --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test keyring queued_callback_resumes -- --ignored --nocapture
+```
+
+### 要求を個別に受け付けるプロンプター
+
+2026-12-26、上記の切断後の停止を再確認した。GCR 4.4.1 の配布ソースでは、`on_caller_vanished` が要求を破棄した後に `prompt_next_ready` を呼ばず、明示的な `StopPrompting` の経路だけが次の要求を進めていた。
+
+Rust の [プロンプター](../../../poc/desktop/tests/keyring/independent.rs)を追加し、公開 API の `GCR_SYSTEM_PROMPTER_MULTIPLE` で要求を個別に受け付ける。両バージョンで先行送信元の切断後も別要求を処理でき、別送信元から同じコールバックを呼ぶと拒否された。入力画面の直列化は Keyveil の表示権が担当する構成を検証する。
+
+再実行は前節の `KEYVEIL_GCR_LIBRARY` を指定し、`--test keyring independent_requests_survive -- --ignored --nocapture` を実行する。実キーリングとの接続は次節の環境で `--test keyring independent_prompter_creates -- --ignored --nocapture` を指定する。どちらも専用バスを使い、名前空間隔離は[実キーリング試験](#隔離した実キーリング)に適用する。
+
+### 隔離した実キーリング
+
+```sh
+KEYVEIL_GCR_LIBRARY=/絶対パス/libgcr-4.so.4 KEYVEIL_KEYRING_DAEMON=/絶対パス/gnome-keyring-daemon nix develop -c cargo test -j1 --offline --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test keyring real_keyring_create -- --ignored --nocapture
+```
+
+GNOME Keyring 50.0 と GCR 3.41.2 ・ 4.4.1 の模擬画面で、従来モードと複数モードの両方が成功した。前節の秘密交換・切断試験と合わせ、各バージョンで 4 件を確認した。`bubblewrap --unshare-all --clearenv` で実ホーム・ネットワーク・ホストのバスを共有せず、mount と network namespace が起動元と異なることを子で照合する。Nix store、試験実行ファイル、D-Bus 設定を読み取り専用で公開し、ユーザー情報・実行時ディレクトリ・キーリングは隔離環境内に生成する。`GNOME_KEYRING_TEST_PROMPTER` を受け付ける試験対応のデーモンが必要。
+
+Secret Service 経由でキーリングを作成し、Lock、Unlock の取消、Unlock の成功を確認した。取消時はロック状態を維持し、成功時は解除対象のパスが返った。作成時と解除時の入力フラグを模擬画面側で照合し、一時領域にキーリングファイルが生成されたことも確認した。
+
+この試験のロックはキーリングの Lock であり、デスクトップのセッションロックとは別。入力画面は GCR 同梱の模擬型を使う。
+
+### GCR と実 UI の結合
+
+[表示アダプター](../../../crates/credentials/src/display/keyring.rs)は要求単位の表示権を持つ。GCR の非同期タスクには回答ハンドルを渡し、GCR が回答を受け取る直前に表示権と要求の失効を照合する。C 用の応答領域は標準の秘密交換へ渡した後に消去する。専用ソケットと本体の Manager で、正常回答・回答保持後のロック・要求元取消を比較する単体試験 2 件が成功した。
+
+[Rust の GcrPrompt アダプター](../../../poc/desktop/tests/keyring/ui.rs)は試験用型のプロパティ処理を継承し、入力を Keyveil へ接続する。通常のユーザーセッションを共有せず、専用の Sway ・模擬 logind ・ keyveild を使う。Rune の終了状態がプロセス全体に残るため、会話ごとに新しいプロセスを起動する。
+
+`cargo test -j1 --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test keyring --no-run` が示す試験実行ファイルを `TEST_BINARY` に指定する。コンポジター用ハーネスのビルドは [P10](../p10-secret-input/implementation.md#パネル描画と連続要求)を参照する。
+
+```sh
+KEYVEIL_GCR_LIBRARY=/絶対パス/libgcr-4.so.4 nix develop -c nix shell nixpkgs#sway -c poc/target/debug/wayland "$TEST_BINARY" --credentials target/debug/keyveild real_gcr::ui::isolated_keyring_ui
+```
+
+両バージョンで、解除入力、新規作成の再入力不一致後の一致、入力中のロック、回答保持後のロック、ロック後の別値による新規要求の 5 会話が成功した。キーの送信は入力可能なフレームの提示を待つ。回答保持後のロックは、状態購読で daemon の `Locked` または `Revoked` を受信した確認後に応答を試し、秘密が返らないことを確かめた。
+
+GCR 3.41.2 は正常完了マーカーの後に SIGSEGV で終了する [#76](https://github.com/T4ko0522/keyveil/issues/76) を再現した。非同期タスクの完了後も残り得る UI ワーカーを回収し、固定時間の待機を上記の通知への同期に変更した。変更後は GCR 3 で 3 回連続、計 15 会話が正常終了した。GCR 4.4.1 も同じ条件で再成功した。終了異常の単独原因は未特定。`keyring` 試験と Wayland ハーネスの Clippy、表示アダプターの単体試験も成功した。
+
+本試験は実キーリングと実 UI を一続きにする経路、UI プロセスの補充を含む常駐方式、既存プロンプターとの切り替えを対象としない。本体への採用判断は [Phase 11](../../phase-11-desktop-auth/desktop-auth.md#採用判断) に残す。

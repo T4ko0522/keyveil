@@ -7,3 +7,5 @@ edition = "2024"
 tempfile = "3"
 zbus = "5.13.2"
 async-io = "2"
+keyveil-credentials = { path = "../../crates/credentials" }
+zeroize = "1"

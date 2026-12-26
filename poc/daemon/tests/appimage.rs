@@ -27,24 +27,43 @@ fn appimage_dispatches_helpers_and_exports_stable_paths() {
             .status
             .success()
     );
-    for name in ["keyveil", "keyveild", "keyveil-gpg", "keyveil-pinentry"] {
+    for name in [
+        "keyveil",
+        "keyveild",
+        "keyveil-gpg",
+        "keyveil-ssh-keygen",
+        "keyveil-pinentry",
+    ] {
         symlink("Keyveil.AppImage", dir.join(name)).unwrap();
     }
-    for (kind, name) in [("systemd", "keyveild"), ("git-signing", "keyveil-gpg")] {
+    let export = |kind: &str| {
         let out = run("keyveil", &["export", kind]);
-        if kind == "systemd" {
-            assert!(
-                String::from_utf8_lossy(&out.stdout)
-                    .contains("Environment=APPIMAGE_EXTRACT_AND_RUN=1\n")
-            );
-        }
         assert!(out.status.success(), "{out:?}");
-        assert!(
-            String::from_utf8(out.stdout)
-                .unwrap()
-                .contains(dir.join(name).to_str().unwrap())
-        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let unit = export("systemd");
+    let daemon = dir.join("keyveild");
+    assert!(unit.contains("Environment=APPIMAGE_EXTRACT_AND_RUN=1\n"));
+    assert!(unit.contains(&format!("ExecStart=\"{}\"", daemon.display())));
+    assert!(unit.contains(&format!(
+        " --setenv=APPIMAGE_EXTRACT_AND_RUN=1 -- \"{}\" --restart-when-idle $MAINPID",
+        daemon.display()
+    )));
+    let git = export("git-signing");
+    assert!(git.contains(
+        "# Without FUSE, set APPIMAGE_EXTRACT_AND_RUN=1 in the environment that launches Git.\n"
+    ));
+    assert!(git.contains("# Example: APPIMAGE_EXTRACT_AND_RUN=1 git commit -S\n"));
+    for name in ["keyveil-gpg", "keyveil-ssh-keygen"] {
+        assert!(git.contains(dir.join(name).to_str().unwrap()));
     }
+    let out = run("keyveil", &["agents", "install", "claude", "--apply"]);
+    assert!(out.status.success(), "{out:?}");
+    let settings = fs::read_to_string(dir.join(".claude/settings.json")).unwrap();
+    assert!(settings.contains(&format!(
+        "{} pre-tool-use claude",
+        dir.join("keyveil").display()
+    )));
     let out = run("keyveil-pinentry", &[]);
     assert!(out.stdout.starts_with(b"OK"), "{out:?}");
     // No session ID or --user flag: neither helper may register or start watching.

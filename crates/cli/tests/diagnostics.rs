@@ -260,6 +260,7 @@ fn portable_exports_bind_the_installed_siblings_without_activating_them() {
     assert!(git.status.success());
     assert!(String::from_utf8_lossy(&git.stdout).contains("[gpg \"ssh\"]\n\tprogram = "));
     assert!(!String::from_utf8_lossy(&git.stdout).contains("format"));
+    assert!(!String::from_utf8_lossy(&git.stdout).contains("APPIMAGE_EXTRACT_AND_RUN"));
     let unit = export("systemd");
     assert!(unit.status.success());
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
@@ -271,10 +272,15 @@ fn portable_exports_bind_the_installed_siblings_without_activating_them() {
     let service = String::from_utf8(unit.stdout).unwrap();
     assert_eq!(
         service,
-        include_str!("../../../systemd/keyveild.service").replace(
-            "ExecStart=keyveild",
-            &format!("ExecStart=\"{}/keyveild\"", dir.display())
-        )
+        include_str!("../../../systemd/keyveild.service")
+            .replace(
+                "ExecStart=keyveild",
+                &format!("ExecStart=\"{}/keyveild\"", dir.display())
+            )
+            .replace(
+                " -- keyveild ",
+                &format!(" -- \"{}/keyveild\" ", dir.display())
+            )
     );
 }
 
@@ -383,11 +389,23 @@ fn appimage_exports_only_persistent_links_to_the_same_image() {
             symlink(&image, dir.path().join("keyveil-ssh-keygen")).unwrap();
         }
         let output = export();
+        if kind == "git-signing" {
+            let config = String::from_utf8_lossy(&output.stdout);
+            assert!(config.contains("# Without FUSE, set APPIMAGE_EXTRACT_AND_RUN=1 in the environment that launches Git.\n"));
+            assert!(config.contains("# Example: APPIMAGE_EXTRACT_AND_RUN=1 git commit -S\n"));
+        }
         if kind == "systemd" {
-            assert!(
-                String::from_utf8_lossy(&output.stdout)
-                    .contains("Environment=APPIMAGE_EXTRACT_AND_RUN=1\n")
-            );
+            let service = String::from_utf8_lossy(&output.stdout);
+            assert!(service.contains("Environment=APPIMAGE_EXTRACT_AND_RUN=1\n"));
+            let reload = service
+                .lines()
+                .find(|line| line.starts_with("ExecReload="))
+                .unwrap();
+            assert!(reload.contains(" --setenv=APPIMAGE_EXTRACT_AND_RUN=1 "));
+            assert!(reload.ends_with(&format!(
+                " -- \"{}\" --restart-when-idle $MAINPID",
+                helper.display()
+            )));
         }
         assert!(output.status.success());
         assert!(

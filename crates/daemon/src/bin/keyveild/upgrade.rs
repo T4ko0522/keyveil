@@ -20,7 +20,7 @@ pub(super) fn accepting_requests(stream: &UnixStream) -> io::Result<bool> {
 }
 
 pub(super) fn run(pid: u32) -> io::Result<()> {
-    when_idle(&super::runtime_dir()?, pid, || {
+    when_idle(&super::runtime_dir()?, MainPid::running(pid), || {
         let result = Program::Systemctl
             .command()
             .args(["--user", "try-restart", "keyveild.service"])
@@ -45,10 +45,54 @@ fn peer(client: &StatusClient) -> io::Result<u32> {
         .get() as u32)
 }
 
-fn when_idle(dir: &Path, pid: u32, restart: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+enum MainPid {
+    Daemon(u32),
+    AppImage(u32),
+}
+
+impl MainPid {
+    fn running(pid: u32) -> Self {
+        use std::os::unix::fs::FileExt;
+        // The new package may differ from the running service. Check the
+        // Type 2 AppImage marker in the running ELF, even after replacement.
+        let mut marker = [0; 3];
+        if File::open(format!("/proc/{pid}/exe"))
+            .and_then(|exe| exe.read_exact_at(&mut marker, 8))
+            .is_ok()
+            && marker == *b"AI\x02"
+        {
+            Self::AppImage(pid)
+        } else {
+            Self::Daemon(pid)
+        }
+    }
+
+    fn matches(&self, daemon: u32) -> bool {
+        match *self {
+            Self::Daemon(pid) => daemon == pid,
+            // Extract-and-run keeps the AppImage runtime alive as the service's
+            // main process. Only its direct child may own the daemon socket.
+            Self::AppImage(pid) => std::fs::read_to_string(format!("/proc/{daemon}/status"))
+                .is_ok_and(|status| {
+                    status
+                        .lines()
+                        .find_map(|line| line.strip_prefix("PPid:"))
+                        .and_then(|parent| parent.trim().parse::<u32>().ok())
+                        == Some(pid)
+                }),
+        }
+    }
+}
+
+fn when_idle(
+    dir: &Path,
+    main: MainPid,
+    restart: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let socket = dir.join("daemon.sock");
     let mut watch = StatusClient::connect(&socket, true)?;
-    if peer(&watch)? != pid {
+    let pid = peer(&watch)?;
+    if !main.matches(pid) {
         return Ok(());
     }
     loop {
@@ -60,7 +104,7 @@ fn when_idle(dir: &Path, pid: u32, restart: impl FnOnce() -> io::Result<()>) -> 
         let admission = File::open(dir)?;
         admission.lock()?;
         let mut current = StatusClient::connect(&socket, false)?;
-        if peer(&current)? != pid {
+        if peer(&current)? != pid || !main.matches(pid) {
             return Ok(());
         }
         if idle(current.read()?) {
@@ -72,6 +116,7 @@ fn when_idle(dir: &Path, pid: u32, restart: impl FnOnce() -> io::Result<()>) -> 
 #[cfg(test)]
 mod tests {
     use super::super::{Command, Event, Manager, now, serve};
+    use super::MainPid;
     use keyveil_daemon::{Client, Kind};
     use std::{
         fs,
@@ -148,7 +193,7 @@ mod tests {
             let dir = self.dir.clone();
             let (tx, rx) = mpsc::channel();
             thread::spawn(move || {
-                super::when_idle(&dir, std::process::id(), || {
+                super::when_idle(&dir, MainPid::running(std::process::id()), || {
                     tx.send(()).unwrap();
                     Ok(())
                 })
@@ -183,7 +228,7 @@ mod tests {
             kind: Kind::Notification,
             deadline_ms: now() + 60_000,
         };
-        super::when_idle(&server.dir, std::process::id(), || {
+        super::when_idle(&server.dir, MainPid::running(std::process::id()), || {
             assert_eq!(display.send(&request).unwrap(), Event::Rejected);
             Ok(())
         })
@@ -195,12 +240,25 @@ mod tests {
     }
 
     #[test]
-    fn obsolete_job_does_not_restart_a_replacement_daemon() {
+    fn appimage_reload_recognizes_the_daemon_child_of_the_runtime() {
         let server = Server::start();
-        super::when_idle(&server.dir, std::process::id() + 1, || {
-            panic!("the original daemon is gone")
+        let parent = rustix::process::getppid().unwrap().as_raw_nonzero().get() as u32;
+        let mut restarted = false;
+        super::when_idle(&server.dir, MainPid::AppImage(parent), || {
+            restarted = true;
+            Ok(())
         })
         .unwrap();
+        assert!(restarted);
+    }
+
+    #[test]
+    fn obsolete_job_does_not_restart_a_replacement_daemon() {
+        let server = Server::start();
+        let parent = rustix::process::getppid().unwrap().as_raw_nonzero().get() as u32;
+        for stale in [MainPid::Daemon(parent), MainPid::AppImage(parent + 1)] {
+            super::when_idle(&server.dir, stale, || panic!("the original daemon is gone")).unwrap();
+        }
     }
 
     #[test]

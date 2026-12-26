@@ -31,7 +31,7 @@
 
 ## 検証記録
 
-一時 Rust 試験の後、対象を絞って Cargo で再検証した。手動 CI は未実行。
+一時 Rust 試験の後、対象を絞って Cargo で再検証した。
 
 ### 入力プロセス
 
@@ -78,7 +78,7 @@ Kani 0.69.0（CBMC 6.11.0）で両方成功。[検証用クレート](../../poc/
 - `countdown_and_commit` は提示、経過、現在、期限の各 u64 と許可の成否を探索。287 項目中失敗 0。
 - `bounded_presentation_and_execution` は両キャッシュ設定で任意の 8 バイトを 13 種の入力に対応させ、8 遷移を探索。529 項目中失敗 0、到達不能 1。未対応の呼び出しに関する警告が出たが、探索内での到達は報告されなかった。
 
-OS、PAM、表示権、実プロセス停止はモデル外。[手動 CI](../../.github/workflows/kani.yml) は Kani 0.69.0 を使い、一度の起動で次の 2 件を独立に検証する。actionlint は成功し、GitHub 上では未実行。参考は [sudo-proxy の MIT ライセンス](https://github.com/tarides/sudo-proxy/blob/be656fad653189a7223cded14a323305c6eb96af/LICENSE)。
+OS、PAM、表示権、実プロセス停止はモデル外。[手動 CI](../../.github/workflows/kani.yml) は一度の起動で次の 2 件を独立に検証する。`f880427` で [countdown_and_commit](https://github.com/T4ko0522/keyveil/actions/runs/51947513435/job/160611707892) と [bounded_presentation_and_execution](https://github.com/T4ko0522/keyveil/actions/runs/51947513435/job/160611708110) の各ジョブが対象 1 件、失敗 0 件で完了した。参考は [sudo-proxy の MIT ライセンス](https://github.com/tarides/sudo-proxy/blob/be656fad653189a7223cded14a323305c6eb96af/LICENSE)。
 
 ローカルでは Kani 0.69.0 の導入済み環境で実行する。プロジェクトの開発シェルには Kani を含めない。
 

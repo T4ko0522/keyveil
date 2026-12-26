@@ -93,7 +93,10 @@ let
                 pkgs.libxkbcommon
               ]
             else
-              [ pkgs.wtype pkgs.wl-clipboard ]
+              [
+                pkgs.wtype
+                pkgs.wl-clipboard
+              ]
           );
           users.mutableUsers = false;
           users.allowNoPasswordLogin = true;

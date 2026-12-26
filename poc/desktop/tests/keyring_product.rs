@@ -82,6 +82,16 @@ enum Scenario {
     Inputs,
     Keyring,
     Confirmation,
+    QueuedDisconnect,
+}
+
+#[path = "keyring_product/queued_disconnect.rs"]
+mod queued_disconnect;
+
+#[test]
+#[ignore = "requires the disposable credentials fixture and GCR4 product binary"]
+fn product_queued_request_survives_displayed_caller_disconnection() {
+    run_product(Scenario::QueuedDisconnect);
 }
 
 #[path = "keyring_product/confirm.rs"]
@@ -161,6 +171,11 @@ fn run_product(scenario: Scenario) {
         thread::sleep(Duration::from_millis(20));
     }
     let lib = Library::load();
+    if matches!(scenario, Scenario::QueuedDisconnect) {
+        queued_disconnect::exercise(&lib, &root);
+        assert!(service.0.try_wait().unwrap().is_none());
+        return;
+    }
     if matches!(scenario, Scenario::Confirmation) {
         confirm::exercise(&lib, &root);
         return;

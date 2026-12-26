@@ -156,3 +156,21 @@ KEYVEIL_GCR_LIBRARY=/絶対パス/libgcr-4.so.4 nix develop -c nix shell nixpkgs
 GCR 3.41.2 は正常完了マーカーの後に SIGSEGV で終了する [#76](https://github.com/T4ko0522/keyveil/issues/76) を再現した。非同期タスクの完了後も残り得る UI ワーカーを回収し、固定時間の待機を上記の通知への同期に変更した。変更後は GCR 3 で 3 回連続、計 15 会話が正常終了した。GCR 4.4.1 も同じ条件で再成功した。終了異常の単独原因は未特定。`keyring` 試験と Wayland ハーネスの Clippy、表示アダプターの単体試験も成功した。
 
 本試験は実キーリングと実 UI を一続きにする経路、UI プロセスの補充を含む常駐方式、既存プロンプターとの切り替えを対象としない。本体への採用判断は [Phase 11](../../phase-11-desktop-auth/desktop-auth.md#採用判断) に残す。
+
+### 待機要求の昇格後の自動入力
+
+[製品の回帰試験](../../../poc/desktop/tests/keyring_product/queued_disconnect.rs)では、専用バスの先行要求が画面を表示し、後続の待ち件数が 1 になった後に先行プロセスを終了する。後続要求を作り直さず、パスワード 2 件と確認 1 件を完了させる。
+
+自動入力の固定待機を調べるため、2 件目の入力前に、この試験が起動した broker の `--internal-ui` 子プロセスだけを 800 ms 停止して再開する。デーモンと Sway は動作を続ける。旧ドライバーはフォーカス要求の応答から 500 ms 後にキーを送り、後続への表示権移行後に 20 秒の入力待ちが時間切れになった。デーモンの応答はフォーカス要求の受付であり、入力先の描画完了までは待たない。
+
+[入力ドライバー](../../../poc/overlay/src/bin/wayland/credentials.rs)を、入力欄のフォーカス済み背景が描画されるまで待つように変更した。変更後は遅延を入れた条件でも 3 回連続、計 9 要求が完了した。記録した遅延時の描画待ちは約 1.03〜1.06 秒だった。通常入力・再入力・ロック・取消・復帰・登録交代と、確認の許可・拒否・要求元消失後の復帰も成功し、対象の Clippy は警告なし。
+
+開発シェルで GCR 4 の共有ライブラリを `KEYVEIL_GCR_LIBRARY` に指定する。`TEST_BINARY` には最初のコマンドが示す試験実行ファイルを指定する。
+
+```sh
+cargo test -j1 --locked --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test keyring_product --no-run
+cargo build -j1 --locked --manifest-path poc/Cargo.toml -p keyveil-poc-overlay --bin wayland
+nix shell nixpkgs#sway-unwrapped nixpkgs#grim -c poc/target/debug/wayland "$TEST_BINARY" --credentials target/debug/keyveild product_queued_request_survives_displayed_caller_disconnection
+```
+
+製品の `keyveil-keyring` と `keyveild` を事前にビルドする。以前の 2 試行はフォーカス状態の記録がなく、今回と同じ原因だったかは確定できない。

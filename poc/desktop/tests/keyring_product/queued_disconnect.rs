@@ -1,5 +1,6 @@
 //! An already queued product request must survive the visible caller's exit.
 use super::*;
+use std::fs;
 
 struct CancelOnExit {
     request: usize,
@@ -65,7 +66,61 @@ fn wait_visible_panel() {
     }
 }
 
-pub(super) fn exercise(lib: &Library, root: &Path) {
+struct PausedUi(u32);
+
+impl PausedUi {
+    fn start(broker: u32) -> Self {
+        let mut children = Vec::new();
+        for task in fs::read_dir(format!("/proc/{broker}/task")).unwrap() {
+            let path = task.unwrap().path().join("children");
+            for pid in fs::read_to_string(path).unwrap().split_whitespace() {
+                let pid: u32 = pid.parse().unwrap();
+                if fs::read_to_string(format!("/proc/{pid}/comm"))
+                    .is_ok_and(|name| name == "keyveil-keyring\n")
+                    && fs::read(format!("/proc/{pid}/cmdline"))
+                        .unwrap()
+                        .split(|byte| *byte == 0)
+                        .any(|arg| arg == b"--internal-ui")
+                {
+                    children.push(pid);
+                }
+            }
+        }
+        children.sort_unstable();
+        children.dedup();
+        assert_eq!(children.len(), 1, "expected the disposable active UI child");
+        let paused = Self(children[0]);
+        assert!(paused.signal(19), "cannot pause the disposable UI");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if fs::read_to_string(format!("/proc/{}/status", paused.0))
+                .unwrap()
+                .lines()
+                .any(|line| line.starts_with("State:\tT"))
+            {
+                return paused;
+            }
+            assert!(Instant::now() < deadline, "UI did not stop");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn signal(&self, signal: c_int) -> bool {
+        unsafe extern "C" {
+            fn kill(pid: c_int, signal: c_int) -> c_int;
+        }
+        // The PID is an inspected child of this test's own disposable broker.
+        unsafe { kill(self.0 as c_int, signal) == 0 }
+    }
+}
+
+impl Drop for PausedUi {
+    fn drop(&mut self) {
+        let _ = self.signal(18);
+    }
+}
+
+pub(super) fn exercise(lib: &Library, root: &Path, broker: u32) {
     let open = api!(
         lib,
         c"gcr_system_prompt_open",
@@ -152,12 +207,25 @@ pub(super) fn exercise(lib: &Library, root: &Path) {
                 // to focus and type into the newly promoted dialog.
                 thread::sleep(Duration::from_millis(900));
                 wait_visible_panel();
+                let resume = (round == 2).then(|| {
+                    let paused = PausedUi::start(broker);
+                    thread::spawn(move || {
+                        // Delay only this UI's focus handling beyond the fixture's
+                        // former 500 ms wait. The compositor keeps running.
+                        thread::sleep(Duration::from_millis(800));
+                        drop(paused);
+                    })
+                });
                 if confirmation {
                     println!("\nFIXTURE keyring-allow");
                 } else {
                     println!("\nFIXTURE keyring-fresh");
                 }
                 std::io::stdout().flush().unwrap();
+                if let Some(resume) = resume {
+                    resume.join().unwrap();
+                    println!("\nKEYVEIL_QUEUE_UI_RESUMED:{round}");
+                }
                 if response.recv_timeout(Duration::from_secs(20)).is_ok() {
                     return queued && progressed;
                 }

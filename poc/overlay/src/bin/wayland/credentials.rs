@@ -105,8 +105,30 @@ pub(super) fn exercise(
                     let key = key.get_or_insert_with(|| keyboard_input(root, wayland));
                     // Let the UI worker apply the new question before requesting focus.
                     thread::sleep(Duration::from_millis(150));
+                    let focus_started = Instant::now();
                     focus_request(&socket);
-                    thread::sleep(Duration::from_millis(500));
+                    if test.starts_with("product_") {
+                        // A Focused reply acknowledges the daemon request. The
+                        // private UI still needs to apply focus and present it.
+                        await_value(|| {
+                            capture(&client, |pixels| {
+                                let focused = pixels
+                                    .as_chunks::<3>()
+                                    .0
+                                    .iter()
+                                    .take(1280 * 200)
+                                    .filter(|rgb| **rgb == [0x36, 0x36, 0x36])
+                                    .count();
+                                (focused > 1000).then_some(())
+                            })
+                        });
+                        println!(
+                            "KEYVEIL_KEYRING_FOCUS_READY:{}ms",
+                            focus_started.elapsed().as_millis()
+                        );
+                    } else {
+                        thread::sleep(Duration::from_millis(500));
+                    }
                     key(
                         if matches!(line.as_str(), "FIXTURE echo" | "FIXTURE keyring-fresh") {
                             48

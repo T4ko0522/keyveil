@@ -172,7 +172,7 @@ fn run_product(scenario: Scenario) {
     }
     let lib = Library::load();
     if matches!(scenario, Scenario::QueuedDisconnect) {
-        queued_disconnect::exercise(&lib, &root);
+        queued_disconnect::exercise(&lib, &root, service.0.id());
         assert!(service.0.try_wait().unwrap().is_none());
         return;
     }

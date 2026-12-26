@@ -14,6 +14,8 @@
         KEYVEIL_SYSTEMD_RUN_PROGRAM = "${pkgs.systemd}/bin/systemd-run";
         KEYVEIL_JOURNALCTL_PROGRAM = "${pkgs.systemd}/bin/journalctl";
         KEYVEIL_GIT_PROGRAM = "${pkgs.gitMinimal}/bin/git";
+        KEYVEIL_SSH_PROGRAM = "${pkgs.openssh}/bin/ssh";
+        KEYVEIL_ID_PROGRAM = "${pkgs.coreutils}/bin/id";
         KEYVEIL_TIMEOUT_PROGRAM = "${pkgs.coreutils}/bin/timeout";
         KEYVEIL_FALSE_PROGRAM = "${pkgs.coreutils}/bin/false";
       };

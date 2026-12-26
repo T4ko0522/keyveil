@@ -4,6 +4,7 @@
 pub mod logind;
 pub mod selection;
 mod status;
+pub mod touch_hints;
 use serde::{Deserialize, Serialize};
 pub use status::*;
 use std::{

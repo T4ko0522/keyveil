@@ -150,7 +150,7 @@ fn probe(daemon: &Path) -> io::Result<()> {
     BufReader::new(bus.0.stdout.take().unwrap()).read_line(&mut address)?;
     let address = address.trim();
     let (sender, events) = mpsc::channel();
-    let _connection = zbus::blocking::connection::Builder::address(address)
+    let connection = zbus::blocking::connection::Builder::address(address)
         .map_err(io::Error::other)?
         .name("org.freedesktop.Notifications")
         .map_err(io::Error::other)?
@@ -248,11 +248,11 @@ fn probe(daemon: &Path) -> io::Result<()> {
         }
         thread::sleep(Duration::from_millis(25));
     }
-    openpgp::probe(&root.0, &config, &waiting, &socket)?;
+    openpgp::probe(&root.0, &config, &waiting, &socket, &connection)?;
     let daemon_pid = daemon.0.id();
     let bus_pid = bus.0.id();
     drop(daemon);
-    drop(_connection);
+    drop(connection);
     drop(bus);
     assert!(!Path::new(&format!("/proc/{daemon_pid}")).exists());
     assert!(!Path::new(&format!("/proc/{bus_pid}")).exists());

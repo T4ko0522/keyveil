@@ -33,3 +33,27 @@
 ## 明示的な確認の通知
 
 `nix develop -c cargo run --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin selection -- /絶対パス/keyveil /dev/hidrawN` は指定した FIDO デバイスに選択要求を送る。対応する keyveild を起動しておく。模擬応答でチャネルと確認の順序を検証した。Niri 実機の専用 daemon で選択要求を送り、DP-2 の通知、選択成功（終了コード 0）、3 秒後の idle を確認した。タッチ後のチェック表示も目視確認した。
+
+## U2F ・ HMAC
+
+[本体の待機管理](../../../crates/daemon/src/touch_hints.rs)を使う Rust 試験 10 件が成功した。同時待機と両方の終了順、重複開始で延長されない種類別の期限、ロックをまたぐ分割受信、再接続、GPG 信号の混在を確認した。
+
+```sh
+nix develop -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin touch_hints
+```
+
+切断時の解除出力不足を 2 件の失敗で再現し、通常 EOF、部分フレーム EOF、フレーム先頭・途中の I/O 異常で待機を解除して通知するよう修正した。元の I/O エラーは呼び出し側に返す。試験では同じ状態に次の入力を渡して再接続を模擬し、それぞれの終了信号を受けるまで開始を抑止することを確認した。`touch_hints` 自体は切断時に終了する。[Issue #61](https://github.com/T4ko0522/keyveil/issues/61)
+
+標準入力では 5 バイト単位で再生する。`LOCK!` と `OPEN!` は模擬ロックと解除、EOF は切断。不正なフレームを読み飛ばす差異も [#61](https://github.com/T4ko0522/keyveil/issues/61#issuecomment-8061022813) で確認し、本体と同じく中断するようにした。
+
+[OpenPGP の隔離試験](#openpgp-の待機通知)で、U2F と HMAC の同時待機と両方の終了順が通知子や `WatchOpenPgp` に影響しないことを確認した。途中切断で GPG 待機を解除し、再接続後に新しい開始を受信できた。模擬スリープで購読を失効させ、復帰後は終了信号まで重複開始を抑止した。通知子には完了を送らなかった。
+
+### 実機での観測手順
+
+検出器を利用してよいセッションで次を実行する。ソケット接続により検出器が起動する場合がある。
+
+```sh
+nix develop -c cargo run --locked --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin touch_hints -- --socket
+```
+
+`connected` の後に、対象アプリの HMAC 操作で `hmac` が待機中にだけ `true` になるか、待機せずに機器を抜き差ししても `true` にならないかを確認する。経過時間は接続時点からのミリ秒。`u2f_or_fido2` では方式を区別できない。`disconnected` は観測の中断であり、終了信号には数えない。模擬ソケットで動作を確認し、実機・対象アプリでは未検証。

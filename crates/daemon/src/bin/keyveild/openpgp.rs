@@ -1,5 +1,6 @@
 //! Read only the fixed-width hints from yubikey-touch-detector. They do not
 //! identify a request or prove a touch, even on a clean end of the wait.
+use keyveil_daemon::touch_hints::Hints;
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use std::{
     io::{self, Read},
@@ -9,12 +10,12 @@ use std::{
 };
 
 const RETRY: Duration = Duration::from_secs(1);
-const TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(super) struct Detector {
     connection: Option<Connection>,
     retry_at: Option<Instant>,
+    hints: Hints,
 }
 
 impl Detector {
@@ -28,13 +29,16 @@ impl Detector {
             }
             self.connection = Connection::connect(path).ok();
         }
-        if let Some(connection) = &mut self.connection
-            && let Ok(waiting) = connection.drain(now)
-        {
-            if locked {
-                connection.suppress();
+        if let Some(connection) = &mut self.connection {
+            if connection.drain(&mut self.hints, now).is_ok() {
+                if locked {
+                    self.hints.suppress(&connection.frame[..connection.offset]);
+                }
+                // U2F includes WebAuthn, and HMAC has no hardware validation.
+                // Neither may reach the notification child or signing relay.
+                return self.hints.openpgp_waiting(now);
             }
-            return !locked && waiting;
+            self.hints.disconnect();
         }
         self.connection = None;
         self.retry_at = Some(now + RETRY);
@@ -42,17 +46,10 @@ impl Detector {
     }
 }
 
-enum Wait {
-    Idle,
-    Active(Instant),
-    Suppressed,
-}
-
 struct Connection {
     socket: UnixStream,
     frame: [u8; 5],
     offset: usize,
-    wait: Wait,
 }
 
 impl Connection {
@@ -73,41 +70,21 @@ impl Connection {
             socket,
             frame: [0; 5],
             offset: 0,
-            wait: Wait::Idle,
         })
     }
 
-    // Keep consuming end events while locked. A duplicate start, or a frame
-    // split across unlock, must not restore a revoked notification.
-    fn suppress(&mut self) {
-        if matches!(self.wait, Wait::Active(_))
-            || (self.offset > 0 && b"GPG_1".starts_with(&self.frame[..self.offset]))
-        {
-            self.wait = Wait::Suppressed;
-        }
-    }
-
-    fn drain(&mut self, now: Instant) -> io::Result<bool> {
+    fn drain(&mut self, hints: &mut Hints, now: Instant) -> io::Result<()> {
         // Bound work per pass even if a producer floods the socket.
         for _ in 0..64 {
             match self.socket.read(&mut self.frame[self.offset..]) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Ok(n) => self.offset += n,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    return Ok(
-                        matches!(self.wait, Wait::Active(start) if now.duration_since(start) < TIMEOUT),
-                    );
-                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
                 Err(e) => return Err(e),
             }
             if self.offset == self.frame.len() {
                 self.offset = 0;
-                match &self.frame {
-                    b"GPG_1" if matches!(self.wait, Wait::Idle) => self.wait = Wait::Active(now),
-                    b"GPG_0" => self.wait = Wait::Idle,
-                    b"GPG_1" | b"U2F_1" | b"U2F_0" | b"MAC_1" | b"MAC_0" => (),
-                    _ => return Err(io::ErrorKind::InvalidData.into()),
-                }
+                hints.observe(&self.frame, now)?;
             }
         }
         Err(io::ErrorKind::InvalidData.into())
@@ -123,24 +100,29 @@ mod tests {
     fn locked_wait_stays_suppressed_until_the_next_operation() {
         let (mut sender, socket) = UnixStream::pair().unwrap();
         socket.set_nonblocking(true).unwrap();
-        let mut connection = Connection {
-            socket,
-            frame: [0; 5],
-            offset: 0,
-            wait: Wait::Idle,
+        let mut detector = Detector {
+            connection: Some(Connection {
+                socket,
+                frame: [0; 5],
+                offset: 0,
+            }),
+            ..Default::default()
         };
+        let path = Path::new("unused");
         let now = Instant::now();
         sender.write_all(b"GPG_1").unwrap();
-        assert!(connection.drain(now).unwrap());
-        connection.suppress();
+        assert!(detector.waiting(path, now, false));
+        assert!(!detector.waiting(path, now, true));
         sender.write_all(b"GPG_1").unwrap();
-        assert!(!connection.drain(now).unwrap());
+        assert!(!detector.waiting(path, now, false));
         sender.write_all(b"GPG_0GPG_1").unwrap();
-        assert!(connection.drain(now).unwrap());
+        assert!(detector.waiting(path, now, false));
         sender.write_all(b"GPG_1").unwrap();
-        assert!(!connection.drain(now + TIMEOUT).unwrap());
+        let expired = now + Duration::from_secs(120);
+        assert!(!detector.waiting(path, expired, false));
         sender.write_all(b"bogus").unwrap();
-        assert!(connection.drain(now + TIMEOUT).is_err());
+        assert!(!detector.waiting(path, expired, false));
+        assert!(detector.connection.is_none());
     }
 
     #[test]

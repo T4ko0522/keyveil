@@ -45,3 +45,9 @@ Niri と YubiKey を使い、一時ディレクトリで同じビルドの `keyv
 Niri 実機で専用の daemon と履歴を使い、ユーザーの systemd ソケットに接続して `keyveil sudo` から `/run/current-system/sw/bin/true` を要求した。試験時の sudo の PAM 設定に pam-u2f はなく、パスワード未入力で終了した。画面は「Result unknown」「Exit code 1」。結果表示中の別要求は起動前に rejected となった。認証拒否を確定できる記録は確認できなかった。
 
 120 秒の表示期限後も履歴は unknown、理由は unverified、終了コードは 1。daemon は idle に戻り、パネル、許可ファイル、専用サービスは残らなかった。
+
+## 起動前の再確認の遅延
+
+[Issue #83](https://github.com/T4ko0522/keyveil/issues/83) の修正後、2026-12-26 に `poc/agent/vm/default.nix` の `testSudoOnly` で実 sudo を検証した。CLI とデーモンの一時コピーに Rust の計測処理を加え、昇格セッションの準備完了後、表示権の定期確認と起動直前の再確認への応答を各 650 ms 遅らせた。対照は各 200 ms。画面操作と認証はゲスト内で行い、試験用 PAM で認証回数を記録した。
+
+キャッシュの有無それぞれで、650 ms の成功 2 回、終了コード 7、折りたたみによる保留と再展開、200 ms の成功を確認した。計 10 件で対象の開始と終了、CLI と履歴の結果が一致した。保留中は対象が起動せず、[認証回数](../p06-sudo-cache/implementation.md#起動前の再確認が遅延した場合)も増えなかった。各 650 ms の場合、起動または保留が確定するまでに 1,299〜1,301 ms かかった。

@@ -48,3 +48,7 @@ Niri の一時設定で `agent_sudo.use_auth_cache = true` とし、`keyveil sud
 ### 呼び出し元の分離
 
 `nix develop -c cargo test --offline -p keyveil-cli --bin keyveil session::isolation` で、非特権の 2 プロセスに setsid と専用 PTY を使わせ、端末番号の違いを確認した。Unix ソケットのピア PID からセッション ID を取得し、一方の再利用キーを他方のピアまたは別の daemon ID で使うと拒否された。未使用時間は 299999 ms で受付可、300000 ms で不可。これは Keyveil の判定で、sudo の認証記録の有効期限は測っていない。
+
+## 起動前の再確認が遅延した場合
+
+[P05 の隔離 VM](../p05-sudo-lifecycle/implementation.md#起動前の再確認の遅延) で各設定につき 5 件の要求を送った。試験用 PAM の認証はキャッシュ無効時に 5 回、有効時は初回の 1 回だけだった。有効時は保留後の再開を含めて同じ昇格セッションを再利用した。実機の sudo キャッシュの端末間共有と失効時刻は未検証。

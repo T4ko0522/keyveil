@@ -31,8 +31,15 @@ fn main() -> ExitCode {
             let result = keyveil::pin(&mut panel);
             if role.as_deref() == Some("cancel".as_ref())
                 || role.as_deref() == Some("oversized".as_ref())
+                || role.as_deref() == Some("partial".as_ref())
+                || role.as_deref() == Some("invalid-utf8".as_ref())
             {
                 assert!(result.is_none());
+                if matches!(role.as_deref(), Some(value) if value == "partial" || value == "invalid-utf8")
+                {
+                    assert!(keyveil::pin(&mut panel).unwrap().ct_eq_str("654321"));
+                    panel.complete();
+                }
             } else {
                 assert!(result.unwrap().ct_eq_str("012345"));
                 if role.as_deref() == Some("abandon".as_ref()) {
@@ -69,7 +76,25 @@ fn main() -> ExitCode {
                 io::stdout().write_all(b"\x09").unwrap();
                 return ExitCode::SUCCESS;
             }
-            io::stdout().write_all(b"\x06012345").unwrap();
+            let recovery = matches!(role.as_deref(), Some(value) if value == "partial" || value == "invalid-utf8");
+            if recovery && !std::path::Path::new("response-sent").exists() {
+                fs::write("response-sent", b"").unwrap();
+                io::stdout()
+                    .write_all(if role.as_deref() == Some("partial".as_ref()) {
+                        &b"\x06012"[..]
+                    } else {
+                        &b"\x06\xff12345"[..]
+                    })
+                    .unwrap();
+                return ExitCode::SUCCESS;
+            }
+            io::stdout()
+                .write_all(if recovery {
+                    b"\x06654321"
+                } else {
+                    b"\x06012345"
+                })
+                .unwrap();
             io::stdout().flush().unwrap();
             {
                 let mut control = String::new();
@@ -79,10 +104,11 @@ fn main() -> ExitCode {
                 std::io::Read::read_to_string(&mut pipe, &mut control).unwrap();
                 assert_eq!(
                     control,
-                    if role.as_deref() == Some("no-touch".as_ref())
+                    if recovery
+                        || role.as_deref() == Some("no-touch".as_ref())
                         || role.as_deref() == Some("abandon".as_ref())
                     {
-                        if role.as_deref() == Some("no-touch".as_ref()) {
+                        if recovery || role.as_deref() == Some("no-touch".as_ref()) {
                             "S"
                         } else {
                             ""
@@ -114,8 +140,11 @@ fn main() -> ExitCode {
                 "abandon",
                 "oversized",
                 "cancel",
+                "partial",
+                "invalid-utf8",
             ] {
                 let _ = fs::remove_file(dir.path().join("closed"));
+                let _ = fs::remove_file(dir.path().join("response-sent"));
                 let result = Command::new(&parent)
                     .env("KEYVEIL_AGE_TEST_CASE", case)
                     .current_dir(dir.path())

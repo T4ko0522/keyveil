@@ -83,11 +83,16 @@ impl PinRequest {
             if blocked || !self.bytes.contains(&pin.len()) || pin.chars().any(char::is_control) {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
-            output.write_all(pin.as_bytes())?;
-            output.flush()
-        })
+            output.write_all(pin.as_bytes())
+        })?;
+        drop(secret);
+        output.flush()
     }
 }
+
+#[cfg(test)]
+#[path = "../../../crates/credentials/tests/support/pin_response.rs"]
+mod pin_response;
 
 #[cfg(test)]
 mod tests;

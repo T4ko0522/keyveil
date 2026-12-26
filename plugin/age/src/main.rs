@@ -15,6 +15,9 @@ use std::{
 };
 
 fn main() -> ExitCode {
+    if keyveil_credentials::memory::protect().is_err() {
+        return ExitCode::FAILURE;
+    }
     if run().is_ok() {
         ExitCode::SUCCESS
     } else {
@@ -60,7 +63,6 @@ fn run() -> io::Result<()> {
         ui.signing_touch(CredentialOperation::Age, stream);
         Ok(())
     } else {
-        use std::io::Write;
         let prompt = keyveil_plugin_pkcs11::piv::pin_prompt();
         // The relay closes this socket if either age or its plugin exits,
         // including while the PIN request is still queued for a display.
@@ -73,20 +75,7 @@ fn run() -> io::Result<()> {
         );
         let result = pin
             .ok_or_else(|| io::Error::from(io::ErrorKind::Interrupted))
-            .and_then(|pin| {
-                pin.expose_secret(|pin| {
-                    if cancelled()
-                        || !(6..=8).contains(&pin.len())
-                        || pin.chars().any(char::is_control)
-                    {
-                        return Err(io::ErrorKind::InvalidInput.into());
-                    }
-                    let mut output = &response;
-                    output.write_all(&[pin.len() as u8])?;
-                    output.write_all(pin.as_bytes())?;
-                    output.flush()
-                })
-            });
+            .and_then(|pin| send_pin(pin, &response, cancelled));
         if result.is_err() {
             panel.cancel();
         } else {
@@ -94,6 +83,22 @@ fn run() -> io::Result<()> {
         }
         result
     }
+}
+
+fn send_pin(
+    secret: rune_edit::SecretString,
+    mut output: impl io::Write,
+    cancelled: impl FnOnce() -> bool,
+) -> io::Result<()> {
+    secret.expose_secret(|pin| {
+        if cancelled() || !(6..=8).contains(&pin.len()) || pin.chars().any(char::is_control) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        output.write_all(&[pin.len() as u8])?;
+        output.write_all(pin.as_bytes())
+    })?;
+    drop(secret);
+    output.flush()
 }
 
 fn relay_control(
@@ -144,9 +149,25 @@ fn disconnected(request: &impl AsFd, reply: &impl AsFd) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../../crates/credentials/tests/support/pin_response.rs"]
+mod pin_response;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn pin_is_wiped_on_disconnect_and_before_flush() {
+        pin_response::verify(b"\x06QQQQQQ", |secret, output| {
+            send_pin(secret, output, || false)
+        });
+    }
+
+    #[test]
+    fn a_withdrawn_pin_is_wiped_without_reaching_the_client() {
+        pin_response::verify_withdrawal(|secret, output| send_pin(secret, output, || true));
+    }
 
     #[test]
     fn completion_is_delivered_once_before_control_eof() {

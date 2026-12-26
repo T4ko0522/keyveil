@@ -72,6 +72,9 @@ fn run() -> Option<()> {
 }
 
 fn main() -> ExitCode {
+    if keyveil_credentials::memory::protect().is_err() {
+        return ExitCode::FAILURE;
+    }
     if run().is_some() {
         ExitCode::SUCCESS
     } else {

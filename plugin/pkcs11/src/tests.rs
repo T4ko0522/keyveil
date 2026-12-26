@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn locked_and_final_attempts_wipe_the_answer_without_sending_it() {
+    for remaining in [0, 1] {
+        pin_response::verify_withdrawal(|secret, output| {
+            piv::pin("yubico-piv-tool", Some(remaining)).respond(output, |_, _| Some(secret))
+        });
+        pin_response::verify_withdrawal(|secret, output| {
+            PinRequest::pkcs11(
+                "module.so",
+                false,
+                if remaining == 0 { 0x40000 } else { 0x20000 },
+                6,
+                8,
+            )
+            .respond(output, |_, _| Some(secret))
+        });
+    }
+}
+
+#[test]
+fn pin_is_wiped_on_disconnect_and_before_flush() {
+    pin_response::verify(b"QQQQQQ", |secret, output| {
+        PinRequest::pkcs11("module.so", false, 0, 6, 8).respond(output, |_, _| Some(secret))
+    });
+    pin_response::verify(b"QQQQQQ", |secret, output| {
+        piv::pin("yubico-piv-tool", Some(3)).respond(output, |_, _| Some(secret))
+    });
+}
+
+#[test]
 fn piv_returns_one_pin_or_leaves_the_destination_untouched() {
     for (answer, accepted) in [
         (Some("012345"), true),

@@ -168,7 +168,7 @@
               fi
             '';
             inherit (fonts pkgs) KEYVEIL_FONT KEYVEIL_CODE_FONT;
-            LD_LIBRARY_PATH = runtimeLibraryPath pkgs;
+            LD_LIBRARY_PATH = runtimeLibraryPath pkgs + ":" + pkgs.lib.makeLibraryPath [ pkgs.gcr_4 ];
             packages = with pkgs; [
               cargo
               rustc

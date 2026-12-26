@@ -4,6 +4,10 @@
 
 `keyveil-agent` の契約テストでは、表示確認 100 ms に対し 3099 ms は起動不可、3100 ms は起動可能になる仮想時刻の境界を確認した。
 
+## CLI と MCP の連続要求
+
+[P05 の VM](../p05-sudo-lifecycle/implementation.md#microvmnix-での実行) で同じセッションから CLI、MCP、CLI、MCP の順に要求し、ゲストの sudo が PAM を呼び出した回数を記録した。キャッシュ無効時は 4 回、有効時は初回の 1 回だった。
+
 ## 非特権プロセスと実時間
 
 ```sh

@@ -49,7 +49,7 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | --- | --- |
 | 常駐と表示権 | 同一ユーザーの Unix ソケットと絶対パスの `XDG_RUNTIME_DIR` を使う。デーモンに対象の `XDG_SESSION_ID` が渡らない場合、または system bus で logind の状態を取得できない場合は要求を拒否する |
 | 表示と入力 | Wayland、layer shell、libwayland-client、libxkbcommon、フォントが必要。出力の追従・全画面判定・配列表示はコンポジターの IPC を使う。全画面時に隠す設定では状態不明でも隠す。Fcitx5 の入力方式とデスクトップ通知はセッションバスを使う |
-| AI Sudo | 時刻付きの表示確認、systemd ユーザーマネージャー、cgroup v2、procfs、制御端末、sudo が必要。PAM とキー登録はホストで管理する。認証拒否の判別とログ閲覧には journal の参照権限も必要 |
+| AI Sudo | 時刻付きの表示確認、systemd ユーザーマネージャー、cgroup v2、procfs、制御端末、sudo が必要。取消に備え、専用サービスの `cgroup.events` を読めて `cgroup.kill` に書き込めることを起動前に確認する。PAM とキー登録はホストで管理する。認証拒否の判別とログ閲覧には journal の参照権限も必要 |
 | タッチと装置 | sudo は待機ファイルと inotify、[OpenPGP](../phase-3-daemon/daemon.md#openpgp-のタッチ待機) は外部検出器、[SSH](../phase-5-credentials/credentials.md#ssh-のタッチ待機) は OpenSSH の AskPass 通知を使う。USB の sysfs で確認した Yubico 製品の接続だけではタッチを確定しない |
 | 署名・接続 | Git、GnuPG とエージェント、OpenSSH の実行環境と各設定を使う。Git のローカル指定はユーザー設定より優先される |
 | 実行元と差分 | procfs の祖先プロセスとハーネス別の設定・フックを参照する。`/nix/store` の照合は Nix ラッパーの識別に限る。識別できない場合は前回の引数を表示しない |

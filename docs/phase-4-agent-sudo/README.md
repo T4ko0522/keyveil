@@ -1,12 +1,30 @@
 # Phase 4　AI Sudo と実行履歴
 
-[P06 の隔離 VM](../poc/p06-sudo-cache/implementation.md#端末別の認証と失効)で sudo の端末別キャッシュを検証した。各端末の初回と期限後に再認証し、同じ端末の期限内の要求では再利用した。
-
 [#78](https://github.com/T4ko0522/keyveil/issues/78) の回帰試験 2 件を追加。起動後 5.2 秒の状態を模擬し、UI の応答を保留したまま実ソケット経由で終了コード 0 と 7 を取得できた。応答後に成功・失敗の画面状態が一致し、取消時は画面が閉じ切る前に許可を撤去して切断した。実機で中断した発端と、修正版による構成切り替えは未確認。
+
+[P06 の隔離 VM](../poc/p06-sudo-cache/implementation.md#端末別の認証と失効)で sudo の端末別キャッシュを検証した。各端末の初回と期限後に再認証し、同じ端末の期限内の要求では再利用した。
 
 [#83](https://github.com/T4ko0522/keyveil/issues/83) の[隔離 VM 試験](../poc/p05-sudo-lifecycle/implementation.md#起動前の再確認の遅延)で 10 条件が通過した。起動前の確認が遅れても実 sudo の結果と履歴が一致し、保留中は起動せず、再展開後に実行できた。
 
-[短いコマンドの結果不明 #56](https://github.com/T4ko0522/keyveil/issues/56) を修正。終了コードによる判定、認証拒否の区別、描画の遅延・通知欠落時の実行中表示をテストした。変更後の実機表示は未確認。
+[起動前の遅延 #83](https://github.com/T4ko0522/keyveil/issues/83) と[切断後の結果 #89](https://github.com/T4ko0522/keyveil/issues/89) を再レビュー。起動許可の失効、終了通知の欠落・部分受信、停止確認の試験を再実行した。隔離 journal の認証拒否試験は初回に失敗し、単独での再実行は 3 回とも成功した。
+
+[終了履歴の保存失敗 #93](https://github.com/T4ko0522/keyveil/issues/93) を修正。模擬デーモンの拒否後に履歴保存を失敗させ、CLI の終了コードと MCP の拒否結果が保持されることを確認。受付失敗時は表示要求を送らない。
+
+[昇格セッション切断時の結果誤判定 #89](https://github.com/T4ko0522/keyveil/issues/89) を修正。停止の確認と結果の確定を分け、起動応答の喪失、終了通知の欠落・部分受信、完全受信を検証。実行制御、sudo、MCP の対象 42 件が成功。
+
+[起動確定待ちの期限 #83](https://github.com/T4ko0522/keyveil/issues/83#issuecomment-8089750586) を修正。応答待ちの失効・期限切れを含む対象 68 件が通過。
+
+[起動後の取消 #82](https://github.com/T4ko0522/keyveil/issues/82) を修正。[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#起動済みのプラグインの取消)でセッションの終了が遅れても対象が完了前に停止することを確認した。
+
+[昇格後の中断と終了コードの取りこぼし #78](https://github.com/T4ko0522/keyveil/issues/78)、[短い処理の結果表示の欠落 #56](https://github.com/T4ko0522/keyveil/issues/56#issuecomment-8087085321) を修正。[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#昇格セッションと監視の遅延)で遅延時の完了と画面ロック時の停止を確認した。
+
+[実機での再試行](https://github.com/T4ko0522/keyveil/issues/78#issuecomment-8089496033)では `nh os switch` と履歴の終了コードがともに 0 で、稼働中と次回起動用の構成は第 409 世代で一致した。第 408 世代と同じ `1aadbf4` の本体とプラグインが使われたため、修正版での実機検証は両方の更新後に行う。
+
+[PAM 応答待ちの取消 #75](https://github.com/T4ko0522/keyveil/issues/75) を修正。[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#認証応答待ちの取消の再検証)で認証の解放前の停止と後続要求への復帰を確認した。起動準備で cgroup のハンドルを固定し、切断による通常の停止から 2 秒後も残るプロセスを強制終了する。停止の確認期限は 4 秒で、未確認時は結果不明を維持する。固定ハンドルと確認失敗を含む関連 35 件と CLI の Clippy が成功した。
+
+[起動準備中の保留 #69](https://github.com/T4ko0522/keyveil/issues/69) を切断と区別。キャッシュの有無にかかわらず、未消費の許可で再提示でき、取消・失効時は起動しないことをソケット試験で確認した。
+
+[短いコマンドの結果不明 #56](https://github.com/T4ko0522/keyveil/issues/56) を修正。終了コードによる判定、認証拒否の区別、描画の遅延・通知欠落時の実行中表示をテストした。隔離 VM でも待機時間のない処理の結果と終了コードを CLI ・ MCP、キャッシュの有無で確認した。変更後の実機表示は未確認。
 
 [自己更新時の中断 #55](https://github.com/T4ko0522/keyveil/issues/55) の修正版 `1aadbf4` を desktop に適用。`nh os switch` は終了コード 0 で成功し、稼働中と次回起動用の構成が第 408 世代で一致した。Keyveil の履歴は成功で、再起動後の keyveild は待機状態に戻った。完了アニメーションは目視未確認。
 

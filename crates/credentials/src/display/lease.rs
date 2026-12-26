@@ -19,16 +19,19 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 pub(super) struct LeaseSignals {
     pub revoked: AtomicBool,
     focus: AtomicBool,
-    transfer: std::sync::Mutex<Option<mpsc::Sender<()>>>,
+    transfer: std::sync::Mutex<Option<(bool, mpsc::Sender<()>)>>,
 }
 impl LeaseSignals {
     pub fn continue_notification(&self) -> bool {
+        self.validate(true)
+    }
+    pub fn validate(&self, transfer: bool) -> bool {
         let (tx, rx) = mpsc::channel();
         let Ok(mut pending) = self.transfer.lock() else {
             self.revoked.store(true, Ordering::Release);
             return false;
         };
-        *pending = Some(tx);
+        *pending = Some((transfer, tx));
         drop(pending);
         rx.recv_timeout(Duration::from_secs(1)).is_ok() && !self.revoked.load(Ordering::Acquire)
     }
@@ -174,30 +177,32 @@ fn with_lease<T>(
                         break;
                     }
                 };
-                let command = if transfer.is_some() {
+                let command = if matches!(transfer, Some((true, _))) {
                     Command::ContinueNotification { id: owner.clone() }
                 } else {
                     Command::Poll
                 };
-                match client.send(&command) {
-                    Ok(Event::Granted { id }) if id == *owner => {
-                        if let Some(sender) = transfer {
-                            if disconnected(response) {
-                                flag.revoked.store(true, Ordering::Release);
-                                break;
-                            }
-                            // OpenSSH waits for EOF before the completion notification.
-                            drop(response.take());
-                            let _ = sender.send(());
-                        }
-                    }
-                    Ok(Event::Focus { id }) if id == *owner => {
-                        flag.focus.store(true, Ordering::Release);
-                    }
+                let focused = match client.send(&command) {
+                    Ok(Event::Granted { id }) if id == *owner => false,
+                    Ok(Event::Focus { id }) if id == *owner => true,
                     _ => {
                         flag.revoked.store(true, Ordering::Release);
                         break;
                     }
+                };
+                if focused {
+                    flag.focus.store(true, Ordering::Release);
+                }
+                if let Some((finish, sender)) = transfer {
+                    if Instant::now() >= deadline || disconnected(response) {
+                        flag.revoked.store(true, Ordering::Release);
+                        break;
+                    }
+                    // OpenSSH waits for EOF before the completion notification.
+                    if finish {
+                        drop(response.take());
+                    }
+                    let _ = sender.send(());
                 }
             }
         });
@@ -237,6 +242,149 @@ mod tests {
         assert!(!signals.continue_notification());
         assert!(signals.revoked.load(Ordering::Acquire));
     }
+    #[test]
+    fn lost_reader_or_revoked_lease_discards_an_already_owned_answer() {
+        use rune_edit::SecretString;
+        const DUMMY: &str = "dummy-response-only";
+        #[derive(Clone, Copy, PartialEq)]
+        enum Loss {
+            DuringTransfer,
+            DuringFinish,
+            Locked,
+            DaemonGone,
+        }
+        for loss in [
+            Loss::DuringTransfer,
+            Loss::DuringFinish,
+            Loss::Locked,
+            Loss::DaemonGone,
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("daemon.sock");
+            let listener = UnixListener::bind(&path).unwrap();
+            let (reader, writer) = std::io::pipe().unwrap();
+            let worker = thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut incoming = BufReader::new(socket.try_clone().unwrap());
+                let mut next = || {
+                    let wire = keyveil_daemon::read_frame(&mut incoming).unwrap();
+                    assert!(!wire.windows(DUMMY.len()).any(|s| s == DUMMY.as_bytes()));
+                    serde_json::from_slice::<Command>(&wire).unwrap()
+                };
+                let Command::Request { id, .. } = next() else {
+                    panic!("request expected")
+                };
+                let mut reply = |event: Event| {
+                    serde_json::to_writer(&mut socket, &event).unwrap();
+                    socket.write_all(b"\n").unwrap();
+                };
+                reply(Event::Granted { id: id.clone() });
+                loop {
+                    match next() {
+                        Command::Poll => reply(Event::Granted { id: id.clone() }),
+                        Command::ContinueNotification { id: owner } if owner == id => break,
+                        Command::FinishInteraction { id: owner }
+                            if owner == id && loss == Loss::DuringFinish =>
+                        {
+                            drop(reader);
+                            reply(Event::Idle);
+                            return;
+                        }
+                        _ => panic!("unexpected lease command"),
+                    }
+                }
+                match loss {
+                    Loss::DaemonGone => return,
+                    Loss::Locked => reply(Event::Revoked { id: id.clone() }),
+                    Loss::DuringTransfer => {
+                        drop(reader);
+                        reply(Event::Granted { id: id.clone() });
+                    }
+                    Loss::DuringFinish => unreachable!(),
+                }
+                assert!(matches!(next(), Command::Release { id: owner } if owner == id));
+                reply(Event::Idle);
+            });
+            let mut retained = std::sync::Weak::new();
+            let result = interact(&path, Duration::from_secs(3), writer, |lease| {
+                let secret = Arc::new(SecretString::from(DUMMY));
+                retained = Arc::downgrade(&secret);
+                if loss != Loss::DuringFinish {
+                    assert!(!lease.continue_notification());
+                }
+                // Simulate an answer already queued by the renderer.
+                Some(secret)
+            });
+            worker.join().unwrap();
+            assert!(result.is_none());
+            assert!(retained.upgrade().is_none());
+        }
+    }
+
+    #[test]
+    fn focus_during_answer_and_completion_validation_preserves_the_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut owner = None;
+            loop {
+                let command: Command =
+                    serde_json::from_slice(&keyveil_daemon::read_frame(&mut reader).unwrap())
+                        .unwrap();
+                let done = matches!(
+                    command,
+                    Command::FinishInteraction { .. } | Command::Release { .. }
+                );
+                let event = match command {
+                    Command::Request { id, .. } => {
+                        owner = Some(id.clone());
+                        Event::Granted { id }
+                    }
+                    Command::Poll => Event::Focus {
+                        id: owner.clone().unwrap(),
+                    },
+                    Command::FinishInteraction { id } | Command::Release { id } => {
+                        assert_eq!(Some(id), owner);
+                        Event::Idle
+                    }
+                    _ => panic!("unexpected command"),
+                };
+                serde_json::to_writer(&mut stream, &event).unwrap();
+                stream.write_all(b"\n").unwrap();
+                if done {
+                    break;
+                }
+            }
+        });
+        let mut validations = Vec::new();
+        let result = agent(
+            &path,
+            || false,
+            |signals| {
+                for _ in 0..2 {
+                    validations.push((
+                        signals.validate(false),
+                        signals.take_focus(),
+                        signals.take_focus(),
+                    ));
+                }
+                Some("answer")
+            },
+        );
+        worker.join().unwrap();
+        assert_eq!(validations, vec![(true, true, false); 2]);
+        assert_eq!(result, Some("answer"));
+    }
+
     #[test]
     fn focus_request_keeps_the_dialog_lease_and_is_consumed_once() {
         let tmp = tempfile::tempdir().unwrap();

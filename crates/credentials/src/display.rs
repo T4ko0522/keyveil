@@ -1,4 +1,5 @@
 //! Request-local dialogs. The daemon only sees the display lease.
+pub mod keyring;
 mod lease;
 #[cfg(test)]
 mod tests;

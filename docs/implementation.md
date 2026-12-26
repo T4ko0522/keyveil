@@ -11,3 +11,4 @@
 | [Phase 6　デスクトップ統合](phase-6-desktop/README.md) | 常駐処理と Git 署名を実機に適用、状態配信・バー連携・ AskPass ・ Polkit ・ systemd のユーザー向けとシステム全体向けの認証を隔離環境で部分検証 |
 | [Phase 7　対応環境の拡張](phase-7-compatibility/README.md) | 外部依存を分離、Debian とコンポジター別の IPC を部分検証 |
 | [Phase 11　デスクトップ認証の拡張](phase-11-desktop-auth/README.md) | GCR 4 用の連携を実装、隔離した実キーリングで検証。事前起動は見送り |
+| [Phase 12　MCP と SSH 先の AI Sudo](phase-12-remote/README.md) | ローカル MCP と SSH 先の実行を実装、隔離 VM で検証 |

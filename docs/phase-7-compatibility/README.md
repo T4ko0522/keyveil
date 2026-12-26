@@ -1,8 +1,14 @@
 # Phase 7　対応環境の拡張
 
+[実行前フック](compatibility.md#実行前フックの配布と登録)を FUSE なしの最小 AppImage と Home Manager で検証した。
+
 [OpenVPN の管理用ソケットと実 AskPass 画面](compatibility.md#openvpn-と実-askpass-ui)で、取消・ロック時の回答破棄と次の要求への応答を確認した。KeePassXC CLI でも同じ 3 条件を再検証した。
 
-[実行前フック](compatibility.md#実行前フックの配布と登録)を FUSE なしの最小 AppImage と Home Manager で検証した。
+[FUSE を使えない環境での Git 署名 #96](https://github.com/T4ko0522/keyveil/issues/96) の起動条件を設定出力に追記。隔離した最小 AppImage で Git から OpenPGP と SSH のダミーヘルパーを起動し、実鍵は使用していない。
+
+[隔離試験](compatibility.md#openvpn-と-keepassxc-の入力経路)を既存の AskPass 応答処理に接続し、対象 3 件が成功。KeePassXC CLI は実 AskPass UI と表示権を使い、取消、入力中ロック、次の要求での解除も確認した。VPN 認証と OTP の方式判定は未検証。
+
+[配布版の固定リンクと再読み込み #68](https://github.com/T4ko0522/keyveil/issues/68) を修正。通常版の unit 検証と Debian での AppImage 展開試験が成功。通常版との相互切り替えでもロック中の待機を確認した。FUSE はマウントを拒否された。共通の PIN 応答試験を含む age と PKCS#11 の Nix ビルドも通過した。
 
 [age のパネル切替 #57](https://github.com/T4ko0522/keyveil/issues/57) を修正。隔離 Sway でダミー PIN の送信後、同じ表示権のまま「処理中」、タッチ案内、青いチェックへ進むことを確認した。PKCS#11 でも模擬のカード操作で完了表示と自動終了を確認し、完了通知のない切断ではチェックが出なかった。両プラグインのビルドと配布版 PIV ・ PKCS#11 の模擬試験 7 件が通過。変更後の実カード操作は未確認。
 
@@ -23,7 +29,7 @@
 
 [再レビューで見つかった問題](https://github.com/T4ko0522/keyveil/issues/38) を修正し、配布先選択、診断、接続先、実行元判定を再検証した。ホストの PATH を引き継がない開発シェルでセッションと通知、隔離 Sway で SSH AskPass の失効を確認した。
 
-追加候補の[経路別評価](compatibility.md#追加候補の経路別評価)に着手し、実装と一次資料を照合した。資料調査では入力経路と不足する接続点を整理した。WebAuthn とパスキーを対応予定から外した。次は対象アプリを決めて要求・取消・切断を隔離検証する。
+追加候補の[経路別評価](compatibility.md#追加候補の経路別評価)で実装と一次資料を照合した。WebAuthn とパスキーを対応予定から外した。
 
 パスワードのみの環境と YubiKey を使う環境を当面の検証対象とし、YubiKey の USB 検出を分離した。タッチ待ちの通知は機種を限定しない表現に変更し、日英の文言と接続状態の遷移を自動テストで確認した。[キーなしの入力・取消](../phase-2-overlay/overlay.md#キーのない環境での入力)と、隔離した常駐処理から通知・読み上げに渡す待機文言を確認した。[YubiKey 5C NFC の実機](../poc/p07-touch/implementation.md#openpgp-の待機通知)で PIN 入力とタッチ待ちを区別できた。分離後の接続・取り外しは実機未検証。
 

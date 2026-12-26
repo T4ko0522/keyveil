@@ -6,3 +6,22 @@
 - [判断待ちの記録](adr/) はユーザー判断で作業を止めた場合に作成する。
 
 開始順は [Phase 0](phase-0-validation/README.md) を参照する。基盤の後に UI と常駐処理を並行開発し、Phase 4 で統合する。仕様のリリース段階 1〜4 は、それぞれ Phase 4〜7 で判定する。
+
+## 追加の実装計画
+
+Phase 8 で秘密入力と起動条件を検証し、以降の連携にも同じ条件を適用する。P0 を最優先とし、コストは検証を含む相対的な見積もりとする。各項目に完了条件と参考にした OSS の実装を示す。
+
+| Phase | 優先度 | 作業項目 | コスト |
+| --- | --- | --- | --- |
+| 8 | P0 | [秘密入力プロセスのメモリ保護](phase-8-security/security.md#秘密入力の保護) | 小 |
+| 8 | P0 | [コマンド表示と実行の同一性](phase-8-security/security.md#表示と実行の同一性) | 中 |
+| 8 | P0 | [認証・実行状態の形式検証](phase-8-security/security.md#認証と実行の形式検証) | 中〜大 |
+| 9 | P1 | [Polkit の認証会話](phase-9-auth-ux/auth-ux.md#polkit-の認証会話) | 中 |
+| 9 | P1 | [Pinentry の再入力と情報表示](phase-9-auth-ux/auth-ux.md#pinentry-の再入力と情報表示) | 小〜中 |
+| 9 | P1 | [U2F ・ HMAC のタッチ通知](phase-9-auth-ux/auth-ux.md#タッチ通知の検証) | 小〜中 |
+| 10 | P1 | [PreToolUse フック](phase-10-agent-integration/agents.md#実行前フック) | 中 |
+| 10 | P1 | [エージェント連携の自動セットアップ](phase-10-agent-integration/agents.md#連携のセットアップ) | 中 |
+| 11 | P1 | [GNOME Keyring 連携](phase-11-desktop-auth/desktop-auth.md#gnome-keyring) | 中〜大 |
+| 11 | P2 | [認証 UI の事前起動の評価](phase-11-desktop-auth/desktop-auth.md#事前起動の評価) | 中 |
+| 12 | P2 | [MCP サーバー](phase-12-remote/remote.md#mcp-サーバー) | 中 |
+| 12 | P2 | [SSH 先の AI Sudo 承認](phase-12-remote/remote.md#ssh-先での実行) | 大 |

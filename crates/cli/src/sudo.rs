@@ -3,15 +3,14 @@ mod auth;
 use keyveil_agent::Invocation;
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, Read, Seek, Write},
+    os::unix::fs::MetadataExt,
     os::unix::{net::UnixStream, process::ExitStatusExt},
     path::Path,
-    process::{ExitStatus, Stdio},
+    process::ExitStatus,
     thread,
     time::{Duration, Instant},
 };
-
-use keyveil_core::host::Program;
 
 pub struct Sudo {
     socket: UnixStream,
@@ -23,7 +22,111 @@ pub struct Sudo {
     launched: Option<(u32, u64)>,
     stopped: bool,
     pids: std::path::PathBuf,
+    group: Group,
     permit: std::path::PathBuf,
+}
+
+struct Group {
+    directory: fs::File,
+    parent: fs::File,
+    name: std::ffi::OsString,
+    identity: (u64, u64),
+    events: fs::File,
+    kill: fs::File,
+}
+
+impl Group {
+    fn open(pids: &Path, service: i32) -> io::Result<Self> {
+        use rustix::fs::{Mode, OFlags, openat};
+        let path = pids.parent().ok_or(io::ErrorKind::PermissionDenied)?;
+        let parent = fs::File::open(path.parent().ok_or(io::ErrorKind::PermissionDenied)?)?;
+        let name = path
+            .file_name()
+            .ok_or(io::ErrorKind::PermissionDenied)?
+            .to_owned();
+        let directory = fs::File::from(openat(
+            &parent,
+            name.as_os_str(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let identity = directory.metadata()?;
+        let events = openat(
+            &directory,
+            c"cgroup.events",
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let kill = openat(
+            &directory,
+            c"cgroup.kill",
+            OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let mut members = fs::File::from(openat(
+            &directory,
+            c"cgroup.procs",
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let mut processes = String::new();
+        members.read_to_string(&mut processes)?;
+        if !processes
+            .lines()
+            .any(|pid| pid.parse::<i32>().ok() == Some(service))
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(Self {
+            directory,
+            parent,
+            name,
+            identity: (identity.dev(), identity.ino()),
+            events: events.into(),
+            kill: kill.into(),
+        })
+    }
+
+    fn empty(&mut self) -> bool {
+        // A populated cgroup cannot be removed. Keep using the original inode
+        // when systemd removes it or later reuses the same service name.
+        if self.directory.metadata().is_ok_and(|m| m.nlink() == 0) {
+            return true;
+        }
+        let mut events = String::new();
+        let observed = self
+            .events
+            .rewind()
+            .and_then(|()| self.events.read_to_string(&mut events));
+        match observed {
+            Ok(_) => events.lines().any(|line| line == "populated 0"),
+            Err(error) if error.raw_os_error() == Some(libc::ENODEV) => self.removed(),
+            Err(_) => false,
+        }
+    }
+
+    fn removed(&self) -> bool {
+        use rustix::{
+            fs::{AtFlags, statat},
+            io::Errno,
+        };
+        // kernfs retains a nonzero link count after removal. Only an inactive
+        // events FD together with disappearance of this inode confirms it.
+        match statat(
+            &self.parent,
+            self.name.as_os_str(),
+            AtFlags::SYMLINK_NOFOLLOW,
+        ) {
+            Ok(current) => (current.st_dev, current.st_ino) != self.identity,
+            Err(Errno::NOENT) => true,
+            Err(_) => false,
+        }
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        self.kill.rewind()?;
+        self.kill.write_all(b"1")
+    }
 }
 
 fn command_bytes(inv: &Invocation) -> Vec<u8> {
@@ -55,21 +158,17 @@ fn matches_process(
         && cmdline == expected
 }
 
-// Use the distributor-selected timeout and systemctl paths, never runtime PATH.
-fn control_command() -> std::process::Command {
-    let mut command = Program::Systemctl.bounded(Duration::from_millis(250));
-    command
-        .arg("--user")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    command
-}
-
 impl Sudo {
-    pub fn prepare(inv: &Invocation, cache: bool, id: &str) -> io::Result<Self> {
+    pub fn prepare(
+        inv: &Invocation,
+        cache: bool,
+        id: &str,
+        binding: &crate::session::Binding,
+    ) -> io::Result<Self> {
         let dir = keyveil_daemon::runtime_dir()?;
         let permit = crate::session::permit(&dir, id)?;
-        let (socket, unit, pids) = crate::session::connect(cache, id, &dir)?;
+        let (socket, unit, pids) = crate::session::connect(cache, id, &dir, binding)?;
+        let group = Group::open(&pids, crate::session::peer_pid(&socket)?)?;
         Ok(Self {
             socket,
             status: [0; 4],
@@ -80,8 +179,19 @@ impl Sudo {
             launched: None,
             stopped: false,
             pids,
+            group,
             permit,
         })
+    }
+    pub fn abandon(mut self) {
+        // No L was sent. Dropping the connection aborts preparation without
+        // revoking the daemon grant needed for a fresh presentation.
+        self.stopped = true;
+    }
+    pub fn hold(mut self) -> io::Result<()> {
+        // A confirmed hold preserves the terminal and the unconsumed grant.
+        self.stopped = true;
+        crate::session::hold(&mut self.socket)
     }
     pub fn launch(&mut self) -> io::Result<()> {
         let since = crate::now_ms();
@@ -122,63 +232,24 @@ impl Sudo {
         }
         false
     }
-    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        match self.socket.read(&mut self.status[self.received..]) {
-            Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(n) => {
-                self.received += n;
-                if self.received < 4 {
-                    return Ok(None);
-                }
-                self.stopped = true;
-                Ok(Some(ExitStatus::from_raw(i32::from_ne_bytes(self.status))))
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
-            Err(e) => Err(e),
-        }
+    pub(crate) fn has_partial_exit(&self) -> bool {
+        self.received > 0 && self.received < self.status.len()
     }
-    fn empty(&self) -> bool {
-        let Ok(output) = control_command()
-            .args([
-                "show",
-                "--property=LoadState",
-                "--property=ActiveState",
-                "--property=ControlGroup",
-                &self.unit,
-            ])
-            .output()
-        else {
-            return false;
-        };
-        if !output.status.success() {
-            return false;
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        // Only after the spawn acknowledgement does the nonblocking status stream begin.
+        if self.launched.is_none() {
+            return Err(io::ErrorKind::NotConnected.into());
         }
-        let data = String::from_utf8_lossy(&output.stdout);
-        if data.lines().any(|s| s == "LoadState=not-found") {
-            return true;
+        while self.received < self.status.len() {
+            match self.socket.read(&mut self.status[self.received..]) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => self.received += n,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                Err(e) => return Err(e),
+            }
         }
-        if !data
-            .lines()
-            .any(|s| s == "ActiveState=inactive" || s == "ActiveState=failed")
-        {
-            return false;
-        }
-        let Some(group) = data.lines().find_map(|s| s.strip_prefix("ControlGroup=")) else {
-            return false;
-        };
-        if group.is_empty() {
-            return true;
-        }
-        if !group.starts_with('/') || group.split('/').any(|s| s == "..") {
-            return false;
-        }
-        let path = Path::new("/sys/fs/cgroup")
-            .join(group.trim_start_matches('/'))
-            .join("cgroup.events");
-        match fs::read_to_string(path) {
-            Ok(events) => events.lines().any(|s| s == "populated 0"),
-            Err(e) => e.kind() == io::ErrorKind::NotFound,
-        }
+        self.stopped = true;
+        Ok(Some(ExitStatus::from_raw(i32::from_ne_bytes(self.status))))
     }
     pub fn cancel(&mut self) -> bool {
         if self.stopped {
@@ -186,17 +257,19 @@ impl Sudo {
         }
         let _ = fs::remove_file(&self.permit);
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
-        let until = Instant::now() + Duration::from_secs(4);
+        let started = Instant::now();
+        let mut kill_requested = false;
         loop {
-            let _ = control_command()
-                .args(["--no-block", "stop", &self.unit])
-                .stdout(Stdio::null())
-                .status();
-            if self.empty() {
+            if self.group.empty() {
                 self.stopped = true;
                 return true;
             }
-            if Instant::now() >= until {
+            if !kill_requested && started.elapsed() >= Duration::from_secs(2) {
+                // The disconnected session exits and systemd signals its
+                // children. Escalate using the pinned cgroup if any remain.
+                kill_requested = self.group.kill().is_ok();
+            }
+            if started.elapsed() >= Duration::from_secs(4) {
                 break;
             }
             thread::sleep(Duration::from_millis(25));
@@ -212,43 +285,147 @@ impl Drop for Sudo {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    pub(crate) fn fixture(directory: &Path) -> (Sudo, UnixStream) {
+        fs::create_dir(directory).unwrap();
+        fs::write(directory.join("cgroup.events"), b"populated 1\n").unwrap();
+        fs::write(directory.join("cgroup.kill"), b"").unwrap();
+        let pids = directory.join("cgroup.procs");
+        fs::write(&pids, format!("{}\n", std::process::id())).unwrap();
+        let permit = directory.parent().unwrap().join("request.permit");
+        fs::write(&permit, b"").unwrap();
+        let (socket, peer) = UnixStream::pair().unwrap();
+        (
+            Sudo {
+                socket,
+                status: [0; 4],
+                received: 0,
+                unit: "keyveil-fixture.service".into(),
+                command: Vec::new(),
+                observed: false,
+                launched: None,
+                stopped: false,
+                group: Group::open(&pids, std::process::id() as i32).unwrap(),
+                pids,
+                permit,
+            },
+            peer,
+        )
+    }
+
+    #[test]
+    fn an_invalid_launch_acknowledgement_is_not_an_exit_status() {
+        let tmp = tempfile::tempdir().unwrap();
+        let group = tmp.path().join("group");
+        let (mut sudo, mut peer) = fixture(&group);
+        fs::write(group.join("cgroup.events"), b"populated 0\n").unwrap();
+        peer.write_all(&[0; 5]).unwrap();
+        assert!(sudo.launch().is_err());
+        assert!(sudo.try_wait().is_err());
+    }
+
+    #[test]
+    fn cancellation_cannot_kill_a_replacement_group_at_the_same_path() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("original");
+        let (mut sudo, mut peer) = fixture(&path);
+        let previous = root.path().join("previous");
+        fs::rename(&path, &previous).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("cgroup.events"), b"populated 1\n").unwrap();
+        fs::write(path.join("cgroup.kill"), b"").unwrap();
+        let observed = previous.clone();
+        let kernel = thread::spawn(move || {
+            let started = Instant::now();
+            while fs::read(observed.join("cgroup.kill")).unwrap() != b"1" {
+                assert!(started.elapsed() < Duration::from_secs(6));
+                thread::sleep(Duration::from_millis(10));
+            }
+            fs::write(observed.join("cgroup.events"), b"populated 0\n").unwrap();
+        });
+        assert!(sudo.cancel());
+        kernel.join().unwrap();
+        assert!(fs::read(path.join("cgroup.kill")).unwrap().is_empty());
+        assert!(!sudo.permit.exists());
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_kill_request_without_readable_state_never_confirms_cancellation() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("group");
+        let (mut sudo, _peer) = fixture(&path);
+        fs::write(path.join("cgroup.events"), [0xff]).unwrap();
+        assert!(!sudo.cancel());
+        assert_eq!(fs::read(path.join("cgroup.kill")).unwrap(), b"1");
+        // The fixture has no real processes to clean up on Drop.
+        sudo.stopped = true;
+    }
+
+    #[test]
+    fn a_removed_group_does_not_inspect_or_stop_a_reused_service_name() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("group");
+        let (mut sudo, _peer) = fixture(&path);
+        // A retired kernel cgroup can no longer supply events through its FD.
+        fs::write(path.join("cgroup.events"), [0xff]).unwrap();
+        fs::remove_dir_all(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("cgroup.events"), b"populated 1\n").unwrap();
+        fs::write(path.join("cgroup.kill"), b"").unwrap();
+        assert!(sudo.cancel());
+        assert!(fs::read(path.join("cgroup.kill")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_live_group_stays_active_when_its_original_name_is_reused() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("group");
+        let (mut sudo, _peer) = fixture(&path);
+        assert!(!sudo.group.removed());
+        fs::rename(&path, root.path().join("renamed")).unwrap();
+        assert!(sudo.group.removed());
+        assert!(!sudo.group.empty());
+        fs::create_dir(&path).unwrap();
+        assert!(sudo.group.removed());
+        assert!(!sudo.group.empty());
+        fs::write(root.path().join("renamed/cgroup.events"), [0xff]).unwrap();
+        assert!(!sudo.group.empty());
+        // The fixture has no real processes to clean up on Drop.
+        sudo.stopped = true;
+    }
+
+    #[test]
+    fn missing_kernel_control_files_are_never_created() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("cgroup.events"), b"populated 1\n").unwrap();
+        assert!(Group::open(&root.path().join("cgroup.procs"), std::process::id() as i32).is_err());
+        assert!(!root.path().join("cgroup.kill").exists());
+    }
+
+    #[test]
+    fn preparation_rejects_a_group_that_no_longer_contains_the_service() {
+        let root = tempfile::tempdir().unwrap();
+        let (sudo, _peer) = fixture(&root.path().join("group"));
+        fs::write(&sudo.pids, b"2147483647\n").unwrap();
+        assert!(Group::open(&sudo.pids, std::process::id() as i32).is_err());
+        assert!(
+            fs::read(sudo.pids.with_file_name("cgroup.kill"))
+                .unwrap()
+                .is_empty()
+        );
+        // The fixture has no running service or command.
+        let mut sudo = sudo;
+        sudo.stopped = true;
+    }
+
     fn invocation() -> Invocation {
         Invocation::parse(
             &["--impact", "test", "--", "/bin/echo", "", "$HOME", "a b"].map(str::to_owned),
             "/tmp".into(),
         )
         .unwrap()
-    }
-    #[test]
-    fn bounded_wait_terminates_unresponsive_control_command() {
-        let control = control_command();
-        assert_eq!(control.get_program(), Program::Timeout.path());
-        assert_eq!(
-            control.get_args().collect::<Vec<_>>(),
-            [
-                std::ffi::OsStr::new("--signal=KILL"),
-                std::ffi::OsStr::new("0.25s"),
-                Program::Systemctl.path().as_os_str(),
-                std::ffi::OsStr::new("--user"),
-            ]
-        );
-        let mut cmd = Program::Timeout.command();
-        cmd.args(["--signal=KILL", "0.1s"])
-            .arg(std::env::current_exe().unwrap())
-            .args(["--exact", "sudo::tests::unresponsive_control_child"])
-            .env("KEYVEIL_TEST_CONTROL_CHILD", "1")
-            .stdout(Stdio::null());
-        let start = Instant::now();
-        assert!(!cmd.status().unwrap().success());
-        assert!(start.elapsed() < Duration::from_secs(2));
-    }
-    #[test]
-    fn unresponsive_control_child() {
-        if std::env::var_os("KEYVEIL_TEST_CONTROL_CHILD").is_some() {
-            thread::sleep(Duration::from_secs(30));
-        }
     }
     #[test]
     fn start_requires_root_exact_request_cgroup_and_literal_command() {

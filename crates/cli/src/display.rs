@@ -1,4 +1,8 @@
+mod lease;
+#[cfg(test)]
+mod regression;
 pub(crate) mod review;
+mod snapshot;
 mod status;
 mod touch;
 use crate::execution::{Execution, Report};
@@ -112,6 +116,16 @@ pub enum Request {
     Notification(mpsc::Receiver<keyveil_overlay::Event>, Kind),
     Sudo(Box<Execution>),
 }
+
+struct Snapshot {
+    closed: bool,
+    finished: bool,
+    held: bool,
+    generation: u64,
+    permit: keyveil_overlay::LaunchPermit,
+    visible: bool,
+}
+
 fn dismiss(
     request: &mut Request,
     completed: &mut Option<Report>,
@@ -224,6 +238,13 @@ pub fn show(
             _ => return Report::interrupted(Reason::LeaseLost, true),
         }
     }
+    let lease = lease::Lease::start(client, id.clone(), deadline_ms);
+    if let Request::Sudo(exec) = &mut request
+        && exec.bind(&id, deadline_ms).is_err()
+    {
+        lease.finish(true);
+        return Report::interrupted(Reason::Unavailable, true);
+    }
     let status = status::Subscription::start(socket);
     let lease_id = id.clone();
     let (done, finished) = mpsc::channel();
@@ -256,20 +277,25 @@ pub fn show(
                 }
             };
             let mut progress = None;
+            let mut pending_snapshot = None;
+            let check_lease = || {
+                if lease.check()? {
+                    ui::focus(&handle);
+                }
+                Ok(())
+            };
             let reason = loop {
                 if disconnected
                     .try_recv()
                     .is_err_and(|e| e == mpsc::TryRecvError::Disconnected)
                 {
-                    break Reason::Unavailable;
+                    break Reason::UiDisconnected;
                 }
                 if now_ms() >= deadline_ms {
                     break Reason::Deadline;
                 }
-                match client.send(&Command::Poll) {
-                    Ok(Event::Granted { id: owner }) if owner == id => (),
-                    Ok(Event::Focus { id: owner }) if owner == id => ui::focus(&handle),
-                    _ => break Reason::LeaseLost,
+                if let Err(reason) = check_lease() {
+                    break reason;
                 }
                 if let Request::Notification(rx, _) = &request {
                     if let Ok(event) = rx.try_recv() {
@@ -291,29 +317,31 @@ pub fn show(
                     handle.update(move |state, _| status::apply(state, update));
                 }
                 // The UI thread orders this snapshot with Esc, close and collapse.
-                let (snapshot, rx) = mpsc::channel();
-                handle.update_if(move |s, _| {
-                    let _ = snapshot.send((
-                        s.closed,
-                        ui::finished(s),
-                        s.held(),
-                        s.presentation_generation(),
-                        s.launch_permit(),
-                        ui::command_visible(s),
-                    ));
-                    false
-                });
-                let (closed, finished, held, generation, permit, visible) =
-                    match rx.recv_timeout(Duration::from_millis(350)) {
+                let launched = matches!(&request, Request::Sudo(exec) if exec.launched());
+                // Reaping the child must not put its pending result back under
+                // the prompt's startup timeout.
+                let past_startup = launched || completed.is_some();
+                let snapshot =
+                    match snapshot::poll(&mut pending_snapshot, started, past_startup, |tx| {
+                        handle.update_if(move |s, _| {
+                            let _ = tx.send(Snapshot {
+                                closed: s.closed,
+                                finished: ui::finished(s),
+                                held: s.held(),
+                                generation: s.presentation_generation(),
+                                permit: s.launch_permit(),
+                                visible: ui::command_visible(s),
+                            });
+                            false
+                        });
+                    }) {
+                        Ok(None) if !launched => continue,
                         Ok(snapshot) => snapshot,
-                        Err(mpsc::RecvTimeoutError::Timeout)
-                            if started.elapsed() < Duration::from_secs(5) =>
-                        {
-                            continue;
-                        }
-                        Err(_) => break Reason::Unavailable,
+                        Err(reason) => break reason,
                     };
-                if dismiss(&mut request, &mut completed, closed, finished) {
+                if let Some(s) = &snapshot
+                    && dismiss(&mut request, &mut completed, s.closed, s.finished)
+                {
                     break Reason::User;
                 }
                 if let Ok(at) = running_frame.try_recv() {
@@ -322,15 +350,27 @@ pub fn show(
                 if let Request::Sudo(exec) = &mut request
                     && completed.is_none()
                 {
-                    if !exec.launched() && (held || generation != observed) {
+                    if let Some(s) = &snapshot
+                        && !launched
+                        && (s.held || s.generation != observed)
+                    {
                         exec.hold(started.elapsed().as_millis() as u64);
-                        observed = generation;
+                        observed = s.generation;
                         requested = false;
                         waiting_since = Instant::now();
                     }
                     if exec.needs_presentation() {
+                        let Some(Snapshot {
+                            held,
+                            visible,
+                            generation,
+                            ..
+                        }) = snapshot
+                        else {
+                            continue;
+                        };
                         if !held && waiting_since.elapsed() > Duration::from_secs(5) {
-                            break Reason::Unavailable;
+                            break Reason::UiTimeout;
                         }
                         if !requested
                             && visible
@@ -366,7 +406,18 @@ pub fn show(
                         if now_ms() >= deadline_ms {
                             break Reason::Deadline;
                         }
-                        match exec.poll(&id, started.elapsed().as_millis() as u64, !held, &permit) {
+                        let result = match &snapshot {
+                            Some(s) => exec.poll(
+                                &id,
+                                started.elapsed().as_millis() as u64,
+                                !s.held,
+                                &s.permit,
+                                check_lease,
+                            ),
+                            // No new launch is possible without a fresh UI reply.
+                            None => exec.poll_child(),
+                        };
+                        match result {
                             Err(Reason::User) => {
                                 completed = Some(exec.stop(Reason::User));
                                 handle.update(|s, _| s.event(keyveil_overlay::Event::Close));
@@ -402,7 +453,9 @@ pub fn show(
                         }
                     }
                 }
-                if !closed && let Some(report) = result_presentation.ready(Instant::now()) {
+                if snapshot.as_ref().is_some_and(|s| !s.closed)
+                    && let Some(report) = result_presentation.ready(Instant::now())
+                {
                     handle.update(move |s, _| {
                         if !s.closed {
                             report.display(s);
@@ -417,17 +470,15 @@ pub fn show(
             });
             handle.close();
             app.quit();
-            let _ = done.send((report, client, id));
+            let _ = done.send((report, lease));
         });
     });
     drop(shutdown);
     if kind == Kind::AgentSudo {
         let _ = std::fs::remove_file(dir.join(format!("{lease_id}.permit")));
     }
-    if let Ok((report, mut client, id)) = finished.recv() {
-        if report.stopped {
-            let _ = client.send(&Command::Release { id });
-        }
+    if let Ok((report, lease)) = finished.recv() {
+        lease.finish(report.stopped);
         report
     } else {
         Report::interrupted(Reason::Unavailable, result.is_err())

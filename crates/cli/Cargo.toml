@@ -18,8 +18,12 @@ keyveil-history={path="../history"}
 keyveil-daemon={path="../daemon"}
 keyveil-overlay={path="../overlay",features=["rune-ui"]}
 serde_json="1"
+sha2="0.10"
 libc="0.2"
 rustix={version="1",features=["net","process","pty","fs","event"]}
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [dev-dependencies]
 tempfile="3"

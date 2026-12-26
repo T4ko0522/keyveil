@@ -1,66 +1,17 @@
 //! One owner serializes presentation, startup, completion and cancellation.
+mod lifecycle;
 use crate::sudo::Sudo;
 use keyveil_agent::{ExecutionState, Invocation, LaunchGate};
 use keyveil_core::Outcome;
 use keyveil_history::Reason;
 use keyveil_overlay::{OverlayState, Scene};
-use std::{process::ExitStatus, time::Instant};
+pub use lifecycle::Report;
+use lifecycle::commit_launch;
+#[cfg(test)]
+use std::process::ExitStatus;
+use std::time::Instant;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Report {
-    pub result: Outcome,
-    pub code: Option<i32>,
-    pub reason: Option<Reason>,
-    pub stopped: bool,
-}
 impl Report {
-    pub fn interrupted(reason: Reason, stopped: bool) -> Self {
-        let result = if !stopped {
-            Outcome::Unknown
-        } else {
-            match reason {
-                Reason::User => Outcome::Cancelled,
-                Reason::Deadline => Outcome::Expired,
-                Reason::LeaseLost => Outcome::Disconnected,
-                _ => Outcome::Failed,
-            }
-        };
-        Self {
-            result,
-            code: None,
-            stopped,
-            reason: Some(reason),
-        }
-    }
-    fn exited(gate: &mut LaunchGate, status: ExitStatus) -> Self {
-        let result = match gate.observe_exit(status).map(|_| gate.execution()) {
-            Ok(ExecutionState::Finished(result)) => result,
-            _ => Outcome::Unknown,
-        };
-        Self {
-            result,
-            code: status.code(),
-            stopped: true,
-            reason: match result {
-                Outcome::Unknown => Some(Reason::Unverified),
-                Outcome::Failed
-                    if gate.authentication() == keyveil_agent::AuthenticationState::Rejected =>
-                {
-                    Some(Reason::AuthenticationRejected)
-                }
-                _ => None,
-            },
-        }
-    }
-    pub fn status(self) -> u8 {
-        self.code
-            .map(|code| code as u8)
-            .unwrap_or(match self.result {
-                Outcome::Cancelled => 130,
-                Outcome::Expired => 124,
-                _ => 1,
-            })
-    }
     pub fn display(self, state: &mut OverlayState) {
         state.scene = match self.result {
             Outcome::Success => Scene::Success,
@@ -92,6 +43,7 @@ pub struct Execution {
     cache: bool,
     may_delegate: bool,
     gate: LaunchGate,
+    binding: Option<crate::session::Binding>,
     child: Option<Sudo>,
     origin: Option<Instant>,
 }
@@ -102,6 +54,7 @@ impl Execution {
             cache,
             may_delegate: false,
             gate: LaunchGate::new(cache),
+            binding: None,
             child: None,
             origin: None,
         }
@@ -111,6 +64,15 @@ impl Execution {
             may_delegate: true,
             ..Self::new(invocation, false)
         }
+    }
+    pub fn bind(&mut self, id: &str, deadline: u64) -> std::io::Result<()> {
+        if self.binding.is_some() || self.origin.is_some() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let binding = crate::session::Binding::capture(&self.invocation, id, self.cache, deadline)?;
+        binding.verify_peer(std::process::id() as i32)?;
+        self.binding = Some(binding);
+        Ok(())
     }
     fn stop_confirmed(&self, launched: bool, local_stopped: bool) -> bool {
         // A worker can hand off work to a system service before we see its PID.
@@ -151,23 +113,52 @@ impl Execution {
         elapsed: u64,
         expanded: bool,
         permit: &keyveil_overlay::LaunchPermit,
+        check_lease: impl FnOnce() -> Result<(), Reason>,
     ) -> Result<Option<Report>, Reason> {
         if !expanded {
             self.hold(elapsed);
         }
         if self.gate.ready(elapsed) {
-            let mut child =
-                Sudo::prepare(&self.invocation, self.cache, id).map_err(|_| Reason::Unavailable)?;
-            if !permit.commit() {
-                self.hold(elapsed);
-                return Ok(None);
+            let binding = self.binding.as_ref().ok_or(Reason::Unavailable)?;
+            if crate::now_ms() >= binding.deadline {
+                return Err(Reason::Deadline);
             }
-            self.gate
-                .mark_started(elapsed)
+            binding
+                .matches(&self.invocation, id, self.cache, binding.deadline)
                 .map_err(|_| Reason::Unavailable)?;
-            child.launch().map_err(|_| Reason::Unavailable)?;
-            self.child = Some(child);
+            let child = Sudo::prepare(&self.invocation, self.cache, id, binding)
+                .map_err(|_| Reason::Unavailable)?;
+            // Preparation can outlive the grant checked before the UI reply.
+            if let Err(reason) = check_lease() {
+                child.abandon();
+                return Err(reason);
+            }
+            match commit_launch(
+                &mut self.gate,
+                elapsed,
+                crate::now_ms(),
+                binding.deadline,
+                || permit.commit(),
+            ) {
+                Ok(true) => (),
+                Ok(false) => {
+                    child.hold().map_err(|_| Reason::Unavailable)?;
+                    return Ok(None);
+                }
+                Err(reason) => {
+                    child.abandon();
+                    return Err(reason);
+                }
+            }
+            // Retain the service even if the spawn acknowledgement is lost.
+            self.child
+                .insert(child)
+                .launch()
+                .map_err(|_| Reason::SessionLost)?;
         }
+        self.poll_child()
+    }
+    pub fn poll_child(&mut self) -> Result<Option<Report>, Reason> {
         let Some(child) = self.child.as_mut() else {
             return Ok(None);
         };
@@ -176,7 +167,13 @@ impl Execution {
                 .observe_execution_started()
                 .map_err(|_| Reason::Unavailable)?;
         }
-        let Some(status) = child.try_wait().map_err(|_| Reason::Unavailable)? else {
+        self.receive_exit()
+    }
+    fn receive_exit(&mut self) -> Result<Option<Report>, Reason> {
+        let Some(child) = self.child.as_mut() else {
+            return Ok(None);
+        };
+        let Some(status) = child.try_wait().map_err(|_| Reason::SessionLost)? else {
             return Ok(None);
         };
         if self.gate.execution() == ExecutionState::LaunchRequested
@@ -197,19 +194,267 @@ impl Execution {
         Ok(Some(report))
     }
     pub fn stop(&mut self, reason: Reason) -> Report {
+        // A final status may already be queued when the lease or UI goes away.
+        // Only a complete status received before cancellation can settle the result.
+        let session_lost = match self.receive_exit() {
+            Ok(Some(report)) => return report,
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        let result_unknown = self.child.as_ref().is_some_and(|child| {
+            session_lost
+                || child.has_partial_exit()
+                || !matches!(reason, Reason::User | Reason::Deadline)
+        });
         self.gate.cancel();
         let local_stopped = self.child.as_mut().is_none_or(Sudo::cancel);
         let confirmed = self.stop_confirmed(self.launched(), local_stopped);
         if self.child.is_some() {
             let _ = self.gate.observe_stopped(confirmed);
         }
-        Report::interrupted(reason, confirmed)
+        let mut report = Report::interrupted(reason, confirmed);
+        // An empty cgroup confirms cleanup, not the outcome before a lost reply.
+        if result_unknown {
+            report.result = Outcome::Unknown;
+        }
+        report
     }
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
+
+    fn launch_requested(
+        root: &std::path::Path,
+        plugin: bool,
+        acknowledged: bool,
+    ) -> (Execution, std::os::unix::net::UnixStream) {
+        use std::io::{Read, Write};
+        let group = root.join("group");
+        let (mut child, mut peer) = crate::sudo::tests::fixture(&group);
+        if acknowledged {
+            peer.write_all(b"S").unwrap();
+            peer.write_all(&std::process::id().to_ne_bytes()).unwrap();
+        } else {
+            peer.shutdown(std::net::Shutdown::Write).unwrap();
+        }
+        assert_eq!(child.launch().is_ok(), acknowledged);
+        let mut command = [0];
+        peer.read_exact(&mut command).unwrap();
+        assert_eq!(&command, b"L");
+        let inv = Invocation::parse(
+            &["--impact", "change", "--", "/bin/worker"].map(str::to_owned),
+            "/".into(),
+        )
+        .unwrap();
+        let mut exec = if plugin {
+            Execution::plugin(inv)
+        } else {
+            Execution::new(inv, false)
+        };
+        exec.gate.presented(Some(0), 0).unwrap();
+        exec.gate.mark_started(0).unwrap();
+        exec.child = Some(child);
+        std::fs::write(group.join("cgroup.events"), "populated 0\n").unwrap();
+        (exec, peer)
+    }
+
+    pub(crate) fn launched(
+        root: &std::path::Path,
+        plugin: bool,
+    ) -> (Execution, std::os::unix::net::UnixStream) {
+        launch_requested(root, plugin, true)
+    }
+
+    fn launched_plugin(root: &std::path::Path) -> (Execution, std::os::unix::net::UnixStream) {
+        launched(root, true)
+    }
+
+    #[test]
+    fn lost_cli_session_preserves_stop_confirmation_but_not_the_result() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut exec, peer) = launched(tmp.path(), false);
+        drop(peer);
+        let reason = exec.poll_child().unwrap_err();
+        let report = exec.stop(reason);
+        assert_eq!(report.result, Outcome::Unknown);
+        assert_eq!(report.reason, Some(Reason::SessionLost));
+        assert_eq!(report.code, None);
+        assert!(report.stopped);
+    }
+
+    #[test]
+    fn unexpected_disconnect_after_launch_has_no_result_even_with_a_live_session() {
+        for plugin in [false, true] {
+            for reason in [Reason::LeaseLost, Reason::UiDisconnected, Reason::UiTimeout] {
+                let tmp = tempfile::tempdir().unwrap();
+                let (mut exec, _peer) = launched(tmp.path(), plugin);
+                let report = exec.stop(reason);
+                assert_eq!(report.result, Outcome::Unknown);
+                assert_eq!(report.reason, Some(reason));
+                assert_eq!(report.code, None);
+                assert_eq!(report.stopped, !plugin);
+            }
+        }
+    }
+
+    #[test]
+    fn partial_exit_is_unknown_before_or_after_the_session_disconnects() {
+        use std::io::Write;
+        for plugin in [false, true] {
+            for bytes in 1..4 {
+                for disconnected in [false, true] {
+                    for reason in [Reason::User, Reason::Deadline, Reason::LeaseLost] {
+                        let tmp = tempfile::tempdir().unwrap();
+                        let (mut exec, mut peer) = launched(tmp.path(), plugin);
+                        peer.write_all(&[0; 3][..bytes]).unwrap();
+                        assert!(exec.poll_child().unwrap().is_none());
+                        let _peer = (!disconnected).then_some(peer);
+                        let report = exec.stop(reason);
+                        assert_eq!(report.result, Outcome::Unknown);
+                        assert_eq!(report.reason, Some(reason));
+                        assert_eq!(report.code, None);
+                        assert_eq!(report.stopped, !plugin);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lost_launch_acknowledgement_cannot_confirm_a_result() {
+        for plugin in [false, true] {
+            for reason in [Reason::SessionLost, Reason::User, Reason::Deadline] {
+                let tmp = tempfile::tempdir().unwrap();
+                let (mut exec, _peer) = launch_requested(tmp.path(), plugin, false);
+                let report = exec.stop(reason);
+                assert_eq!(report.result, Outcome::Unknown);
+                assert_eq!(report.reason, Some(reason));
+                assert_eq!(report.code, None);
+                assert_eq!(report.stopped, !plugin);
+                assert!(!tmp.path().join("request.permit").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn healthy_cli_session_preserves_explicit_cancellation_and_expiry() {
+        for (reason, result, status) in [
+            (Reason::User, Outcome::Cancelled, 130),
+            (Reason::Deadline, Outcome::Expired, 124),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut exec, _peer) = launched(tmp.path(), false);
+            let report = exec.stop(reason);
+            assert_eq!(report.result, result);
+            assert_eq!(report.reason, Some(reason));
+            assert_eq!(report.status(), status);
+            assert!(report.stopped);
+        }
+    }
+
+    #[test]
+    fn interruption_before_launch_preserves_the_known_result() {
+        let inv = Invocation::parse(
+            &["--impact", "change", "--", "/bin/worker"].map(str::to_owned),
+            "/".into(),
+        )
+        .unwrap();
+        for plugin in [false, true] {
+            for (reason, result) in [
+                (Reason::User, Outcome::Cancelled),
+                (Reason::Deadline, Outcome::Expired),
+                (Reason::LeaseLost, Outcome::Disconnected),
+                (Reason::UiDisconnected, Outcome::Failed),
+                (Reason::SessionLost, Outcome::Failed),
+            ] {
+                let mut exec = if plugin {
+                    Execution::plugin(inv.clone())
+                } else {
+                    Execution::new(inv.clone(), false)
+                };
+                let report = exec.stop(reason);
+                assert_eq!(report.result, result);
+                assert_eq!(report.reason, Some(reason));
+                assert!(report.stopped);
+            }
+        }
+    }
+
+    #[test]
+    fn delivered_exit_survives_lease_loss_before_the_next_poll() {
+        use std::io::Write;
+        for (plugin, code) in [(false, 0_i32), (false, 7), (true, 0), (true, 7)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut exec, mut peer) = launched(tmp.path(), plugin);
+            peer.write_all(&(code << 8).to_ne_bytes()).unwrap();
+            drop(peer);
+            let report = exec.stop(Reason::LeaseLost);
+            assert_eq!(report.code, Some(code));
+            assert_eq!(report.status(), code as u8);
+            assert_eq!(report.reason, None);
+            assert!(report.stopped);
+        }
+    }
+
+    #[test]
+    fn a_partial_exit_does_not_confirm_success_on_disconnect() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut exec, mut peer) = launched_plugin(tmp.path());
+        peer.write_all(&[0; 3]).unwrap();
+        assert!(exec.poll_child().unwrap().is_none());
+        drop(peer);
+        let report = exec.stop(Reason::LeaseLost);
+        assert_eq!(report.result, Outcome::Unknown);
+        assert_eq!(report.code, None);
+        assert!(!tmp.path().join("request.permit").exists());
+    }
+
+    #[test]
+    fn plugin_exit_during_a_ui_delay_retains_the_status() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut exec, mut peer) = launched_plugin(tmp.path());
+        peer.write_all(&(7_i32 << 8).to_ne_bytes()).unwrap();
+        let report = exec.poll_child().unwrap().unwrap();
+        assert_eq!(report.result, Outcome::Failed);
+        assert_eq!(report.code, Some(7));
+        assert_eq!(report.reason, None);
+    }
+
+    #[test]
+    fn lost_session_after_plugin_launch_has_no_exit_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut exec, peer) = launched_plugin(tmp.path());
+        drop(peer);
+        let reason = exec.poll_child().unwrap_err();
+        let report = exec.stop(reason);
+        assert_eq!(report.result, Outcome::Unknown);
+        assert_eq!(report.code, None);
+        assert_eq!(serde_json::to_value(report.reason).unwrap(), "session-lost");
+    }
+
+    #[test]
+    fn interruption_during_a_ui_delay_revokes_the_plugin_grant() {
+        use std::io::Read;
+        for reason in [
+            Reason::User,
+            Reason::LeaseLost,
+            Reason::Deadline,
+            Reason::UiDisconnected,
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut exec, mut peer) = launched_plugin(tmp.path());
+            peer.set_nonblocking(true).unwrap();
+            let report = exec.stop(reason);
+            assert_eq!(report.result, Outcome::Unknown);
+            assert_eq!(report.reason, Some(reason));
+            assert!(!tmp.path().join("request.permit").exists());
+            assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+        }
+    }
 
     #[test]
     fn signal_without_an_exit_code_remains_unknown() {
@@ -390,7 +635,13 @@ mod presentation_tests {
             for elapsed in [0, 500, 5000, 120_000] {
                 assert!(
                     execution
-                        .poll("presentation-fixture", elapsed, true, &permit)
+                        .poll(
+                            "presentation-fixture",
+                            elapsed,
+                            true,
+                            &permit,
+                            || unreachable!()
+                        )
                         .unwrap()
                         .is_none()
                 );
@@ -417,7 +668,8 @@ mod presentation_tests {
                         "presentation-fixture",
                         if cache { 3000 } else { 0 },
                         false,
-                        &permit
+                        &permit,
+                        || unreachable!()
                     )
                     .unwrap()
                     .is_none()
@@ -429,7 +681,13 @@ mod presentation_tests {
             let permit = state.launch_permit();
             assert!(
                 execution
-                    .poll("presentation-fixture", 60_000, true, &permit)
+                    .poll(
+                        "presentation-fixture",
+                        60_000,
+                        true,
+                        &permit,
+                        || unreachable!()
+                    )
                     .unwrap()
                     .is_none()
             );

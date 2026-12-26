@@ -1,5 +1,10 @@
 //! A user service owns the controlling terminal. Only sudo owns authentication timestamps.
+mod binding;
+#[cfg(test)]
+pub(crate) mod boundary;
+mod grant;
 use crate::{streams, terminal};
+pub(crate) use binding::Binding;
 use keyveil_agent::Invocation;
 use rustix::{net::sockopt::socket_peercred, process::getuid};
 use std::{
@@ -59,7 +64,7 @@ fn daemon_pid(dir: &Path) -> io::Result<i32> {
     }
     Ok(peer.pid.as_raw_nonzero().get())
 }
-fn peer_pid(socket: &UnixStream) -> io::Result<i32> {
+pub(crate) fn peer_pid(socket: &UnixStream) -> io::Result<i32> {
     let peer = socket_peercred(socket)?;
     let pid = peer.pid.as_raw_nonzero().get();
     if peer.uid != getuid() || fs::read_link(format!("/proc/{pid}/exe"))? != env::current_exe()? {
@@ -121,7 +126,12 @@ pub fn permit(dir: &Path, id: &str) -> io::Result<PathBuf> {
     }
     Ok(path)
 }
-pub fn connect(cache: bool, id: &str, dir: &Path) -> io::Result<(UnixStream, String, PathBuf)> {
+pub fn connect(
+    cache: bool,
+    id: &str,
+    dir: &Path,
+    binding: &Binding,
+) -> io::Result<(UnixStream, String, PathBuf)> {
     let grant = permit(dir, id)?;
     let executable = env::current_exe()?;
     service_path(&executable)?;
@@ -179,6 +189,8 @@ pub fn connect(cache: bool, id: &str, dir: &Path) -> io::Result<(UnixStream, Str
     socket.set_write_timeout(Some(Duration::from_secs(1)))?;
     socket.write_all(id.as_bytes())?;
     socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+    socket.write_all(&binding.deadline.to_be_bytes())?;
+    socket.write_all(&binding.digest)?;
     streams::send(&socket)?;
     expect(&mut socket, b'R')?;
     Ok((socket, unit, pids))
@@ -192,9 +204,53 @@ fn expect(socket: &mut UnixStream, byte: u8) -> io::Result<()> {
     }
     Ok(())
 }
-fn wait_commit(socket: &mut UnixStream) -> io::Result<()> {
+#[derive(Debug, PartialEq, Eq)]
+enum Commit {
+    Launch,
+    Hold,
+}
+fn wait_commit(
+    socket: &mut UnixStream,
+    remaining: Duration,
+    still_valid: impl Fn() -> io::Result<bool>,
+) -> io::Result<Commit> {
+    // The CLI rechecks the display lease after R. A poll already in flight
+    // and a fresh poll can together take longer than one socket timeout.
+    if remaining.is_zero() {
+        return Err(DENIED.into());
+    }
+    let end = Instant::now() + remaining.min(LIMIT);
     socket.write_all(b"R")?;
-    expect(socket, b'L')
+    let mut reply = [0];
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        // Recheck a silent client without renewing the request deadline.
+        socket.set_read_timeout(Some(left.min(Duration::from_secs(1))))?;
+        match socket.read_exact(&mut reply) {
+            Ok(()) => break,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) && still_valid()? =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    match reply[0] {
+        b'L' => Ok(Commit::Launch),
+        b'H' => Ok(Commit::Hold),
+        _ => Err(DENIED.into()),
+    }
+}
+pub fn hold(socket: &mut UnixStream) -> io::Result<()> {
+    socket.write_all(b"H")?;
+    expect(socket, b'H')
 }
 pub fn launch(socket: &mut UnixStream) -> io::Result<u32> {
     socket.write_all(b"L")?;
@@ -207,13 +263,12 @@ pub fn launch(socket: &mut UnixStream) -> io::Result<u32> {
 
 // No executable or arguments are accepted over the socket. Recover the literal invocation
 // from the connected Keyveil CLI. The launch gate is committed after preparation.
-fn invocation(pid: i32) -> io::Result<Invocation> {
-    let argv = fs::read_to_string(format!("/proc/{pid}/cmdline"))?;
-    parse_invocation(&argv, fs::read_link(format!("/proc/{pid}/cwd"))?)
-}
 fn parse_invocation(argv: &str, cwd: PathBuf) -> io::Result<Invocation> {
+    if !argv.ends_with('\0') {
+        return Err(DENIED.into());
+    }
     let mut args = argv.split_terminator('\0').skip(1);
-    if args.next() != Some("sudo") {
+    if !matches!(args.next(), Some("sudo" | "mcp-sudo")) {
         return Err(DENIED.into());
     }
     Invocation::parse(&args.map(str::to_owned).collect::<Vec<_>>(), cwd).map_err(|_| DENIED.into())
@@ -227,9 +282,79 @@ fn sudo_command(inv: &Invocation, cache: bool) -> Command {
     cmd
 }
 
-fn active(socket: &mut UnixStream, grant: &Path) -> bool {
-    grant.is_file()
-        && matches!(socket.read(&mut [0]), Err(e) if e.kind()==io::ErrorKind::WouldBlock)
+// Keep all checks on the service side. Only a committed request can
+// yield a command, and its grant must stay live until the child exits.
+enum Authorization {
+    Held(grant::Grant),
+    Launch(Command, grant::Grant),
+}
+
+fn authorize_launch(
+    socket: &mut UnixStream,
+    dir: &Path,
+    key: &str,
+    daemon: i32,
+    mut read_cmdline: impl FnMut(i32) -> io::Result<String>,
+    now: impl Fn() -> u64,
+) -> io::Result<Authorization> {
+    let pid = peer_pid(socket)?;
+    socket.set_read_timeout(Some(Duration::from_secs(1)))?;
+    let mut bytes = [0; 36];
+    socket.read_exact(&mut bytes)?;
+    let id = std::str::from_utf8(&bytes).map_err(|_| DENIED)?;
+    let cache = authorize_scope(key, id, daemon, pid)?;
+    let mut grant = grant::Grant::open(&permit(dir, id)?)?;
+    let mut deadline = [0; 8];
+    let mut digest = [0; 32];
+    socket.read_exact(&mut deadline)?;
+    socket.read_exact(&mut digest)?;
+    let deadline = u64::from_be_bytes(deadline);
+    let (out, err) = streams::receive(socket)?;
+    let mut recover = || {
+        let argv = read_cmdline(pid)?;
+        parse_invocation(&argv, fs::read_link(format!("/proc/{pid}/cwd"))?)
+    };
+    let inv = recover()?;
+    let binding = Binding::capture(&inv, id, cache, deadline)?;
+    binding.verify_peer(pid)?;
+    if binding.digest != digest
+        || now() >= deadline
+        || peer_pid(socket)? != pid
+        || daemon_pid(dir)? != daemon
+    {
+        return Err(DENIED.into());
+    }
+    let mut command = sudo_command(&inv, cache);
+    command.stdout(out).stderr(err);
+    let remaining = Duration::from_millis(deadline.saturating_sub(now()));
+    let commit = wait_commit(socket, remaining, || {
+        Ok(now() < deadline && grant.unused() && daemon_pid(dir)? == daemon)
+    })?;
+    socket.set_nonblocking(true)?;
+    if now() >= deadline || peer_pid(socket)? != pid || daemon_pid(dir)? != daemon {
+        return Err(DENIED.into());
+    }
+    if commit == Commit::Hold {
+        binding.verify_peer(pid)?;
+        binding.matches(&recover()?, id, cache, deadline)?;
+        if now() >= deadline || !grant.pending(socket) {
+            return Err(DENIED.into());
+        }
+        socket.write_all(b"H")?;
+        return Ok(Authorization::Held(grant));
+    }
+    grant.claim()?;
+    binding.verify_peer(pid)?;
+    binding.matches(&recover()?, id, cache, deadline)?;
+    if now() >= deadline || !grant.active(socket) {
+        return Err(DENIED.into());
+    }
+    Ok(Authorization::Launch(command, grant))
+}
+
+enum SessionResult {
+    Held(grant::Grant),
+    Finished,
 }
 
 fn execute(
@@ -238,39 +363,53 @@ fn execute(
     key: &str,
     daemon: i32,
     pids: &Path,
-) -> io::Result<()> {
-    let pid = peer_pid(&socket)?;
-    socket.set_read_timeout(Some(Duration::from_secs(1)))?;
-    let mut bytes = [0; 36];
-    socket.read_exact(&mut bytes)?;
-    let id = std::str::from_utf8(&bytes).map_err(|_| DENIED)?;
-    let cache = authorize_scope(key, id, daemon, pid)?;
-    let grant = permit(dir, id)?;
-    let (out, err) = streams::receive(&socket)?;
-    let inv = invocation(pid)?;
-    if peer_pid(&socket)? != pid || daemon_pid(dir)? != daemon {
-        return Err(DENIED.into());
-    }
-    wait_commit(&mut socket)?;
-    socket.set_nonblocking(true)?;
-    if !active(&mut socket, &grant) {
-        return Err(DENIED.into());
-    }
+) -> io::Result<SessionResult> {
+    let authorization = authorize_launch(
+        &mut socket,
+        dir,
+        key,
+        daemon,
+        |pid| fs::read_to_string(format!("/proc/{pid}/cmdline")),
+        crate::now_ms,
+    )?;
+    let (mut command, grant) = match authorization {
+        Authorization::Held(grant) => return Ok(SessionResult::Held(grant)),
+        Authorization::Launch(command, grant) => (command, grant),
+    };
     let start = Instant::now();
-    let mut child = sudo_command(&inv, cache).stdout(out).stderr(err).spawn()?;
-    socket.write_all(b"S")?;
-    socket.write_all(&child.id().to_ne_bytes())?;
+    let mut child = command.spawn()?;
+    let status = wait_for_sudo(&mut socket, &grant, &mut child, start)?;
+    let me = std::process::id().to_string();
+    if fs::read_to_string(pids)?.trim() != me {
+        return Err(DENIED.into());
+    }
+    socket.write_all(&status.into_raw().to_ne_bytes())?;
+    Ok(SessionResult::Finished)
+}
+
+fn wait_for_sudo(
+    socket: &mut UnixStream,
+    grant: &grant::Grant,
+    child: &mut std::process::Child,
+    start: Instant,
+) -> io::Result<std::process::ExitStatus> {
+    // Ask our unreaped child to stop immediately. Service teardown can lag
+    // behind revocation and still has to clean up the full cgroup.
+    let pid = rustix::process::Pid::from_child(child);
+    let stop = || {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+    };
+    socket
+        .write_all(b"S")
+        .and_then(|()| socket.write_all(&child.id().to_ne_bytes()))
+        .inspect_err(|_| stop())?;
     loop {
-        if !active(&mut socket, &grant) || start.elapsed() >= LIMIT {
-            // Exiting the main process stops the entire service, including descendants.
+        if !grant.active(socket) || start.elapsed() >= LIMIT {
+            stop();
             return Err(DENIED.into());
         }
         if let Some(status) = child.try_wait()? {
-            let me = std::process::id().to_string();
-            if fs::read_to_string(pids)?.trim() != me {
-                return Err(DENIED.into());
-            }
-            return socket.write_all(&status.into_raw().to_ne_bytes());
+            return Ok(status);
         }
         thread::sleep(Duration::from_millis(15));
     }
@@ -285,18 +424,33 @@ pub fn serve(dir: &Path, key: &str) -> io::Result<()> {
         let _ = io::copy(&mut master, &mut io::sink());
     });
     let listener = UnixListener::bind_addr(&endpoint(&unit)?)?;
+    accept_requests(&listener, daemon, key.starts_with("cache-"), |socket| {
+        execute(socket, dir, key, daemon, &pids)
+    })
+}
+
+fn accept_requests(
+    listener: &UnixListener,
+    daemon: i32,
+    cache: bool,
+    mut execute: impl FnMut(UnixStream) -> io::Result<SessionResult>,
+) -> io::Result<()> {
     listener.set_nonblocking(true)?;
-    let cache = key.starts_with("cache-");
     let mut idle = Instant::now();
+    let mut held: Option<grant::Grant> = None;
     while accepting(idle.elapsed()) && Path::new(&format!("/proc/{daemon}")).exists() {
+        if held.as_ref().is_some_and(|grant| !grant.unused()) {
+            return Err(DENIED.into());
+        }
         match listener.accept() {
             Ok((socket, _)) => {
                 if peer_pid(&socket).is_err() {
                     continue;
                 }
-                execute(socket, dir, key, daemon, &pids)?;
-                if !cache {
-                    break;
+                match execute(socket)? {
+                    SessionResult::Held(grant) if !cache => held = Some(grant),
+                    SessionResult::Finished if !cache => break,
+                    _ => (),
                 }
                 idle = Instant::now();
             }
@@ -360,25 +514,15 @@ mod tests {
         assert!(parse_invocation("keyveil\0logs\0", "/tmp".into()).is_err());
     }
     #[test]
-    fn losing_either_grant_or_connection_stops_execution() {
-        let grant = tempfile::NamedTempFile::new().unwrap();
-        let (mut worker, client) = UnixStream::pair().unwrap();
-        worker.set_nonblocking(true).unwrap();
-        assert!(active(&mut worker, grant.path()));
-        assert!(!active(&mut worker, &grant.path().join("missing")));
-        // A concurrent spawn can briefly retain a copy until exec. Match the sudo stop path.
-        let _duplicate = client.try_clone().unwrap();
-        client.shutdown(std::net::Shutdown::Both).unwrap();
-        drop(client);
-        assert!(!active(&mut worker, grant.path()));
-    }
-    #[test]
     fn disconnect_or_invalid_commit_never_authorizes_launch() {
         for bytes in [b"".as_slice(), b"x", b"L"] {
             let (mut worker, mut client) = UnixStream::pair().unwrap();
             client.write_all(bytes).unwrap();
             client.shutdown(std::net::Shutdown::Write).unwrap();
-            assert_eq!(wait_commit(&mut worker).is_ok(), bytes == b"L");
+            assert_eq!(
+                wait_commit(&mut worker, LIMIT, || Ok(true)).is_ok(),
+                bytes == b"L"
+            );
         }
     }
     #[test]

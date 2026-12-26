@@ -225,14 +225,14 @@ fn manage_for(
         return Ok(state);
     }
     let target = (action == Action::Install).then_some(executable.as_bytes());
-    let record = files::Edit::new(&marker, raw, target);
+    let record = files::Edit::new(&marker, raw, target)?;
     if matches!(state, State::Orphan | State::Recover) {
         if files::load(&path)? != original {
             return Err(INVALID.into());
         }
         record.apply()?;
     } else {
-        let registration = files::Edit::new(&path, before, after.as_ref().map(|s| s.as_slice()));
+        let registration = files::Edit::new(&path, before, after.as_ref().map(|s| s.as_slice()))?;
         let previous = recorded.filter(|_| state != State::Add);
         files::commit(record, registration, previous)?;
     }

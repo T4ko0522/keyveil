@@ -141,8 +141,12 @@ pub(super) struct Edit<'a> {
 }
 
 impl<'a> Edit<'a> {
-    pub(super) fn new(path: &'a Path, before: Option<&'a [u8]>, after: Option<&'a [u8]>) -> Self {
-        let name = path.file_name().unwrap().to_string_lossy();
+    pub(super) fn new(
+        path: &'a Path,
+        before: Option<&'a [u8]>,
+        after: Option<&'a [u8]>,
+    ) -> io::Result<Self> {
+        let name = path.file_name().ok_or(INVALID)?.to_string_lossy();
         // A new process (especially inside a PID namespace) may reuse the
         // interrupted writer's PID. Never reuse its staging or recovery file.
         let base = format!(".keyveil-{name}-{}", std::process::id());
@@ -152,12 +156,12 @@ impl<'a> Edit<'a> {
             attempt += 1;
             temp = path.with_file_name(format!("{base}-{attempt}"));
         }
-        Self {
+        Ok(Self {
             path,
             temp,
             before,
             after,
-        }
+        })
     }
 
     fn stage(&self) -> io::Result<()> {
@@ -304,9 +308,12 @@ pub(super) fn commit(
     // an identical hook while this process is stopped before the rename.
     let pending = pending_marker(previous, marker.after, &registration)
         .inspect_err(|_| registration.discard_staged())?;
-    let transition = Edit::new(marker.path, marker.before, Some(&pending));
+    let transition = Edit {
+        after: Some(&pending),
+        ..marker
+    };
     publish_pair(transition, registration)?;
-    Edit::new(marker.path, Some(&pending), marker.after).apply()
+    Edit::new(marker.path, Some(&pending), marker.after)?.apply()
 }
 
 fn pending_marker(
@@ -367,6 +374,14 @@ mod tests {
     use crate::setup::{Action, Harness, State, manage_for};
 
     #[test]
+    fn a_path_without_a_file_name_is_rejected_before_staging() {
+        assert!(matches!(
+            Edit::new(Path::new("/"), None, Some(b"settings")),
+            Err(err) if err.kind() == INVALID
+        ));
+    }
+
+    #[test]
     fn a_retry_finishes_the_marker_only_for_the_registration_that_was_published() {
         for harness in [
             Harness::Claude,
@@ -401,11 +416,11 @@ mod tests {
                     } else {
                         None
                     };
-                    let registration = Edit::new(&path, Some(prior.as_bytes()), after);
+                    let registration = Edit::new(&path, Some(prior.as_bytes()), after).unwrap();
                     registration.stage().unwrap();
                     let next = (!remove).then_some(new.as_bytes());
                     let pending = pending_marker(Some(old), next, &registration).unwrap();
-                    let record = Edit::new(&marker, Some(old.as_bytes()), Some(&pending));
+                    let record = Edit::new(&marker, Some(old.as_bytes()), Some(&pending)).unwrap();
                     publish_pair(record, registration).unwrap();
 
                     // The process died after the switch, before clearing the pending record.
@@ -487,7 +502,7 @@ mod tests {
             let path = target.join(harness.filename());
             let marker = target.join(".keyveil-pre-tool-use");
             let original = fs::read(&path).unwrap();
-            let edit = Edit::new(&path, Some(&original), Some(b"staged"));
+            let edit = Edit::new(&path, Some(&original), Some(b"staged")).unwrap();
             edit.stage().unwrap();
             let pending =
                 pending_marker(Some("/bin/keyveil"), Some(b"/next/keyveil"), &edit).unwrap();
@@ -514,7 +529,7 @@ mod tests {
     fn backup_directory_symlinks_and_existing_files_are_never_followed_or_replaced() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("settings.json");
-        let edit = Edit::new(&path, Some(b"old"), None);
+        let edit = Edit::new(&path, Some(b"old"), None).unwrap();
         fs::write(&edit.temp, b"old").unwrap();
         let backups = root.path().join(".keyveil-backups");
         let outside = tempfile::tempdir().unwrap();
@@ -542,8 +557,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("settings.json");
         let marker = root.path().join(".keyveil-pre-tool-use");
-        let staged = Edit::new(&path, None, Some(b"interrupted"));
-        let staged_record = Edit::new(&marker, None, Some(b"interrupted"));
+        let staged = Edit::new(&path, None, Some(b"interrupted")).unwrap();
+        let staged_record = Edit::new(&marker, None, Some(b"interrupted")).unwrap();
         staged.stage().unwrap();
         staged_record.stage().unwrap();
         for action in [Action::Install, Action::Uninstall] {
@@ -560,10 +575,10 @@ mod tests {
         let marker = dir.path().join(".keyveil-pre-tool-use");
         let expected = b"/example/keyveil";
         let settings = br#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/example/keyveil pre-tool-use claude"}]}]}}"#;
-        let registration = Edit::new(&file, None, Some(settings));
+        let registration = Edit::new(&file, None, Some(settings)).unwrap();
         registration.stage().unwrap();
         let pending = pending_marker(None, Some(expected), &registration).unwrap();
-        let record = Edit::new(&marker, None, Some(&pending));
+        let record = Edit::new(&marker, None, Some(&pending)).unwrap();
         record.stage().unwrap();
         record.publish().unwrap();
         fs::rename(&registration.temp, dir.path().join("unpublished")).unwrap();
@@ -588,8 +603,8 @@ mod tests {
         let marker = dir.path().join(".keyveil-pre-tool-use");
         fs::write(&path, b"old").unwrap();
         let mut editor = OpenOptions::new().write(true).open(&path).unwrap();
-        let record = Edit::new(&marker, None, Some(b"keyveil"));
-        let registration = Edit::new(&path, Some(b"old"), Some(b"with-hook"));
+        let record = Edit::new(&marker, None, Some(b"keyveil")).unwrap();
+        let registration = Edit::new(&path, Some(b"old"), Some(b"with-hook")).unwrap();
         for edit in [&record, &registration] {
             edit.stage().unwrap();
             edit.publish().unwrap();
@@ -611,8 +626,8 @@ mod tests {
             fs::write(&marker, b"old-path").unwrap();
             assert!(
                 commit(
-                    Edit::new(&marker, Some(b"old-path"), Some(b"new-path")),
-                    Edit::new(&path, before, Some(b"keyveil")),
+                    Edit::new(&marker, Some(b"old-path"), Some(b"new-path")).unwrap(),
+                    Edit::new(&path, before, Some(b"keyveil")).unwrap(),
                     None,
                 )
                 .is_err()

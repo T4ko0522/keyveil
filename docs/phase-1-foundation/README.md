@@ -1,5 +1,7 @@
 # Phase 1　プロジェクト基盤
 
+[CI の Clippy](https://github.com/T4ko0522/keyveil/actions/runs/51947315119/job/160611389376) が検出したフック設定の `unwrap()` を除去した。ファイル名のないパスを拒否する試験を含む 15 件と、本実装全体で同じ Clippy 検査が成功した。
+
 [フォントの取得失敗 #73](https://github.com/T4ko0522/keyveil/issues/73#issuecomment-8093096915) を受け、IBM Plex Sans JP とライセンスに同じリビジョンの配布元を追加した。先頭 URL を無効にした Nix ビルドで、両方とも既存のハッシュで検証できた。Flake の評価と全 10 件の割り当て試験も成功した。
 
 [ランナーの通信断 #73](https://github.com/T4ko0522/keyveil/issues/73) を受け、Flake の評価とビルドを分離。独立した Rust ビルド 6 件を別々のランナーに割り当てた。ローカルで全 10 件の割り当て、モジュール 2 件と AppImage ツールのビルド、配布試験 2 件が成功。

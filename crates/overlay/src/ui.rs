@@ -476,7 +476,9 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         )
     };
     let details_height = if secret || confirmation.is_some() {
-        measured_height.ceil().min(104.)
+        measured_height
+            .ceil()
+            .min(if s.repeat_label.is_some() { 52. } else { 104. })
     } else if s.plan_open {
         measured_height
             .ceil()
@@ -519,6 +521,11 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         4. + 32.
             + 8.
             + FIELD_HEIGHT
+            + if s.repeat_label.is_some() {
+                FIELD_HEIGHT + 8.
+            } else {
+                0.
+            }
             + 16.
             + caption_height
             + if pin_notice.is_some() {
@@ -684,6 +691,19 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 ("reveal-secret", &EYE, "入力を表示", "Show input")
             };
             let remap_on_press = s.hyprland_secret && !cx.window_focused();
+            // Consuming a physical key prevents Rune's text and submit handlers
+            // from seeing it. Both fields only observe modifier changes.
+            let observe_keyboard =
+                |s: &mut OverlayState, input: &rune::PhysicalInput, tx: &mut rune::Tx| {
+                    if matches!(input, rune::PhysicalInput::FocusLost) {
+                        s.secret.set_revealed(false);
+                        s.keyboard.caps_lock = None;
+                        return true;
+                    }
+                    let before = s.keyboard.caps_lock;
+                    s.keyboard.observe(input, tx.key_modifier_state());
+                    before != s.keyboard.caps_lock
+                };
             let field = row()
                 .key("secret-field")
                 .instant_changes()
@@ -707,22 +727,19 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                         .min_w(0.)
                         .h(FIELD_HEIGHT)
                         .py((FIELD_HEIGHT - line_height) / 2.)
-                        .on_physical_input(|s: &mut OverlayState, input, tx| {
-                            if matches!(input, rune::PhysicalInput::FocusLost) {
-                                s.secret.set_revealed(false);
-                                s.keyboard.caps_lock = None;
-                                return true;
-                            }
-                            let before = s.keyboard.caps_lock;
-                            s.keyboard.observe(input, tx.key_modifier_state());
-                            before != s.keyboard.caps_lock
-                        })
+                        .on_physical_input(observe_keyboard)
                         .on_input_press(move |s: &mut OverlayState, _, _| {
                             s.remap_on_press = remap_on_press;
                             false
                         })
                         .on_secret_edit(|s: &mut OverlayState| &mut s.secret)
-                        .on_submit(|s: &mut OverlayState, _| s.submit_credential()),
+                        .on_submit(|s: &mut OverlayState, tx| {
+                            if s.repeat_label.is_some() {
+                                tx.focus("repeat-secret", true);
+                            } else {
+                                s.submit_credential();
+                            }
+                        }),
                 );
             body = body.child(if s.password_feedback == crate::PasswordFeedback::Silent {
                 field
@@ -740,6 +757,51 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     false,
                 ))
             });
+            if let Some(label) = &s.repeat_label {
+                let label = if !label.is_empty() {
+                    label.as_str()
+                } else if s.japanese {
+                    "再入力"
+                } else {
+                    "Repeat"
+                };
+                body = body.child(
+                    row()
+                        .key("repeat-field")
+                        .instant_changes()
+                        .items_center()
+                        .w_full()
+                        .h(FIELD_HEIGHT)
+                        .px(8.)
+                        .gap(8.)
+                        .radius(10.)
+                        .fill(Color::srgb(0x202020))
+                        .child(
+                            text(label.to_owned())
+                                .font(body_font)
+                                .max_w(details_width * 0.45)
+                                .truncate(),
+                        )
+                        .child(
+                            rune::secret_input(&s.repeat_secret, body_font)
+                                .align(rune::Align::Start)
+                                .key("repeat-secret")
+                                .hit()
+                                .grow(1.)
+                                .min_w(0.)
+                                .h(FIELD_HEIGHT)
+                                .py((FIELD_HEIGHT - line_height) / 2.)
+                                .on_physical_input(observe_keyboard)
+                                .on_secret_edit(|s: &mut OverlayState| &mut s.repeat_secret)
+                                .on_submit(|s: &mut OverlayState, tx| {
+                                    s.submit_credential();
+                                    if s.scene == Scene::Secret && !s.closed && !s.held() {
+                                        tx.focus("secret", true);
+                                    }
+                                }),
+                        ),
+                );
+            }
         }
     }
     if s.closed {
@@ -877,6 +939,15 @@ pub fn fonts() -> Result<&'static [&'static [u8]], String> {
     }
     Ok(fonts.leak())
 }
+pub fn input_ready(s: &OverlayState) -> bool {
+    matches!(s.scene, Scene::Secret | Scene::Confirm)
+        && s.mapped
+        && s.on_demand_keys
+        && !s.closed
+        && !s.held()
+        && (!s.theme.animation || s.last_tick >= ENTER)
+}
+
 pub fn command_visible(s: &OverlayState) -> bool {
     !s.closed && !s.held() && !s.command.is_empty() && (!s.theme.animation || s.last_tick >= ENTER)
 }

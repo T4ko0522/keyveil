@@ -143,6 +143,10 @@ pub struct OverlayState {
     keyboard: ui::keyboard::State,
     #[cfg(feature = "rune-ui")]
     pub secret: rune::SecretInput,
+    #[cfg(feature = "rune-ui")]
+    pub repeat_secret: rune::SecretInput,
+    pub repeat_label: Option<String>,
+    pub repeat_error: String,
     pub password_feedback: PasswordFeedback,
     pub report_password_cancellation: bool,
     /// Keep the panel until the integration confirms it sent the answer.
@@ -230,6 +234,24 @@ impl OverlayState {
     pub fn submit_credential(&mut self) {
         if self.closed || self.collapsed || self.hidden {
             return;
+        }
+        if self.scene == Scene::Secret && self.repeat_label.is_some() {
+            let same = self.secret.ct_eq(&self.repeat_secret);
+            self.repeat_secret.clear_and_hide();
+            if !same {
+                self.secret.clear_and_hide();
+                let error = if !self.repeat_error.is_empty() {
+                    &self.repeat_error
+                } else if self.japanese {
+                    "入力が一致しません"
+                } else {
+                    "Entries do not match"
+                };
+                if !self.details.starts_with(error) {
+                    self.details.insert_str(0, &format!("{error}\n"));
+                }
+                return;
+            }
         }
         self.answer = match self.scene {
             Scene::Secret => Some(CredentialAnswer::Secret(self.secret.take_secret())),
@@ -356,6 +378,10 @@ impl OverlayState {
             keyboard: Default::default(),
             #[cfg(feature = "rune-ui")]
             secret: rune::SecretInput::empty(),
+            #[cfg(feature = "rune-ui")]
+            repeat_secret: rune::SecretInput::empty(),
+            repeat_label: None,
+            repeat_error: String::new(),
             password_feedback: PasswordFeedback::Masked,
             report_password_cancellation: false,
             await_delivery: false,
@@ -433,6 +459,7 @@ impl OverlayState {
         ) || (matches!(event, Event::Escape) && self.focused)
         {
             self.secret.clear_and_hide();
+            self.repeat_secret.clear_and_hide();
             self.keyboard.clear();
             self.answer = None;
         }
@@ -469,6 +496,7 @@ impl OverlayState {
                     #[cfg(feature = "rune-ui")]
                     {
                         self.secret.clear_and_hide();
+                        self.repeat_secret.clear_and_hide();
                         self.keyboard.clear();
                     }
                 }

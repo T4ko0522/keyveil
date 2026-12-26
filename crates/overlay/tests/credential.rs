@@ -433,3 +433,74 @@ fn signing_touch_keeps_the_capsule_and_the_original_success_icon() {
         }
     }
 }
+
+#[test]
+fn enter_advances_to_the_repeat_field_before_submitting() {
+    let mut rt = runtime(Scene::Secret);
+    rt.state.repeat_label = Some("Again".into());
+    rt.state.await_delivery = true;
+    rt.frame(0.);
+    let (x, y) = rt.find("secret").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.04);
+    // After a mismatch the keyboard must be able to start a fresh pair.
+    for (value, key) in [
+        ("a", rune::PhysicalKeyCode::KeyA),
+        ("b", rune::PhysicalKeyCode::KeyB),
+    ] {
+        rt.key_with(
+            rune::Key::Text(value.into()).into(),
+            key,
+            value.chars().next(),
+        );
+        rt.frame(0.04);
+        rt.key_with(rune::Key::Enter.into(), rune::PhysicalKeyCode::Enter, None);
+        rt.frame(0.04);
+    }
+    assert!(rt.state.secret.is_empty() && rt.state.repeat_secret.is_empty());
+    assert!(rt.state.take_answer().is_none());
+    for repeat in [false, true] {
+        rt.key_with(
+            rune::Key::Text("a".into()).into(),
+            rune::PhysicalKeyCode::KeyA,
+            Some('a'),
+        );
+        rt.frame(0.04);
+        assert!(!rt.state.secret.is_empty());
+        assert_eq!(!rt.state.repeat_secret.is_empty(), repeat);
+        rt.key_with(rune::Key::Enter.into(), rune::PhysicalKeyCode::Enter, None);
+        rt.frame(0.04);
+        if !repeat {
+            assert!(rt.state.take_answer().is_none());
+        }
+    }
+    let Some(CredentialAnswer::Secret(answer)) = rt.state.take_answer() else {
+        panic!("second Enter did not submit the matching pair")
+    };
+    answer.expose_secret(|s| assert_eq!(s, "a"));
+    assert!(rt.state.repeat_secret.is_empty());
+}
+
+#[test]
+fn repeat_requires_equal_values_and_wipes_both_fields() {
+    let mut rt = runtime(Scene::Secret);
+    rt.state.repeat_label = Some("Again".into());
+    rt.state.repeat_error = "Mismatch".into();
+    rt.frame(0.);
+    assert!(rt.find("repeat-secret").is_some());
+    rt.state.secret.insert("dummy");
+    rt.state.repeat_secret.insert("wrong");
+    rt.state.submit_credential();
+    assert!(rt.state.secret.is_empty() && rt.state.repeat_secret.is_empty());
+    assert!(rt.state.take_answer().is_none() && !rt.state.closed);
+    assert!(rt.state.details.contains("Mismatch"));
+    rt.state.secret.insert("dummy");
+    rt.state.repeat_secret.insert("dummy");
+    rt.state.submit_credential();
+    assert!(rt.state.secret.is_empty() && rt.state.repeat_secret.is_empty());
+    assert!(matches!(
+        rt.state.take_answer(),
+        Some(CredentialAnswer::Secret(_))
+    ));
+}

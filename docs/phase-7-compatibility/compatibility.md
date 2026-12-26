@@ -68,11 +68,35 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | PIV | [yubico-piv-tool 連携](../../plugin/pkcs11/README.md)で `verify-pin` とタッチ待ちを分離。実機で[鍵ごとのタッチ方針](https://docs.yubico.com/yesdk/users-manual/application-piv/pin-touch-policies.html)と表示を照合する |
 | PKCS#11 | [pkcs11-tool 連携](../../plugin/pkcs11/README.md)でユーザーと鍵操作の PIN に対応。[機器側の認証経路](https://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/os/pkcs11-base-v2.40-os.html)は維持。実機で YKCS11 の再認証とタッチ待ちを確認する |
 | age ・ agenix | [YubiKey プラグイン](../../plugin/age/README.md) で復号時の PIN 要求とタッチ待ちに接続。実機で PIN 省略時と取消時を含む復号操作の確認が必要 |
-| VPN | [OpenVPN の management-query-passwords](https://openvpn.net/community-docs/community-articles/openvpn-2-6-manual/) は管理チャネルへ入力を要求する。既存 AskPass の指定だけで接続できると判断しない。VPN クライアントを選び、その管理チャネルまたはデスクトップ用エージェントとの接続を検証する |
+| VPN | [OpenVPN の management-query-passwords](https://openvpn.net/community-docs/community-articles/openvpn-2-6-manual/) は管理チャネルへ入力を要求する。Keyveil からの回答と取消には専用の接続が必要 |
 | KeePassXC | [データベースのキー認証](https://keepassxc.org/docs/KeePassXC_UserGuide#_database_settings)はアプリが扱う。Keyveil に専用連携はない。データベース解除、SSH エージェント、ブラウザ連携を分けて入力の担当とタッチ待機の接続点を確認する |
 | OTP | [Yubico OTP](https://developers.yubico.com/OTP/OTPs_Explained.html) など方式を特定してから評価する。Keyveil に OTP の生成・検証・専用要求経路はない。既存入力欄に渡す場合も、要求元が OTP を求めることと取消・期限の扱いを確認する |
 
-実機の追加なしで進められる次の段階は、選んだアプリの模擬要求による入力契約の確認。機種への対応を確認するには、対象機器・認証元を明記した実測が必要。
+### OpenVPN と KeePassXC の入力経路
+
+[Rust 試験](../../poc/credentials/tests/applications.rs)は bubblewrap で外部通信と実ホームを遮断する。試験用 UI からの回答と取消を、本体の `askpass::run` に渡す。本体モジュールをソース参照しており、アプリケーション側との接続は試験内のアダプターで行う。
+
+```sh
+nix develop -c nix shell nixpkgs#openvpn nixpkgs#keepassxc -c cargo test -j1 --locked --manifest-path poc/Cargo.toml -p poc-credentials --test applications -- --include-ignored
+```
+
+- 本体の AskPass が単一行の回答を返し、取消と改行を含む入力を拒否することを確認した。
+- OpenVPN 2.6.23 は管理用 Unix ソケットで通常要求と static-challenge 付きの要求を区別し、それぞれ回答と取消の計 4 条件が成功した。回答はユーザー名とパスワード、追加質問への固定のダミー回答を `SCRV1` 形式で送り、管理チャネルの受理を確認した。取消時は回答を送らず、切断後にプロセスが終了した。VPN への接続と認証は対象外。追加質問の文面だけでは OTP の方式や期限を確定できない。
+- KeePassXC CLI 2.8.0 では一時データベースを作成し、AskPass の取消で標準入力を閉じると解除に失敗した。次の起動で AskPass の回答を渡すと解除に成功した。
+
+対象 3 件が成功。画面、表示権、ロック後の回答破棄はこの試験の対象外で、製品の専用連携は追加していない。KeePassXC の GUI、SSH エージェント、ブラウザ連携も対象外。
+
+### KeePassXC と実 AskPass UI
+
+[隔離 Sway の試験](../../poc/overlay/src/bin/wayland/applications.rs)では、一時データベースと実 SSH AskPass、実デーモン、専用 logind の模擬バスを使う。Wayland の入力先への接続完了を待ち、専用画面だけに仮想入力を送る。入力後の Escape、入力中のロックはどちらも回答を返さず、データベースの解除に失敗した。次の要求では回答で解除でき、3 条件が成功した。
+
+本体の AskPass とデーモン、PoC の Wayland ドライバを用意し、Sway と KeePassXC CLI を使える開発シェルで実行する。
+
+```sh
+poc/target/debug/wayland target/debug/keyveil-ssh-askpass --applications target/debug/keyveild "$(command -v keepassxc-cli)"
+```
+
+アプリケーションへの受け渡しは試験内で行う。製品の専用連携、KeePassXC GUI は対象外。
 
 ## 実行前フックの配布と登録
 

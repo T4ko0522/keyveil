@@ -1,4 +1,6 @@
 //! Dedicated headless compositors only. Never inherit display or IPC sockets.
+#[path = "wayland/applications.rs"]
+mod applications;
 #[path = "wayland/click.rs"]
 mod click;
 #[path = "wayland/credentials.rs"]
@@ -106,7 +108,10 @@ fn main() {
         return;
     }
     let preview = fs::canonicalize(env::args_os().nth(1).expect("preview binary")).unwrap();
-    let basic = env::args().nth(2).as_deref() == Some("--basic");
+    let basic = matches!(
+        env::args().nth(2).as_deref(),
+        Some("--basic" | "--applications")
+    );
     // Hyprland appends its instance signature to the Unix socket path.
     let root = env::temp_dir().join(format!("kv-w-{}", std::process::id()));
     use std::os::unix::fs::DirBuilderExt;
@@ -159,6 +164,9 @@ fn main() {
     exit.arg("-s").arg(&ipc).arg("exit").stderr(Stdio::null());
     let _sway = Sway { launcher, exit };
     let wayland = socket(&root, "wayland-");
+    if env::args().nth(2).as_deref() == Some("--applications") {
+        return applications::exercise(&root, &wayland, &preview, run);
+    }
     if let Some(mode @ ("--credentials" | "--pinentry")) = env::args().nth(2).as_deref() {
         let daemon = fs::canonicalize(env::args_os().nth(3).expect("keyveild binary")).unwrap();
         return credentials::exercise(&root, &wayland, &preview, &daemon, mode, run);

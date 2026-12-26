@@ -48,7 +48,7 @@ mod tests {
     }
 }
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{env, io, path::PathBuf};
 
 #[derive(Default, Deserialize)]
@@ -191,16 +191,8 @@ pub fn diagnose(level: Level, id: u64, event: Diagnostic, elapsed_ms: u64) {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum Outcome {
-    Success,
-    Failed,
-    Cancelled,
-    Expired,
-    Disconnected,
-    Unknown,
-}
+mod outcome;
+pub use outcome::Outcome;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]

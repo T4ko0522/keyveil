@@ -42,17 +42,8 @@ pub enum Observation {
         reason: Option<Reason>,
     },
 }
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
-#[serde(rename_all = "kebab-case")]
-pub enum Reason {
-    User,
-    Deadline,
-    LeaseLost,
-    Unavailable,
-    Rejected,
-    AuthenticationRejected,
-    Unverified,
-}
+mod reason;
+pub use reason::Reason;
 impl Record {
     pub fn received(
         id: &str,

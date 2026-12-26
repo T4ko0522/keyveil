@@ -87,3 +87,9 @@ KEYVEIL_POLKIT_AGENT="$PWD/target/debug/keyveil-polkit-agent" nix develop -c car
 ```
 
 隔離バスに logind と起動済みの Authority を模擬した。起動定義のない Authority に本体が登録し、複数 UID の選択画面を待つ間に Authority が名前を解放すると、要求が失敗して本体も終了した。PAM は起動していない。
+
+[P05 の VM](../p05-sudo-lifecycle/implementation.md#microvmnix-での実行) では実 logind と Polkit を使った。[会話試験](../../../poc/agent/src/bin/microvm/polkit.rs)は内蔵エージェントを無効にした pkexec から `id -u` を要求し、表示権の取得後に Keyveil の画面へ仮想キーボードで入力する。
+
+同じ親プロセスで正しい入力、誤入力、正しい入力後の Escape、再認証を順に試した。成功時は終了コード 0 で root の UID を出力した。誤入力と Escape ではどちらも 127 で出力は空だった。各回で表示権は解放された。
+
+Escape の試験で一度タイムアウトした。同じゲスト構成での再実行と、文字入力と確定・取消の間隔を空けた後の再検証は成功した。原因は未特定で、仮想入力のタイミングは固定している。

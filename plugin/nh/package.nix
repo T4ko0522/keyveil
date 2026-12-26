@@ -22,6 +22,8 @@ rustPlatform.buildRustPackage {
       ../../Cargo.lock
       ../../LICENSE
       ../../crates
+      ../../integrations/opencode/pre-tool-use.js
+      ../../integrations/pi/pre-tool-use.js
       ../../plugin
       ../../systemd
     ];

@@ -1,5 +1,7 @@
 # Phase 1　プロジェクト基盤
 
+[nh の再検証](https://github.com/T4ko0522/keyveil/actions/runs/51947315119/job/160611293462)はフォント取得を通過し、フック 2 件の同梱漏れで失敗した。[#98](https://github.com/T4ko0522/keyveil/issues/98#issuecomment-8093519267) の修正で Pi と OpenCode のフックをビルド入力に加え、ローカルで `.#keyveil-plugin-nh` のビルドが成功した。
+
 [CI の Clippy](https://github.com/T4ko0522/keyveil/actions/runs/51947315119/job/160611389376) が検出したフック設定の `unwrap()` を除去した。ファイル名のないパスを拒否する試験を含む 15 件と、本実装全体で同じ Clippy 検査が成功した。
 
 [フォントの取得失敗 #73](https://github.com/T4ko0522/keyveil/issues/73#issuecomment-8093096915) を受け、IBM Plex Sans JP とライセンスに同じリビジョンの配布元を追加した。先頭 URL を無効にした Nix ビルドで、両方とも既存のハッシュで検証できた。Flake の評価と全 10 件の割り当て試験も成功した。

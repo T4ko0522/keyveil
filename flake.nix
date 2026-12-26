@@ -6,6 +6,10 @@
     url = "github:nix-community/home-manager/3c830b3ed879d0919da958ec9f3e30ab54e736bc";
     inputs.nixpkgs.follows = "nixpkgs";
   };
+  inputs.microvm = {
+    url = "github:microvm-nix/microvm.nix";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
   outputs =
     { self, nixpkgs, ... }:

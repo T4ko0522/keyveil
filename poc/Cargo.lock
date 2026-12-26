@@ -422,6 +422,9 @@ dependencies = [
  "keyveil-daemon",
  "keyveil-overlay",
  "serde_json",
+ "tempfile",
+ "wayland-client",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]

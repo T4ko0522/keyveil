@@ -1,0 +1,225 @@
+{
+  project ? builtins.getFlake ("git+file://" + toString ../../..),
+  credentialDir ? null,
+  testApproval ? false,
+  testProduct ? false,
+  testSudoOnly ? false,
+}:
+let
+  inherit (project.inputs) nixpkgs;
+  system = "x86_64-linux";
+  shell = project.devShells.${system}.default;
+  testSecrets = credentialDir != null && !testSudoOnly && !testApproval && !testProduct;
+  testSSH = !testSecrets && !testSudoOnly;
+  sshService = if testApproval || testProduct then "sshd.service" else "keyveil-ssh-observe.service";
+  # Copy only the selected executables, never the checkout or a home directory.
+  binary =
+    path:
+    builtins.path {
+      path =
+        if credentialDir != null then builtins.toPath (credentialDir + "/" + baseNameOf path) else path;
+      name = "keyveil-vm-input";
+    };
+  machine = nixpkgs.lib.nixosSystem {
+    inherit system;
+    modules = [
+      (import ../../microvm.nix { inherit project; })
+      (nixpkgs.lib.optionalAttrs testSSH {
+        imports = [ (import ./ssh.nix { inherit testApproval testProduct; }) ];
+      })
+      (
+        {
+          pkgs,
+          config,
+          lib,
+          ...
+        }:
+        let
+          programs =
+            pkgs.runCommand "keyveil-vm-programs"
+              {
+                nativeBuildInputs = [ pkgs.binutils ];
+                buildInputs = [
+                  pkgs.systemd
+                  pkgs.coreutils
+                  pkgs.stdenv.cc.cc.lib
+                ];
+              }
+              ''
+                mkdir -p "$out/bin"
+                strip -o "$out/bin/keyveil" ${binary ../../../target/debug/keyveil}
+                strip -o "$out/bin/keyveild" ${binary ../../../target/debug/keyveild}
+                strip -o "$out/bin/keyveil-polkit-agent" ${binary ../../../target/debug/keyveil-polkit-agent}
+                strip -o "$out/bin/keyveil-vm-probe" ${binary ../../target/debug/microvm}
+                ${lib.optionalString (testSecrets || testApproval) ''
+                  strip -o "$out/bin/keyveil-ssh-askpass" ${binary ../../../target/debug/keyveil-ssh-askpass}
+                ''}
+                ${lib.optionalString testProduct ''
+                  strip -o "$out/bin/keyveil-ssh-sudo" ${binary ../../../target/debug/keyveil-ssh-sudo}
+                  # Keep the build-time executable paths in the guest store closure.
+                  mkdir -p "$out/libexec"
+                  ln -s ${pkgs.openssh}/bin/ssh "$out/libexec/ssh"
+                  ln -s ${pkgs.coreutils}/bin/id "$out/libexec/id"
+                ''}
+                ${lib.optionalString testSecrets ''
+                  strip -o "$out/bin/keyveil-pinentry" ${binary ../../../target/debug/keyveil-pinentry}
+                  strip -o "$out/bin/keyveil-git-askpass" ${binary ../../../target/debug/keyveil-git-askpass}
+                  strip -o "$out/bin/keyveil-sudo-askpass" ${binary ../../../target/debug/keyveil-sudo-askpass}
+                  strip -o "$out/bin/keyveil-systemd-agent" ${binary ../../../target/debug/keyveil-systemd-agent}
+                  mkdir -p "$out/libexec"
+                  strip -o "$out/libexec/keyveil-plugin-age" ${binary ../../../target/debug/keyveil-plugin-age}
+                  strip -o "$out/bin/keyveil-plugin-pkcs11" ${binary ../../../target/debug/keyveil-plugin-pkcs11}
+                  # The real input helpers check the path of their direct parent.
+                  for client in age-plugin-yubikey pkcs11-tool yubico-piv-tool; do
+                    cp "$out/bin/keyveil-vm-probe" "$out/bin/$client"
+                  done
+                  chmod 0555 "$out/libexec/keyveil-plugin-age"
+                ''}
+                chmod 0555 "$out/bin/"*
+              '';
+          probe = "${programs}/bin/keyveil-vm-probe";
+        in
+        {
+          networking.hostName = "keyveil-test";
+          environment.etc."keyveil-microvm-test".text = "keyveil-test-v1\n";
+          environment.systemPackages = [
+            programs
+            pkgs.sway-unwrapped
+          ]
+          ++ (
+            if testSecrets || testApproval || testProduct then
+              [
+                pkgs.grim
+                pkgs.libxkbcommon
+              ]
+            else
+              [ pkgs.wtype ]
+          );
+          users.mutableUsers = false;
+          users.allowNoPasswordLogin = true;
+          users.users.fixture = {
+            isNormalUser = true;
+            uid = 1100;
+            group = "fixture";
+            # Public test input, valid only inside this guest.
+            initialPassword = if testSecrets then "917346" else "aaaaa";
+          };
+          users.groups.fixture.gid = 1100;
+          security.polkit = {
+            enable = true;
+            enablePkexecWrapper = true;
+            extraConfig = ''
+              polkit.addRule(function(action, subject) {
+                if (action.id == "org.freedesktop.policykit.exec" &&
+                    subject.user == "fixture" &&
+                    (action.lookup("program") == "${pkgs.coreutils}/bin/id" ||
+                     action.lookup("program") == "${pkgs.coreutils}/bin/coreutils") &&
+                    action.lookup("command_line") == "${pkgs.coreutils}/bin/id -u") {
+                  return polkit.Result.AUTH_SELF;
+                }
+              });
+            '';
+          };
+          security.sudo-rs.enable = false;
+          security.sudo = {
+            enable = !testSecrets;
+            extraRules = lib.optionals (!testSecrets) [
+              {
+                users = [ "fixture" ];
+                runAs = "root";
+                commands = [ "/run/current-system/sw/bin/keyveil-vm-probe payload *" ];
+              }
+            ];
+          };
+          # Keyveil intentionally has no interactive password input on this path.
+          # A guest-only PAM event stands in for touching a security key.
+          security.pam.services.sudo.rules.auth.keyveil-probe = lib.mkIf (!testSecrets) {
+            order = 1;
+            control = "sufficient";
+            modulePath = "${pkgs.pam}/lib/security/pam_exec.so";
+            args = [
+              "quiet"
+              "seteuid"
+              probe
+              "pam"
+            ];
+          };
+          systemd.tmpfiles.rules = [ "d /run/keyveil-observation 0755 root root -" ];
+          systemd.services.keyveil-ssh-fixture.serviceConfig.ExecStartPost =
+            lib.mkIf testApproval "${pkgs.coreutils}/bin/chown fixture /run/keyveil-ssh/identity";
+          systemd.services.keyveil-ssh-observe = lib.mkIf (testSSH && !testApproval && !testProduct) {
+            after = [
+              "sshd.service"
+              "systemd-user-sessions.service"
+            ];
+            requires = [ "sshd.service" ];
+            serviceConfig = {
+              Type = "oneshot";
+              TimeoutStartSec = 60;
+              ExecStart = "${config.system.build.keyveilSshProbe}/bin/keyveil-ssh-probe run";
+              StandardOutput = "journal+console";
+              StandardError = "journal+console";
+              LimitCORE = 0;
+            };
+          };
+          systemd.services.keyveil-local = {
+            path = lib.optional testSecrets pkgs.libxkbcommon;
+            wantedBy = [ "multi-user.target" ];
+            wants = lib.optional testSSH sshService;
+            after = [
+              "systemd-user-sessions.service"
+              "systemd-logind.service"
+              "polkit.service"
+            ]
+            ++ lib.optional testSSH sshService;
+            requires = [
+              "systemd-logind.service"
+              "polkit.service"
+            ];
+            environment = {
+              inherit (shell) KEYVEIL_FONT KEYVEIL_CODE_FONT;
+              LD_LIBRARY_PATH =
+                shell.LD_LIBRARY_PATH
+                + ":"
+                + pkgs.lib.makeLibraryPath [
+                  pkgs.polkit
+                  pkgs.glib
+                ];
+              KEYVEIL_VM_ID_PROGRAM = "${pkgs.coreutils}/bin/id";
+              VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json";
+              XDG_RUNTIME_DIR = "/run/user/1100";
+              DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/1100/bus";
+              XDG_SESSION_TYPE = "wayland";
+            };
+            serviceConfig = {
+              User = "fixture";
+              PAMName = "login";
+              Type = "oneshot";
+              TimeoutStartSec = if testSecrets then 210 else 150;
+              ExecStart = "${probe} ${
+                if testSecrets then
+                  "local-secrets"
+                else if testApproval then
+                  "local-approval"
+                else if testProduct then
+                  "local-product"
+                else if testSudoOnly then
+                  "local-sudo"
+                else
+                  "local"
+              }";
+              ExecStopPost = lib.optional testSecrets "-+${probe} logs" ++ [
+                "+${pkgs.systemd}/bin/systemctl --no-block poweroff"
+              ];
+              StandardOutput = "journal+console";
+              StandardError = "journal+console";
+              LimitCORE = if testSecrets then "0:infinity" else "0";
+            };
+          };
+        }
+      )
+    ];
+  };
+in
+assert !(testApproval && testSudoOnly);
+machine.config.microvm.declaredRunner

@@ -3,10 +3,17 @@ name = "keyveil-agent-poc"
 version = "0.1.0"
 edition = "2024"
 
+[[test]]
+name = "ssh_guest"
+path = "vm/ssh.rs"
+
 [dependencies]
 serde_json = "1"
 keyveil-agent = { path = "../../crates/agent" }
+wayland-client = "0.31.11"
+wayland-protocols-wlr = { version = "0.3.9", features = ["client"] }
 
 [dev-dependencies]
+tempfile = "3"
 keyveil-overlay = { path = "../../crates/overlay" }
 keyveil-daemon = { path = "../../crates/daemon" }

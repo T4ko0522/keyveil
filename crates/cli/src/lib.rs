@@ -56,6 +56,14 @@ fn run() -> io::Result<u8> {
         session::serve(std::path::Path::new(dir), key)?;
         return Ok(0);
     }
+    if cmd == "agents" {
+        return keyveil_agent::setup::run(rest, &export::cli_path()?);
+    }
+    if cmd == "pre-tool-use"
+        && (rest == ["claude"] || rest == ["codex"] || rest == ["opencode"] || rest == ["pi"])
+    {
+        return Ok(keyveil_agent::pre_tool::run());
+    }
     if cmd == "claude-hook" && rest.is_empty() {
         keyveil_agent::claude_hook::run();
         return Ok(0);

@@ -320,6 +320,46 @@ fn portable_unit_passes_systemd_verification() {
 }
 
 #[test]
+fn appimage_claude_hook_uses_the_persistent_cli_link() {
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir().unwrap();
+    let image = home.path().join("Keyveil.AppImage");
+    let link = home.path().join("keyveil");
+    let settings = home.path().join(".claude/settings.json");
+    fs::copy("/bin/sh", &image).unwrap();
+    let agents = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_keyveil"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("KEYVEIL_APPIMAGE", &image)
+            .arg("agents")
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+    };
+    let install = ["install", "claude", "--apply"];
+    symlink(&image, &link).unwrap();
+    assert!(agents(&install).success());
+    let config: serde_json::Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(
+        config["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        format!(
+            "APPIMAGE_EXTRACT_AND_RUN=1 {} pre-tool-use claude",
+            link.display()
+        )
+    );
+    assert!(agents(&["status"]).success());
+    assert!(agents(&["uninstall", "claude", "--apply"]).success());
+    let original = fs::read(&settings).unwrap();
+    fs::remove_file(&link).unwrap();
+    assert!(!agents(&install).success());
+    symlink("/bin/sh", &link).unwrap();
+    assert!(!agents(&install).success());
+    assert_eq!(fs::read(settings).unwrap(), original);
+}
+
+#[test]
 fn appimage_exports_only_persistent_links_to_the_same_image() {
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();

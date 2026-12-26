@@ -37,6 +37,16 @@ pub(super) fn write(kind: &str, out: &mut impl Write) -> io::Result<()> {
     write!(out, "ExecStart=\"{}\"\n{after}", path.display())
 }
 
+/// A hook must still be able to invoke the CLI after this process exits.
+pub(super) fn cli_path() -> io::Result<keyveil_agent::setup::Launcher> {
+    use keyveil_agent::setup::Launcher;
+    if env::var_os("KEYVEIL_APPIMAGE").is_some() {
+        sibling("keyveil").map(Launcher::AppImage)
+    } else {
+        env::current_exe().map(Launcher::Native)
+    }
+}
+
 fn sibling(binary: &str) -> io::Result<std::path::PathBuf> {
     // The executable inside an AppImage disappears when the runtime unmounts it.
     let appimage = env::var_os("KEYVEIL_APPIMAGE");

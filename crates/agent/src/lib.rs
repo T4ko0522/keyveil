@@ -5,11 +5,14 @@ mod claude;
 pub mod claude_hook;
 mod codex;
 mod context;
+pub mod json;
 mod opencode;
 mod options;
 mod pi;
+pub mod pre_tool;
 pub mod preview;
 mod provider;
+pub mod setup;
 
 use serde::{Deserialize, Serialize};
 use std::{

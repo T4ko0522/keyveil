@@ -135,7 +135,7 @@ let
           # A guest-only PAM event stands in for touching a security key.
           security.pam.services.sudo.rules.auth.keyveil-probe = lib.mkIf (!testSecrets) {
             order = 1;
-            control = "sufficient";
+            control = if testProduct then "[success=done default=die]" else "sufficient";
             modulePath = "${pkgs.pam}/lib/security/pam_exec.so";
             args = [
               "quiet"
@@ -144,7 +144,17 @@ let
               "pam"
             ];
           };
-          systemd.tmpfiles.rules = [ "d /run/keyveil-observation 0755 root root -" ];
+          systemd.tmpfiles.rules = [
+            "d /run/keyveil-observation 0755 root root -"
+          ]
+          ++ lib.optionals testProduct [
+            "d /run/keyveil-product-control 0755 fixture fixture -"
+            "f /run/keyveil-product-control/config.toml 0644 fixture fixture -"
+            "f /run/keyveil-product-control/mode 0644 fixture fixture -"
+            "d /home/keyveil-ssh/.config 0755 keyveil-ssh keyveil-ssh -"
+            "d /home/keyveil-ssh/.config/keyveil 0755 keyveil-ssh keyveil-ssh -"
+            "L+ /home/keyveil-ssh/.config/keyveil/config.toml - - - - /run/keyveil-product-control/config.toml"
+          ];
           systemd.services.keyveil-ssh-fixture.serviceConfig.ExecStartPost =
             lib.mkIf testApproval "${pkgs.coreutils}/bin/chown fixture /run/keyveil-ssh/identity";
           systemd.services.keyveil-ssh-observe = lib.mkIf (testSSH && !testApproval && !testProduct) {

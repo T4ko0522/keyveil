@@ -30,6 +30,13 @@ fn product_ssh_approval_and_execution() {
         "approved",
         "exit-code",
         "cancelled",
+        "auth-denied-before",
+        "auth-fresh",
+        "auth-fresh-again",
+        "auth-rejected",
+        "auth-prime",
+        "auth-cache-denied",
+        "auth-cache",
         "audit",
         "complete",
     ] {

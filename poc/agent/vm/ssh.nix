@@ -78,6 +78,10 @@ in
             command = "/run/current-system/sw/bin/keyveil-vm-probe product-payload *";
             options = [ "NOPASSWD" ];
           }
+          {
+            command = "/run/current-system/sw/bin/keyveil-vm-probe product-payload auth-*";
+            options = [ "PASSWD" ];
+          }
         ];
       }
     ]);

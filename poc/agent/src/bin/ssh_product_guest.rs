@@ -42,6 +42,7 @@ fn main() -> ExitCode {
             product::run();
             ExitCode::SUCCESS
         }
+        [mode] if mode == "pam" && uid == "0" => product::authenticate(),
         [mode, case, rest @ ..] if mode == "product-payload" && uid == "0" => {
             product::payload(case, rest)
         }

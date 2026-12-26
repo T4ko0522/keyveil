@@ -1,6 +1,8 @@
 # Phase 1　プロジェクト基盤
 
-[ランナーの通信断 #73](https://github.com/T4ko0522/keyveil/issues/73) を受け、Flake の評価とビルドを分離。独立した Rust ビルド 6 件を別々のランナーに割り当てた。ローカルで全 10 件の割り当て、モジュール 2 件と AppImage ツールのビルド、配布試験 2 件が成功。通信断の原因は未確定で、次の CI で全 7 組と後続の配布試験の完走を確認する。
+[ランナーの通信断 #73](https://github.com/T4ko0522/keyveil/issues/73) を受け、Flake の評価とビルドを分離。独立した Rust ビルド 6 件を別々のランナーに割り当てた。ローカルで全 10 件の割り当て、モジュール 2 件と AppImage ツールのビルド、配布試験 2 件が成功。
+
+[分割後の CI](https://github.com/T4ko0522/keyveil/actions/runs/51940255476) で Flake の評価と 7 組への分割を確認した。nh プラグインは[フォント取得時の HTTP 503](https://github.com/T4ko0522/keyveil/issues/73#issuecomment-8091790284)で失敗。以前の通信断の原因は未確定で、全組と配布試験の完走は未確認。別途 [Clippy が指摘した systemd の試験](https://github.com/T4ko0522/keyveil/actions/runs/51940255476/job/160589254831)は、作業ツリーの `std::slice::from_ref` を使う版で対象の Clippy と回帰試験 1 件が成功した。
 
 共通設定・診断、Unix ソケットの契約を実装。Rune を仕様の revision に固定し、CI を定義した。
 

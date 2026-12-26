@@ -1,11 +1,13 @@
 //! The native library owns PAM and the privileged authentication helper.
-use keyveil_credentials::display::RuneUi;
+use keyveil_credentials::display::{
+    RuneUi,
+    polkit::{Conversation as Panel, Step},
+};
+use std::cell::RefCell;
 use std::{
-    ffi::{CStr, CString, c_char, c_void},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    ffi::{CStr, c_char, c_void},
+    os::unix::net::UnixStream,
+    sync::Arc,
     time::Duration,
 };
 type Ptr = *mut c_void;
@@ -46,73 +48,28 @@ impl Library {
 }
 // GType registrations retain function pointers for the process lifetime.
 struct Conversation {
-    response: unsafe extern "C" fn(Ptr, *const c_char),
-    cancel: unsafe extern "C" fn(Ptr),
-    stopped: Arc<AtomicBool>,
+    uid: u32,
     complete: std::cell::Cell<bool>,
     authorized: std::cell::Cell<bool>,
-    ui: RuneUi,
-    context: String,
+    panel: RefCell<Panel>,
 }
-unsafe extern "C" fn request(
-    session: Ptr,
-    prompt: *const c_char,
-    _echo: i32,
-    state: &Conversation,
-) {
-    if state.stopped.load(Ordering::Acquire) {
-        // SAFETY: Polkit passes the live session to this signal handler.
-        unsafe { (state.cancel)(session) };
-        return;
-    }
-    // SAFETY: Polkit owns the NUL-terminated prompt for this callback.
-    let prompt = unsafe { CStr::from_ptr(prompt) }.to_string_lossy();
-    let stopped = state.stopped.clone();
-    let answer = state.ui.agent_input(
-        "Polkit",
-        &format!("{}\n{}", state.context, prompt),
-        move || stopped.load(Ordering::Acquire),
-    );
-    let sent = answer.is_some_and(|answer| {
-        answer.expose_secret(|value| {
-            if state.stopped.load(Ordering::Acquire) || value.contains(['\n', '\r', '\0']) {
-                return false;
-            }
-            let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(value.len() + 1));
-            bytes.extend_from_slice(value.as_bytes());
-            bytes.push(0);
-            // SAFETY: the live session consumes the NUL-terminated response
-            // synchronously, before the temporary buffer is wiped.
-            unsafe { (state.response)(session, bytes.as_ptr().cast()) };
-            true
-        })
-    });
-    if !sent {
-        // SAFETY: the session is live for the duration of this request.
-        unsafe { (state.cancel)(session) };
-    } else if !state.stopped.load(Ordering::Acquire) {
-        state.ui.response_sent();
-    }
+unsafe fn update(state: &Conversation, text: *const c_char, step: Step) {
+    // SAFETY: Polkit owns a valid NUL-terminated string for this callback.
+    let text = unsafe { CStr::from_ptr(text) }
+        .to_string_lossy()
+        .into_owned();
+    state
+        .panel
+        .borrow_mut()
+        .update(step, format!("UID {}\n{text}", state.uid));
 }
-unsafe extern "C" fn notice<const ACKNOWLEDGE: bool>(
-    session: Ptr,
-    text: *const c_char,
-    state: &Conversation,
-) {
-    // SAFETY: Polkit owns the NUL-terminated message for this callback.
-    let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
-    let stopped = state.stopped.clone();
-    let accepted = state.ui.agent_confirm(
-        "Polkit",
-        &format!("{}\n{}", state.context, text),
-        move || stopped.load(Ordering::Acquire),
-    );
-    if !accepted || state.stopped.load(Ordering::Acquire) {
-        // SAFETY: Polkit passes the live session to this signal handler.
-        unsafe { (state.cancel)(session) };
-    } else if ACKNOWLEDGE {
-        state.ui.response_sent();
-    }
+unsafe extern "C" fn request(_: Ptr, prompt: *const c_char, echo: i32, data: &Conversation) {
+    // SAFETY: g_signal_connect_data passes the live Conversation and prompt.
+    unsafe { update(data, prompt, Step::Input(echo != 0)) };
+}
+unsafe extern "C" fn notice<const INFO: bool>(_: Ptr, text: *const c_char, data: &Conversation) {
+    // SAFETY: g_signal_connect_data passes the live Conversation and text.
+    unsafe { update(data, text, if INFO { Step::Info } else { Step::Error }) };
 }
 extern "C" fn completed(_session: Ptr, authorized: i32, data: &Conversation) {
     // The callback registration borrows Conversation on this GLib context.
@@ -126,11 +83,41 @@ pub fn prepare() -> Result<(), String> {
     Library::open(c"libpolkit-agent-1.so.0")?;
     Ok(())
 }
+fn select_user(users: &[u32], panel: &mut Panel, socket: &UnixStream) -> Option<u32> {
+    match users {
+        [] => return None,
+        [uid] => return Some(*uid),
+        _ => (),
+    }
+    let prompt = if keyveil_core::japanese() {
+        format!("認証する UID を {users:?} から入力")
+    } else {
+        format!("Select authentication UID from {users:?}")
+    };
+    panel.update(Step::Input(true), prompt);
+    while !super::channel::cancelled(socket) {
+        if let Some(answer) = panel.poll().ok()? {
+            let mut selected = None;
+            answer.respond(|answer| {
+                selected = answer
+                    .to_str()
+                    .ok()
+                    .and_then(|text| text.parse().ok())
+                    .filter(|uid| users.contains(uid));
+                selected.is_some()
+            });
+            return selected;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
 pub fn authenticate(
-    uid: u32,
-    cookie: &str,
+    users: &[u32],
+    cookie: zeroize::Zeroizing<String>,
     context: String,
-    stopped: Arc<AtomicBool>,
+    socket: Arc<UnixStream>,
 ) -> Result<(), String> {
     let gobject = Library::open(c"libgobject-2.0.so.0")?;
     let glib = Library::open(c"libglib-2.0.so.0")?;
@@ -181,50 +168,49 @@ pub fn authenticate(
             c"g_signal_handler_disconnect",
             unsafe extern "C" fn(Ptr, libc::c_ulong)
         );
-        let context_new = symbol!(glib, c"g_main_context_new", unsafe extern "C" fn() -> Ptr);
-        let push = symbol!(
+        let default_context = symbol!(
             glib,
-            c"g_main_context_push_thread_default",
-            unsafe extern "C" fn(Ptr)
+            c"g_main_context_default",
+            unsafe extern "C" fn() -> Ptr
         );
-        let pop = symbol!(
-            glib,
-            c"g_main_context_pop_thread_default",
-            unsafe extern "C" fn(Ptr)
-        );
-        let context_unref = symbol!(glib, c"g_main_context_unref", unsafe extern "C" fn(Ptr));
         let iteration = symbol!(
             glib,
             c"g_main_context_iteration",
             unsafe extern "C" fn(Ptr, i32) -> i32
         );
         let ui = RuneUi::load().map_err(|_| "Polkit UI unavailable")?;
-        let cookie = CString::new(cookie).map_err(|_| "Invalid authentication cookie")?;
-        let ctx = context_new();
-        push(ctx);
+        let channel = socket.clone();
+        let mut panel = Panel::start(ui, context, move || super::channel::cancelled(&channel));
+        let uid = select_user(users, &mut panel, &socket).ok_or("Authentication cancelled")?;
+        let stopped = || super::channel::cancelled(&socket);
+        if stopped() {
+            return Err("Authentication cancelled".into());
+        }
+        // Each child owns exactly one session, including sources attached
+        // by libpolkit to GLib's process-default context.
+        let ctx = default_context();
         let id = identity(uid);
         if id.is_null() {
-            pop(ctx);
-            context_unref(ctx);
             return Err("Unsupported Unix identity".into());
         }
-        let session = create(id, cookie.as_ptr());
+        // The session constructor copies the cookie into a GObject property.
+        let session = keyveil_credentials::memory::with_polkit_value(&cookie, |copy| {
+            create(id, copy.as_ptr())
+        });
+        drop(cookie);
         unref(id);
+        let session = session.ok_or("Invalid authentication cookie")?;
         if session.is_null() {
-            pop(ctx);
-            context_unref(ctx);
             return Err("Polkit session unavailable".into());
         }
         let state = Box::new(Conversation {
-            response,
-            cancel,
-            stopped,
+            uid,
+            panel: RefCell::new(panel),
             complete: std::cell::Cell::new(false),
             authorized: std::cell::Cell::new(false),
-            ui,
-            context,
         });
-        // The handlers borrow the same state and mutate only Cell on this thread.
+        // C retains the address as opaque user data. Callbacks borrow it as
+        // shared references and mutate only Cell/RefCell on this thread.
         let data = (&*state as *const Conversation).cast_mut().cast();
         let handlers = [
             connect(
@@ -260,13 +246,43 @@ pub fn authenticate(
                 0,
             ),
         ];
-        initiate(session);
-        while !state.complete.get() {
-            if state.stopped.load(Ordering::Acquire) {
+        let mut aborted = stopped();
+        if !aborted {
+            initiate(session);
+        }
+        while !aborted && !state.complete.get() {
+            if stopped() {
+                aborted = true;
                 cancel(session);
                 break;
             }
             iteration(ctx, 0);
+            if state.complete.get() {
+                break;
+            }
+            let answer = state.panel.borrow_mut().poll();
+            match answer {
+                Ok(Some(answer)) => {
+                    let sent = answer.respond(|value| {
+                        if stopped() {
+                            return false;
+                        }
+                        response(session, value.as_ptr());
+                        true
+                    });
+                    if !sent {
+                        aborted = true;
+                        cancel(session);
+                        break;
+                    }
+                }
+                Err(_) => {
+                    aborted = true;
+                    cancel(session);
+                    break;
+                }
+                Ok(None) => (),
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
         // Other references may keep the session alive after unref. Disconnect
@@ -275,9 +291,10 @@ pub fn authenticate(
             disconnect(session, handler);
         }
         unref(session);
-        pop(ctx);
-        context_unref(ctx);
-        if !state.authorized.get() {
+        if aborted
+            || !state.complete.get()
+            || !state.panel.borrow().finish(state.authorized.get(), stopped)
+        {
             return Err("Authentication denied or cancelled".into());
         }
     }

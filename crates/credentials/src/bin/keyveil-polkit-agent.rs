@@ -1,20 +1,41 @@
+#[path = "polkit_agent/channel.rs"]
+mod channel;
 #[path = "polkit_agent/identity.rs"]
 mod identity;
 #[path = "polkit_agent/native.rs"]
 mod native;
+#[path = "polkit_agent/worker.rs"]
+mod worker;
 use std::{
     collections::HashMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use zbus::{message::Header, zvariant::OwnedValue};
 const PATH: &str = "/org/keyveil/AuthenticationAgent";
 const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
-type Pending = (String, Arc<AtomicBool>);
+struct Pending {
+    cookie: zeroize::Zeroizing<String>,
+    socket: Arc<UnixStream>,
+    cancelled: bool,
+}
+impl Pending {
+    fn cancel(&mut self) {
+        if !self.cancelled {
+            self.cancelled = true;
+            let _ = self.socket.shutdown(Shutdown::Both);
+        }
+    }
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
 struct Agent {
+    broker: UnixStream,
     authority: String,
     active: Mutex<Option<Pending>>,
 }
@@ -23,9 +44,7 @@ impl Agent {
         self.active.lock().map_err(|poisoned| {
             // A partial request is only taken to cancel and discard it. The
             // poisoned state remains unavailable for subsequent requests.
-            if let Some((_, stop)) = poisoned.into_inner().take() {
-                stop.store(true, Ordering::Release);
-            }
+            drop(poisoned.into_inner().take());
             zbus::fdo::Error::Failed("Authentication state unavailable".into())
         })
     }
@@ -51,8 +70,9 @@ impl Agent {
         identities: Vec<(String, HashMap<String, OwnedValue>)>,
         #[zbus(header)] header: Header<'_>,
     ) -> zbus::fdo::Result<()> {
+        let cookie = zeroize::Zeroizing::new(cookie);
         self.sender(&header)?;
-        if cookie.is_empty() || cookie.contains(['\0', '\n', '\r']) || cookie.len() > 8192 {
+        if !worker::valid_cookie(&cookie) {
             return Err(zbus::fdo::Error::InvalidArgs("Invalid cookie".into()));
         }
         let users = identity::users(identities);
@@ -61,70 +81,51 @@ impl Agent {
                 "No supported identity".into(),
             ));
         }
-        let stopped = Arc::new(AtomicBool::new(false));
-        {
+        let socket = {
             let mut active = self.pending()?;
             if active.is_some() {
                 return Err(zbus::fdo::Error::Failed(
                     "Authentication already active".into(),
                 ));
             }
-            *active = Some((cookie.clone(), stopped.clone()));
-        }
+            let socket = Arc::new(
+                channel::channel(&self.broker)
+                    .map_err(|_| zbus::fdo::Error::Failed("Authentication unavailable".into()))?,
+            );
+            *active = Some(Pending {
+                cookie: cookie.clone(),
+                socket: socket.clone(),
+                cancelled: false,
+            });
+            socket
+        };
         let (tx, rx) = std::sync::mpsc::channel();
-        let worker = stopped.clone();
         std::thread::spawn(move || {
-            let result = (|| {
-                let mut selected = None;
-                if users.len() == 1 {
-                    selected = users.first().copied();
-                } else {
-                    let ui = keyveil_credentials::display::RuneUi::load()
-                        .map_err(|_| "Polkit UI unavailable".to_owned())?;
-                    let prompt = if keyveil_core::japanese() {
-                        format!("{message}\n{action_id}\n認証する UID を {users:?} から入力")
-                    } else {
-                        format!("{message}\n{action_id}\nSelect authentication UID from {users:?}")
-                    };
-                    let answer =
-                        ui.agent_input("Polkit", &prompt, || worker.load(Ordering::Acquire));
-                    if let Some(answer) = answer {
-                        selected = answer.expose_secret(|value| {
-                            value.parse::<u32>().ok().filter(|uid| users.contains(uid))
-                        });
-                    }
-                }
-                let uid = selected.ok_or_else(|| "Authentication cancelled".to_owned())?;
-                if worker.load(Ordering::Acquire) {
-                    return Err("Authentication cancelled".into());
-                }
-                native::authenticate(
-                    uid,
-                    &cookie,
-                    format!("{message}\n{action_id}\nUID {uid}"),
-                    worker,
-                )
-            })();
+            let result =
+                worker::request(&socket, &users, cookie, &format!("{message}\n{action_id}"));
             let _ = tx.send(result);
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(300);
-        let result = loop {
+        let authorized = loop {
             if std::time::Instant::now() >= deadline {
-                stopped.store(true, Ordering::Release);
+                break false;
             }
             match rx.try_recv() {
-                Ok(result) => break result,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    break Err("Authentication ended".into());
-                }
+                Ok(result) => break result.unwrap_or(false),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break false,
                 Err(_) => async_io::Timer::after(Duration::from_millis(20)).await,
             };
         };
-        self.pending()?.take();
-        if stopped.load(Ordering::Acquire) {
-            return Err(zbus::fdo::Error::Failed("Authentication cancelled".into()));
+        let pending = self
+            .pending()?
+            .take()
+            .ok_or_else(|| zbus::fdo::Error::Failed("Authentication request unavailable".into()))?;
+        if !authorized || pending.cancelled {
+            return Err(zbus::fdo::Error::Failed(
+                "Authentication denied or cancelled".into(),
+            ));
         }
-        result.map_err(zbus::fdo::Error::Failed)
+        Ok(())
     }
     fn cancel_authentication(
         &self,
@@ -132,10 +133,10 @@ impl Agent {
         #[zbus(header)] header: Header<'_>,
     ) -> zbus::fdo::Result<()> {
         self.sender(&header)?;
-        if let Some((current, stop)) = self.pending()?.as_ref()
-            && current == cookie
+        if let Some(pending) = self.pending()?.as_mut()
+            && pending.cookie.as_str() == cookie
         {
-            stop.store(true, Ordering::Release);
+            pending.cancel();
         }
         Ok(())
     }
@@ -144,6 +145,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var_os("POLKIT_DEBUG").is_some() {
         return Err("Polkit debugging must be disabled".into());
     }
+    // SAFETY: main has only hardened this process and checked POLKIT_DEBUG.
+    let broker = unsafe { worker::start()? };
     native::prepare()?;
     let connection = zbus::blocking::Connection::system()?;
     let session_id = std::env::var("XDG_SESSION_ID")?;
@@ -176,6 +179,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     connection.object_server().at(
         PATH,
         Agent {
+            broker,
             authority: authority.clone(),
             active: Mutex::new(None),
         },
@@ -203,12 +207,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => break,
         }
     }
-    if let Some((_, stop)) = guard.pending()?.as_ref() {
-        stop.store(true, Ordering::Release);
+    if let Some(pending) = guard.pending()?.as_mut() {
+        pending.cancel();
     }
     Err("Polkit authority disconnected".into())
 }
 fn main() -> std::process::ExitCode {
+    if keyveil_credentials::memory::protect().is_err() {
+        return std::process::ExitCode::FAILURE;
+    }
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => {
@@ -224,10 +231,15 @@ mod tests {
 
     #[test]
     fn poisoned_pending_request_is_cancelled_and_rejected() {
-        let stopped = Arc::new(AtomicBool::new(false));
+        let (socket, peer) = UnixStream::pair().unwrap();
         let agent = Agent {
             authority: ":1.42".into(),
-            active: Mutex::new(Some(("cookie".into(), stopped.clone()))),
+            broker: UnixStream::pair().unwrap().0,
+            active: Mutex::new(Some(Pending {
+                cookie: zeroize::Zeroizing::new("cookie".into()),
+                socket: Arc::new(socket),
+                cancelled: false,
+            })),
         };
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _guard = agent.active.lock().unwrap();
@@ -238,7 +250,7 @@ mod tests {
                 .cancel_authentication("cookie", header(":1.42").header())
                 .is_err()
         );
-        assert!(stopped.load(Ordering::Acquire));
+        assert!(channel::cancelled(&peer));
     }
     fn header(sender: &str) -> zbus::Message {
         zbus::Message::method_call(PATH, "CancelAuthentication")
@@ -250,30 +262,36 @@ mod tests {
     }
     #[test]
     fn rejects_non_authority_senders_and_preserves_pending_request() {
-        let stop = Arc::new(AtomicBool::new(false));
+        let (socket, stop) = UnixStream::pair().unwrap();
         let agent = Agent {
             authority: ":1.42".into(),
-            active: Mutex::new(Some(("cookie".into(), stop.clone()))),
+            broker: UnixStream::pair().unwrap().0,
+            active: Mutex::new(Some(Pending {
+                cookie: zeroize::Zeroizing::new("cookie".into()),
+                socket: Arc::new(socket),
+                cancelled: false,
+            })),
         };
         assert!(
             agent
                 .cancel_authentication("cookie", header(":1.43").header())
                 .is_err()
         );
-        assert!(!stop.load(Ordering::Acquire));
+        assert!(!channel::cancelled(&stop));
         agent
             .cancel_authentication("different", header(":1.42").header())
             .unwrap();
-        assert!(!stop.load(Ordering::Acquire));
+        assert!(!channel::cancelled(&stop));
         agent
             .cancel_authentication("cookie", header(":1.42").header())
             .unwrap();
-        assert!(stop.load(Ordering::Acquire));
+        assert!(channel::cancelled(&stop));
     }
     #[test]
     fn rejects_unsupported_identities_before_opening_ui() {
         let agent = Agent {
             authority: ":1.42".into(),
+            broker: UnixStream::pair().unwrap().0,
             active: Mutex::new(None),
         };
         let message = header(":1.42");
@@ -323,14 +341,19 @@ mod tests {
         };
         let authority = connect();
         let agent_connection = connect();
-        let stopped = Arc::new(AtomicBool::new(false));
+        let (socket, stopped) = UnixStream::pair().unwrap();
         agent_connection
             .object_server()
             .at(
                 PATH,
                 Agent {
                     authority: authority.unique_name().unwrap().to_string(),
-                    active: Mutex::new(Some(("pending-cookie".into(), stopped.clone()))),
+                    broker: UnixStream::pair().unwrap().0,
+                    active: Mutex::new(Some(Pending {
+                        cookie: zeroize::Zeroizing::new("pending-cookie".into()),
+                        socket: Arc::new(socket),
+                        cancelled: false,
+                    })),
                 },
             )
             .unwrap();
@@ -349,15 +372,15 @@ mod tests {
                 .call::<_, _, ()>("CancelAuthentication", &("pending-cookie",))
                 .is_err()
         );
-        assert!(!stopped.load(Ordering::Acquire));
+        assert!(!channel::cancelled(&stopped));
         proxy(&authority)
             .call::<_, _, ()>("CancelAuthentication", &("other-cookie",))
             .unwrap();
-        assert!(!stopped.load(Ordering::Acquire));
+        assert!(!channel::cancelled(&stopped));
         proxy(&authority)
             .call::<_, _, ()>("CancelAuthentication", &("pending-cookie",))
             .unwrap();
-        assert!(stopped.load(Ordering::Acquire));
+        assert!(channel::cancelled(&stopped));
         let empty: Vec<(String, HashMap<String, OwnedValue>)> = vec![];
         assert!(
             proxy(&authority)

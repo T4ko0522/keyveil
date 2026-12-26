@@ -54,8 +54,61 @@ Sway 1.12 で通常表示中に背面端末がキーを受け取ることを確�
 
 Rune の SecretInput の破棄、Close ・ Escape ・折りたたみ後の状態破棄、別の値への置換では、元の領域の 128 バイト全てがゼロだった。全領域を初期化後に長さを 64 バイトへ縮めてから渡し、長さの外側も観測した。送信時には同じ領域が応答へ移り、状態破棄後も解放されず、応答破棄時に消去された。
 
-この検証は返却時点の元の領域に限定する。イベント直後の消去時刻、スタック、レジスター、アロケーター外の複製は測定していない。実 IME も未検証。
+上記の検証は返却時点の元の領域に限定する。イベント直後の消去時刻、スタック、レジスター、アロケーター外の複製は測定していない。実 IME も未検証。
 
 同じテストで Rune 7e4a514 の secret_input が作成する InputSpec 内の TextEdit も観測した。元入力と同じ値を持つ別領域で secure が有効であり、要素の破棄時に初期化済みの 136 バイト全てがゼロだった。元入力は要素を捨てても残った。内部公開フィールドから初期化済みの文字列長だけを取得し、余剰容量は読んでいない。
 
 固定版の secret_input → text_input → TextEdit::view_snapshot_inner は文字列を複製し、secure な入力は InputSpec のプールを使わない。TextEdit::drop は wipe を呼ぶ。上の実測はこの要素の破棄に限定し、フレーム内の全複製や実際の表示フレームでの消去時刻は保証しない。
+
+## 再入力と回答を保持した後の失効
+
+固定版 Rune 6e57ad7 の編集ライブラリとダミー値を使った。リンク負荷を抑えるため Rust の一時テストから状態処理を実行し、描画要素を生成する部分は除外した。
+
+- 再入力の一致・同じ長さの不一致、Close、Escape、非表示、折りたたみで主入力と再入力を別々に観測した。一致時は主入力だけが応答に移った。それ以外の領域は操作直後に解放され、初期化済みの 128 バイトがすべてゼロだった。
+- AskPass と Pinentry で正常送信、途中の書き込み失敗、flush 失敗を確認。AskPass は変更前に flush 中も値を保持していた。修正後は両方とも flush 前に元領域を消去し、書き込み失敗時も消去した。失敗時に送信完了通知はなかった。
+- 模擬デーモンとパイプで、回答保持後の応答先切断（通知引き継ぎ中・完了確認中）、表示権失効、デーモン消失を確認。いずれも回答は返らず、弱参照は失効し、観測した表示権の通信にダミー値はなかった。この試験で確認したのは所有権の解放まで。
+
+描画を含む再検証は次を順に実行する。
+
+```sh
+cargo test -j1 -p keyveil-credentials --test secret_memory
+cargo test -j1 -p keyveil-credentials --lib display::lease::
+cargo test -j1 -p keyveil-overlay --features rune-ui --test secret_memory
+```
+
+## パネル描画と連続要求
+
+Rune 6e57ad7 で [パネルの view を通す試験](../../../crates/overlay/tests/secret_memory.rs)を実行した。主入力と再入力を別々に追跡すると、各 TextEdit の複製は最初の `Runtime::frame` が戻った時点ではまだ解放されていなかった。Close、Escape、折りたたみ、非表示の各操作後、次のフレームが戻るまでに解放され、返却直前に観測した文字列部分は全てゼロだった。ほかの複製と外部ライブラリの保持領域は観測していない。
+
+開発シェルで以下を実行する。専用の Sway、D-Bus、模擬 logind と開発版 keyveild を使う。
+
+```sh
+cargo build -j1 -p keyveil-credentials --bin keyveil-pinentry -p keyveil-daemon --bin keyveild
+cargo build -j1 --manifest-path poc/Cargo.toml -p keyveil-poc-overlay --bin wayland
+nix shell nixpkgs#sway nixpkgs#libxkbcommon -c poc/target/debug/wayland target/debug/keyveil-pinentry --pinentry target/debug/keyveild
+```
+
+[再入力欄で文字が入らない問題](https://github.com/T4ko0522/keyveil/issues/62)を仮想キーボードで再現。修正後は不一致に続いてキーボードだけで入力し直し、確認状態、データ、成功の順に受信した。同一プロセスで次の入力中に模擬ロックすると取消だけが返り、RESET 後の入力は新しい値だけだった。
+
+## microvm.nix での連続要求
+
+x86_64 Linux と KVM を使う。リポジトリのルートで `nix develop` に入り、[ゲスト定義](../../../poc/agent/vm/default.nix)に渡すバイナリをビルドしてから[試験](../../../poc/agent/tests/microvm.rs)を実行する。
+
+```sh
+cargo build --locked -j1 -p keyveil-cli --bin keyveil -p keyveil-daemon --bin keyveild \
+  -p keyveil-credentials --bin keyveil-pinentry --bin keyveil-ssh-askpass \
+  --bin keyveil-git-askpass --bin keyveil-sudo-askpass --bin keyveil-polkit-agent \
+  --bin keyveil-systemd-agent -p keyveil-plugin-age --bin keyveil-plugin-age \
+  -p keyveil-plugin-pkcs11 --bin keyveil-plugin-pkcs11
+cargo test --locked -j1 --manifest-path poc/Cargo.toml -p keyveil-agent-poc \
+  --test microvm secret_inputs_are_isolated_across_requests -- --ignored --nocapture
+```
+
+ゲスト内の Sway に仮想キーボードを接続し、入力前後で欄内の明るい画素数が増えたことを確認してから送信、Escape、logind の Lock 通知、応答先の切断を試す。各操作に続けて別の要求を送る。外部ネットワーク、ホストとの共有ディレクトリ、実トークンは使わない。age ・ PKCS#11 ・ PIV の呼び出し元には試験用の Rust プログラムを使う。
+
+2026-12-25 に最終版の VM を 2 回起動し、いずれも 9 経路で計 76 要求と journal の検査が完了した。
+
+- Pinentry、SSH ・ Git ・ sudo AskPass、age、PKCS#11、PIV、systemd ユーザー問い合わせは各 8 要求。送信時は入力した値だけが返り、取消・ロック・切断後の次の応答に前の値は混ざらなかった。Pinentry は応答先の切断まで同じ Assuan 接続を使用した。systemd では、要求の期限 90 秒に対して子の回収まで 45 秒未満で完了し、同じ監視プロセスで次の問い合わせに応答した。
+- Polkit は同じエージェントで 12 要求。正答を入力して送信、取消、ロック、`pkexec` 終了を試した。各操作の直後に別の誤答が拒否され、続く正答で再認証できた。正答を送信した場合だけ `id -u` が root を示し、毎回、会話用の子が回収された。
+
+入力中のヘルパーと systemd ・ Polkit の親子で core の両上限が 0 になり、同じ UID からの `/proc/PID/exe` 参照が拒否された。診断出力、ゲストの journal、シリアル出力にダミー値はなかった。ロックは logind の通知を使い、ロック画面自体は検証していない。

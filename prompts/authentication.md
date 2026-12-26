@@ -14,7 +14,7 @@ AI Sudo を使う場合は、[追加の前提](../docs/phase-7-compatibility/com
 
 GnuPG、gpg-agent、現在の環境で使える Pinentry を用意してください。`gpgconf --launch gpg-agent` で起動を確認し、`gpgconf --list-dirs homedir` が示す場所で既存の [Pinentry 指定](https://www.gnupg.org/documentation/manuals/gnupg/Agent-Options.html)を確認してください。未指定なら既定のプログラムが使えるか確認してください。
 
-Git 署名には Git も必要です。対象リポジトリで `git config --show-origin --get` に続けて `gpg.format`、`gpg.openpgp.program`、`gpg.program`、`user.signingkey` を個別に調べてください。OpenPGP を使う場合は `gpg --list-secret-keys` で署名可能な鍵の有無を確認してください。SSH 署名を OpenPGP に切り替えたり、自動署名を有効にしたりしないでください。
+Git 署名には Git も必要です。対象リポジトリで `git config --show-origin --get` に続けて `gpg.format`、`gpg.openpgp.program`、`gpg.program`、`gpg.ssh.program`、`user.signingkey` を個別に調べてください。OpenPGP を使う場合は `gpg --list-secret-keys` で署名可能な鍵の有無を確認してください。SSH 署名を OpenPGP に切り替えたり、自動署名を有効にしたりしないでください。
 
 ### Git HTTPS と SSH
 
@@ -37,6 +37,7 @@ Git 署名には Git も必要です。対象リポジトリで `git config --sh
 | [sudo -A](https://man7.org/linux/man-pages/man8/sudo.8.html) | `sudoAskpass` | `SUDO_ASKPASS` に `keyveil-sudo-askpass` |
 | GPG 入力 | `pinentry` | gpg-agent の `pinentry-program` に `keyveil-pinentry` |
 | Git OpenPGP 署名 | `gitSigning` | `gpg.openpgp.program` に `keyveil-gpg` |
+| Git SSH 署名 | `gitSigning` | `gpg.ssh.program` に `keyveil-ssh-keygen` |
 | Git HTTPS | `gitAskpass` | `GIT_ASKPASS` に `keyveil-git-askpass` |
 | SSH | `sshAskpass` | `SSH_ASKPASS` に `keyveil-ssh-askpass`、`SSH_ASKPASS_REQUIRE` に `prefer` |
 

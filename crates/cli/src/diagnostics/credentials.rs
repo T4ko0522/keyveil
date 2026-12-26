@@ -27,7 +27,7 @@ fn git_settings() -> Option<Vec<u8>> {
             "--null",
             "--show-scope",
             "--get-regexp",
-            r"^(gpg\.(format|program|openpgp\.program)|core\.askpass)$",
+            r"^(gpg\.(format|program|openpgp\.program|ssh\.program)|core\.askpass)$",
         ])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -67,10 +67,10 @@ pub(super) fn git() -> Git {
         return unknown;
     };
     // Git accepts both program names for OpenPGP. The last assignment wins.
-    let mut openpgp = true;
+    let mut format = b"openpgp".as_slice();
     let mut format_scope = "unset";
-    let mut program_scope = "unset";
-    let mut path = None;
+    let mut openpgp = (None, "unset");
+    let mut ssh = (None, "unset");
     let mut core_askpass = None;
     let mut fields = bytes.split(|&b| b == 0).filter(|s| !s.is_empty());
     while let Some(origin) = fields.next() {
@@ -91,28 +91,30 @@ pub(super) fn git() -> Git {
         let value = &item[i + 1..];
         match &item[..i] {
             b"gpg.format" => {
-                openpgp = value == b"openpgp";
+                format = value;
                 format_scope = scope;
             }
             b"gpg.program" | b"gpg.openpgp.program" => {
-                program_scope = scope;
-                path = Some(PathBuf::from(OsStr::from_bytes(value)));
+                openpgp = (Some(PathBuf::from(OsStr::from_bytes(value))), scope);
+            }
+            b"gpg.ssh.program" => {
+                ssh = (Some(PathBuf::from(OsStr::from_bytes(value))), scope);
             }
             b"core.askpass" => core_askpass = Some(PathBuf::from(OsStr::from_bytes(value))),
             _ => return unknown,
         }
     }
-    let signing = if openpgp {
-        handler(path, "keyveil-gpg")
-    } else {
-        "other"
+    let (signing, scope) = match format {
+        b"openpgp" => (handler(openpgp.0, "keyveil-gpg"), openpgp.1),
+        b"ssh" => (handler(ssh.0, "keyveil-ssh-keygen"), ssh.1),
+        _ => ("other", format_scope),
     };
     let prompt = explicit
         .or(core_askpass)
         .or_else(|| env::var_os("SSH_ASKPASS").map(PathBuf::from));
     Git {
         signing,
-        scope: if openpgp { program_scope } else { format_scope },
+        scope,
         askpass: prompt.map_or("unset", askpass),
     }
 }

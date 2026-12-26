@@ -79,7 +79,7 @@ cargo install --locked --path crates/credentials --bins
 
 `keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
 
-`git.signing.scope` は有効な OpenPGP プログラムの設定元を示す。例えば `local` はリポジトリ、`global` はユーザー設定。別の署名形式が選ばれていれば、その形式の設定元を示す。
+`git.signing.scope` は選択中の署名形式（OpenPGP または SSH）で使うプログラムの設定元を示す。例えば `local` はリポジトリ、`global` はユーザー設定。ほかの署名形式では、形式自体の設定元を示す。
 
 `keyveil doctor` はこれに常駐処理、セッション、表示環境、システムコマンド、USB、タッチ待機ファイル、sudo の PAM 構成を加える。`pam.u2f` は sudo の auth 設定と参照先にあるモジュール名、`yubico.usb` はベンダー ID の有無を示す。指定したフォントを読めない場合や空の場合は `fonts` が `unavailable` になる。それ以外で未指定のフォントがあれば `system` とし、代替フォントの有無までは判定しない。登録情報を読まず、認証を試行しない。
 

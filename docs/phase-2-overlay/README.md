@@ -1,6 +1,10 @@
 # Phase 2　Rune UI
 
+[#50](https://github.com/T4ko0522/keyveil/issues/50) の[影の描画負荷](../poc/p13-performance/implementation.md#パネルの影の描画負荷)を軽減。360 Hz の標準幅で開閉中の CPU 使用率が下がり、初回提示と提示間隔を維持した。描画・開閉の試験 15 件が成功した。
+
 専用 D-Bus の Fcitx5 5.1.23 で入力コンテキストを作り、`keyboard-us` と Mozc に切り替えた。各状態で本体の入力方式取得テスト 1 件が成功。実アプリによる変換と秘密入力への配送は未検証。
+
+[#50](https://github.com/T4ko0522/keyveil/issues/50) の[描画比較](../poc/p13-performance/implementation.md#幅と倍率による描画時間の比較)を基に、1 スレッドで描く範囲を 1240 × 328 px まで広げた。360 Hz 実機の最大幅で開閉時の CPU 使用率が下がった。高倍率の実機は未計測。
 
 青いチェックの文言を「完了」「Completed」に統一した。入力送信・カード操作・タッチ確認・待機終了の表示と状態遷移を含む対象テスト 53 件が通過した。
 

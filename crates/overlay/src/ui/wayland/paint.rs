@@ -5,20 +5,26 @@ use rune_host::{
         cpu_frames::{Put, wayland::Frames},
         wayland::presentation::SurfacePresentation,
     },
-    render::cpu_boot::{CpuPainter, Scene, Target},
+    render::cpu_boot::{CpuPainter, Painted, Scene, Target},
+    runtime::RuntimeCore,
 };
 use rune_window::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+
+#[cfg(test)]
+mod timing;
 
 pub(super) struct Paint {
     frames: Frames,
     painter: CpuPainter,
     regions: Vec<[f32; 4]>,
+    #[cfg(test)]
+    feedback: Option<timing::Feedback>,
 }
 
 fn paint_threads((width, height): (u32, u32)) -> usize {
-    // On a standard panel the cost of waking workers outweighs the parallelism.
-    let (w, h) = crate::ui::OVERLAY_SIZE;
-    if width <= w as u32 && height <= h as u32 {
+    // At normal height even the widest supported panel costs less CPU on one
+    // thread. Larger buffers benefit from parallel rasterization at 360 Hz.
+    if width <= 1240 && height <= crate::ui::OVERLAY_SIZE.1 as u32 {
         1
     } else {
         4
@@ -26,9 +32,12 @@ fn paint_threads((width, height): (u32, u32)) -> usize {
 }
 
 fn damage(kept: bool, rects: &[[u32; 4]]) -> Put<'_> {
-    // Empty damage skips the Wayland commit, including any presentation request.
-    if !kept || rects.is_empty() {
+    if !kept {
         Put::All
+    } else if rects.is_empty() {
+        // Empty damage skips the commit, including any presentation request.
+        // Retained pixels are identical, so only mark a single pixel for refresh.
+        Put::Rects(&[[0, 0, 1, 1]])
     } else {
         Put::Rects(rects)
     }
@@ -44,6 +53,31 @@ fn visible_region(rect: [f32; 4], (w, h): (f32, f32)) -> Option<[f32; 4]> {
     let (left, top) = (left.max(0.), top.max(0.));
     let (right, bottom) = (right.min(w), bottom.min(h));
     (left < right && top < bottom).then_some([left, top, right, bottom])
+}
+
+fn paint_frame(
+    painter: &mut CpuPainter,
+    rt: &mut RuntimeCore,
+    size: (u32, u32),
+    mut target: Target<'_>,
+) -> Result<Painted, String> {
+    painter.fill_masks(&mut rt.text.atlas);
+    let mut scene = Scene::new(&rt.instances, &rt.text.atlas, &rt.images, size, [0.0; 4])
+        .lcd(false)
+        .srgb_blend(rt.srgb_blend())
+        .fade_stops(rt.fade_stops())
+        .backdrop_filters(rt.backdrop_filters())
+        .native_surfaces(!rt.surfaces.is_empty())
+        .compositor(false)
+        .font_smoothing(rt.font_smoothing());
+    if !rt.spatial_nodes().is_empty() {
+        scene = scene.spatial_nodes(rt.spatial_nodes());
+    }
+    let painted = painter
+        .paint(&scene, &mut target)
+        .map_err(|why| format!("CPU overlay cannot render: {why:?}"))?;
+    painter.sync_resident_caches(&mut rt.text.atlas.resident_caches);
+    Ok(painted)
 }
 
 impl Paint {
@@ -68,6 +102,8 @@ impl Paint {
             frames,
             painter: CpuPainter::new(paint_threads(size)),
             regions: Vec::new(),
+            #[cfg(test)]
+            feedback: timing::Feedback::attach(layer.raw_handles()),
         })
     }
 
@@ -91,26 +127,13 @@ impl Paint {
             self.painter.forget();
         }
         let rt = app.rt_mut();
-        self.painter.fill_masks(&mut rt.text.atlas);
-        let mut scene = Scene::new(&rt.instances, &rt.text.atlas, &rt.images, size, [0.0; 4])
-            .lcd(false)
-            .srgb_blend(rt.srgb_blend())
-            .fade_stops(rt.fade_stops())
-            .backdrop_filters(rt.backdrop_filters())
-            .native_surfaces(!rt.surfaces.is_empty())
-            .compositor(false)
-            .font_smoothing(rt.font_smoothing());
-        if !rt.spatial_nodes().is_empty() {
-            scene = scene.spatial_nodes(rt.spatial_nodes());
-        }
-        let mut target = Target::with_stride(canvas.bytes, size.0, size.1, canvas.stride);
-        let painted = self
-            .painter
-            .paint(&scene, &mut target)
-            .map_err(|why| format!("CPU overlay cannot render: {why:?}"))?;
+        let target = Target::with_stride(canvas.bytes, size.0, size.1, canvas.stride);
+        let painted = paint_frame(&mut self.painter, rt, size, target)?;
         let put = damage(canvas.kept, &painted.rects);
-        self.painter
-            .sync_resident_caches(&mut rt.text.atlas.resident_caches);
+        #[cfg(test)]
+        if let Some(feedback) = &mut self.feedback {
+            feedback.sample(canvas.kept && painted.rects.is_empty());
+        }
         // Publish hit regions only after painting succeeds and just before
         // committing the corresponding pixels.
         self.regions.clear();
@@ -176,8 +199,12 @@ mod tests {
     use super::{damage, paint_threads, visible_region};
 
     #[test]
-    fn standard_panel_does_not_wake_workers_but_hidpi_keeps_parallel_painting() {
+    fn wide_panels_at_normal_scale_do_not_wake_workers_but_hidpi_keeps_parallel_painting() {
         assert_eq!(paint_threads((644, 328)), 1);
+        assert_eq!(paint_threads((840, 328)), 1);
+        assert_eq!(paint_threads((1240, 328)), 1);
+        assert!(paint_threads((1241, 328)) > 1);
+        assert!(paint_threads((644, 329)) > 1);
         assert!(paint_threads((1288, 656)) > 1);
     }
 
@@ -191,6 +218,11 @@ mod tests {
         assert_eq!(damage(false, &changed).present_rects(), None);
         // Even identical pixels may carry a new presentation request.
         assert!(!damage(true, &[]).is_empty());
+        assert_eq!(
+            damage(true, &[]).present_rects(),
+            Some([[0, 0, 1, 1]].as_slice())
+        );
+        assert_eq!(damage(false, &[]).present_rects(), None);
     }
 
     #[test]

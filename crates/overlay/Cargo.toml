@@ -20,6 +20,9 @@ rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94
 keyveil-core = { path = "../core" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", optional = true, default-features = false, features = ["full-runtime", "text-full", "embedded-fonts", "cpu-boot", "headless", "devtools", "keys-overlay", "text-edit", "svg", "layer-effects"] }
 
+[dev-dependencies]
+rustix = { version = "1", features = ["time"] }
+
 [[bin]]
 name = "keyveil-preview"
 path = "src/bin/preview.rs"

@@ -577,8 +577,8 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         })
         .corners([0., 0., s.theme.radius, s.theme.radius])
         .shadow(
-            5.,
-            8.,
+            3.,
+            4.,
             Color {
                 r: 0.,
                 g: 0.,

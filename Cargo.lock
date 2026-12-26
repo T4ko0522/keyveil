@@ -504,6 +504,7 @@ dependencies = [
  "rune-host",
  "rune-kit-core",
  "rune-window",
+ "rustix",
  "zbus",
 ]
 

@@ -73,3 +73,11 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | OTP | [Yubico OTP](https://developers.yubico.com/OTP/OTPs_Explained.html) など方式を特定してから評価する。Keyveil に OTP の生成・検証・専用要求経路はない。既存入力欄に渡す場合も、要求元が OTP を求めることと取消・期限の扱いを確認する |
 
 実機の追加なしで進められる次の段階は、選んだアプリの模擬要求による入力契約の確認。機種への対応を確認するには、対象機器・認証元を明記した実測が必要。
+
+## 実行前フックの配布と登録
+
+[#92](https://github.com/T4ko0522/keyveil/issues/92) の再検証では、現行 CLI を収めた最小 AppImage を FUSE と外部通信のない環境で使った。Claude Code と Codex は登録したコマンドから、OpenCode 2.6.7 と Pi 1.10.0 は実ハーネスから直接の昇格要求を拒否した。後者は通常操作と解除後の実行も確認した。
+
+Pi では一時 HOME に Home Manager の 2 世代を順に適用した。`home.file.".pi/agent/extensions/keyveil-pre-tool-use.js".text` に拡張を指定し、実行先は隔離環境に配置した CLI とした。専用のモジュール設定は使っていない。
+
+登録前と解除後は疑似 sudo が実行され、登録中だけ拒否された。登録中も通常操作は成功し、CLI からの登録・解除は終了コード 1 で管理対象のリンクを保持した。宣言を外した後も他の管理対象の拡張と利用者の拡張が残った。

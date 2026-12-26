@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+[実行前フック](compatibility.md#実行前フックの配布と登録)を FUSE なしの最小 AppImage と Home Manager で検証した。
+
 [age のパネル切替 #57](https://github.com/T4ko0522/keyveil/issues/57) を修正。隔離 Sway でダミー PIN の送信後、同じ表示権のまま「処理中」、タッチ案内、青いチェックへ進むことを確認した。PKCS#11 でも模擬のカード操作で完了表示と自動終了を確認し、完了通知のない切断ではチェックが出なかった。両プラグインのビルドと配布版 PIV ・ PKCS#11 の模擬試験 7 件が通過。変更後の実カード操作は未確認。
 
 外部ツール 3 件の入力経路を照合し、[ローカルパッチを維持する](../adr/0003-upstream-plugin-integration.md)と決めた。

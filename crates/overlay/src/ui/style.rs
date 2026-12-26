@@ -7,7 +7,7 @@ pub(super) fn accent(s: &OverlayState) -> Color {
         Scene::Acknowledged => 0x0a84ff,
         Scene::Touch if s.touch == Touch::Unknown => 0xff9f0a,
         Scene::Touch => 0x64d2ff,
-        Scene::Secret | Scene::Confirm | Scene::Agent => 0xbf5af2,
+        Scene::Information | Scene::Secret | Scene::Confirm | Scene::Agent => 0xbf5af2,
         Scene::Countdown | Scene::Unknown => 0xff9f0a,
         Scene::Running => 0x409cff,
         Scene::Success => 0x32d74b,
@@ -188,7 +188,9 @@ pub(super) fn status_icon(s: &OverlayState, color: Color, animate: bool) -> El {
         Scene::Error => (&ERROR, color),
         Scene::Unknown => (&UNKNOWN, color),
         Scene::Countdown | Scene::Running => (&CLOCK, color),
-        Scene::Secret | Scene::Confirm | Scene::Agent => (&LOCK, Color::srgb(BRASS)),
+        Scene::Information | Scene::Secret | Scene::Confirm | Scene::Agent => {
+            (&LOCK, Color::srgb(BRASS))
+        }
         Scene::Touch => (&FINGERPRINT, color),
     };
     if s.scene != Scene::Touch {

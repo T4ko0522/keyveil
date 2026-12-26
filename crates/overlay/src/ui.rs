@@ -864,7 +864,8 @@ pub fn launch(
     let placement = placement::Placement::prepare(policy, &mut state);
     let output = placement.policy.output.clone();
     let hidden = state.hidden;
-    let secret = state.scene == Scene::Secret;
+    let secret = state.scene == Scene::Secret
+        || (state.await_delivery && matches!(state.scene, Scene::Information | Scene::Error));
     state.hyprland_secret = secret
         && keyveil_core::monitors::configured_compositor().is_ok_and(|name| name == "hyprland");
     let (_stop, stopped) = std::sync::mpsc::channel();
@@ -939,6 +940,25 @@ pub fn fonts() -> Result<&'static [&'static [u8]], String> {
     }
     Ok(fonts.leak())
 }
+#[test]
+fn notices_must_be_visible_before_acknowledgement() {
+    let mut state = OverlayState::new(Scene::Information);
+    state.theme.animation = false;
+    assert!(!notice_visible(&state));
+    state.mapped = true;
+    assert!(notice_visible(&state));
+    state.hidden = true;
+    assert!(!notice_visible(&state));
+}
+
+pub fn notice_visible(s: &OverlayState) -> bool {
+    matches!(s.scene, Scene::Information | Scene::Error)
+        && s.mapped
+        && !s.closed
+        && !s.held()
+        && (!s.theme.animation || s.last_tick >= ENTER)
+}
+
 pub fn input_ready(s: &OverlayState) -> bool {
     matches!(s.scene, Scene::Secret | Scene::Confirm)
         && s.mapped
@@ -1025,6 +1045,28 @@ pub fn poll(s: &mut OverlayState, now: f64, tx: &mut rune::Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_input_requires_a_revealed_interactive_panel() {
+        for scene in [Scene::Secret, Scene::Confirm, Scene::Information] {
+            let mut state = OverlayState::new(scene);
+            state.theme.animation = true;
+            state.on_demand_keys = true;
+            state.mapped = true;
+            state.tick(ENTER - 0.001);
+            assert!(!input_ready(&state));
+            state.mapped = false;
+            state.tick(ENTER);
+            assert!(!input_ready(&state));
+            state.mapped = true;
+            assert_eq!(input_ready(&state), scene != Scene::Information);
+            state.on_demand_keys = false;
+            assert!(!input_ready(&state));
+            state.on_demand_keys = true;
+            state.hidden = true;
+            assert!(!input_ready(&state));
+        }
+    }
 
     #[test]
     fn command_requires_complete_reveal_and_expanded_content() {

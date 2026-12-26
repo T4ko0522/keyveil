@@ -11,6 +11,7 @@ pub enum Scene {
     Touch,
     Agent,
     Secret,
+    Information,
     Confirm,
     Countdown,
     Running,
@@ -225,7 +226,9 @@ impl OverlayState {
     pub fn cancel_credential(&mut self) {
         let credential = matches!(self.scene, Scene::Secret | Scene::Confirm) && !self.closed;
         self.event(Event::Close);
-        if credential && self.report_password_cancellation {
+        if self.scene == Scene::Information && !self.await_delivery {
+            self.answer = Some(CredentialAnswer::Confirmed);
+        } else if credential && self.report_password_cancellation {
             self.answer = Some(CredentialAnswer::Cancelled);
         }
     }
@@ -568,6 +571,8 @@ impl OverlayState {
             (Scene::Agent, false) => "Unknown agent · Unknown model",
             (Scene::Secret, true) => "秘密入力のプレビュー",
             (Scene::Secret, false) => "Secret input preview",
+            (Scene::Information, true) => "案内",
+            (Scene::Information, false) => "Information",
             (Scene::Confirm, true) => "確認のプレビュー",
             (Scene::Confirm, false) => "Confirmation preview",
             (Scene::Countdown, true) => "実行まで",

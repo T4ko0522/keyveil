@@ -118,6 +118,10 @@ impl Panel {
         target: DisplayTarget,
     ) -> Self {
         let mut normal = overlay_spec(state.scene, &state.theme);
+        // A Polkit notice can turn into an input on this same surface.
+        if state.await_delivery && matches!(state.scene, Scene::Information | Scene::Error) {
+            normal.options.keys = KeyPolicy::OnDemand;
+        }
         normal.options.display = target.clone();
         let mut exclusive = overlay_spec(state.scene, &state.theme);
         exclusive.options.display = target;

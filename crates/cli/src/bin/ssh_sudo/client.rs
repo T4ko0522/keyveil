@@ -189,49 +189,27 @@ impl Drop for Connection {
     }
 }
 
-fn poll(client: &mut Client, id: &str, panel: &ui::Panel) -> io::Result<()> {
-    match client.send(&Command::Poll)? {
-        Event::Granted { id: own } if own == id => Ok(()),
-        Event::Focus { id: own } if own == id => {
-            ui::focus(panel);
-            Ok(())
-        }
-        _ => Err(io::ErrorKind::PermissionDenied.into()),
-    }
+type Snapshot = (bool, bool, u64, Option<keyveil_overlay::LaunchPermit>);
+
+trait MonitorUi {
+    fn snapshot(
+        &self,
+        reply: mpsc::Sender<Snapshot>,
+        presented: mpsc::Sender<u64>,
+        shown: Option<u64>,
+    );
+    fn focus(&self);
+    fn running(&self);
 }
 
-fn commit_approval(
-    shown: Option<u64>,
-    generation: u64,
-    held: bool,
-    permit: &keyveil_overlay::LaunchPermit,
-) -> bool {
-    !held && shown == Some(generation) && permit.commit()
-}
-
-fn monitor(
-    panel: &ui::Panel,
-    client: &mut Client,
-    id: &str,
-    link: &mut Connection,
-    request: &Request,
-    end: Instant,
-    shutdown: mpsc::Receiver<()>,
-) -> io::Result<ResultCode> {
-    let (tx, frames) = mpsc::channel();
-    let mut shown = None;
-    while Instant::now() < end && matches!(shutdown.try_recv(), Err(mpsc::TryRecvError::Empty)) {
-        if link.ready()? {
-            return if link.sent {
-                link.result()
-            } else {
-                Ok(ResultCode::Denied)
-            };
-        }
-        poll(client, id, panel)?;
-        let (reply, rx) = mpsc::channel();
-        let presented = tx.clone();
-        panel.update_if(move |s, context| {
+impl MonitorUi for ui::Panel {
+    fn snapshot(
+        &self,
+        reply: mpsc::Sender<Snapshot>,
+        presented: mpsc::Sender<u64>,
+        shown: Option<u64>,
+    ) {
+        self.update_if(move |s, context| {
             let generation = s.presentation_generation();
             let observe = shown != Some(generation) && ui::input_ready(s);
             if observe {
@@ -255,9 +233,80 @@ fn monitor(
             ));
             observe
         });
-        let (closed, held, generation, permit) = match rx.recv_timeout(Duration::from_secs(3)) {
-            Ok(snapshot) => snapshot,
-            Err(_) => break,
+    }
+
+    fn focus(&self) {
+        ui::focus(self);
+    }
+
+    fn running(&self) {
+        self.update(|s, _| {
+            s.heading = Some(
+                if s.japanese {
+                    "SSH · 実行中"
+                } else {
+                    "SSH · Running"
+                }
+                .into(),
+            )
+        });
+    }
+}
+
+fn poll(client: &mut Client, id: &str, panel: &impl MonitorUi) -> io::Result<()> {
+    match client.send(&Command::Poll)? {
+        Event::Granted { id: own } if own == id => Ok(()),
+        Event::Focus { id: own } if own == id => {
+            panel.focus();
+            Ok(())
+        }
+        _ => Err(io::ErrorKind::PermissionDenied.into()),
+    }
+}
+
+fn commit_approval(
+    shown: Option<u64>,
+    generation: u64,
+    held: bool,
+    permit: &keyveil_overlay::LaunchPermit,
+) -> bool {
+    !held && shown == Some(generation) && permit.commit()
+}
+
+fn monitor(
+    panel: &impl MonitorUi,
+    client: &mut Client,
+    id: &str,
+    link: &mut Connection,
+    request: &Request,
+    end: Instant,
+    shutdown: mpsc::Receiver<()>,
+) -> io::Result<ResultCode> {
+    let (tx, frames) = mpsc::channel();
+    let mut shown = None;
+    let mut pending_snapshot = None;
+    while Instant::now() < end && matches!(shutdown.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+        if link.ready()? {
+            return if link.sent {
+                link.result()
+            } else {
+                Ok(ResultCode::Denied)
+            };
+        }
+        poll(client, id, panel)?;
+        // Keep one UI request in flight while servicing the lease and SSH result.
+        let reply = pending_snapshot.get_or_insert_with(|| {
+            let (reply, rx) = mpsc::channel();
+            panel.snapshot(reply, tx.clone(), shown);
+            rx
+        });
+        let (closed, held, generation, permit) = match reply.recv_timeout(TICK) {
+            Ok(snapshot) => {
+                pending_snapshot = None;
+                snapshot
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         if closed {
             break;
@@ -278,16 +327,7 @@ fn monitor(
                 }
                 link.sent = true;
                 link.write(&approve)?;
-                panel.update(|s, _| {
-                    s.heading = Some(
-                        if s.japanese {
-                            "SSH · 実行中"
-                        } else {
-                            "SSH · Running"
-                        }
-                        .into(),
-                    )
-                });
+                panel.running();
             }
         }
         thread::sleep(TICK);
@@ -298,6 +338,9 @@ fn monitor(
         ResultCode::Denied
     })
 }
+#[cfg(test)]
+#[path = "client/monitoring_tests.rs"]
+mod monitoring_tests;
 
 pub fn run(request: Request) -> io::Result<ResultCode> {
     let mut config = Config::load()?;
@@ -359,7 +402,7 @@ fn show(
         .as_millis() as u64;
     let mut cmd = Command::Request {
         id: id.clone(),
-        kind: Kind::Interaction,
+        kind: Kind::SshSudo,
         deadline_ms,
     };
     loop {

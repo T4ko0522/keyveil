@@ -14,6 +14,7 @@ pub(super) fn payload(case: &str, args: &[String]) -> ExitCode {
             | "approved"
             | "exit-code"
             | "cancelled"
+            | "disconnected"
             | "auth-denied-before"
             | "auth-fresh"
             | "auth-fresh-again"
@@ -27,15 +28,45 @@ pub(super) fn payload(case: &str, args: &[String]) -> ExitCode {
         b"root\n",
     )
     .unwrap();
-    if case == "cancelled" {
+    if matches!(case, "cancelled" | "disconnected") {
+        let pid = std::process::id();
+        fs::write(format!("{OBSERVE}/{case}.pid"), pid.to_string()).unwrap();
         thread::sleep(Duration::from_secs(15));
-        fs::write(
-            Path::new(OBSERVE).join("product-cancelled-finished"),
-            b"finished",
-        )
-        .unwrap();
+        fs::write(format!("{OBSERVE}/{case}.finished"), b"finished").unwrap();
     }
     ExitCode::from(if case == "exit-code" { 7 } else { 0 })
+}
+
+// Observe the guest process independently of the SSH client's exit status.
+fn running(pid: u32) -> bool {
+    match fs::read_to_string(format!("/proc/{pid}/status")) {
+        Ok(status) => {
+            let state = status
+                .lines()
+                .find_map(|s| s.strip_prefix("State:"))
+                .unwrap();
+            !matches!(state.split_whitespace().next().unwrap(), "Z" | "X" | "x")
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => panic!("cannot inspect guest payload: {e}"),
+    }
+}
+
+fn disconnect_ssh(client: &Process) {
+    let pid = client.0.id();
+    let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap();
+    let ssh: u32 = children.trim().parse().expect("expected one SSH child");
+    assert_eq!(
+        fs::read_to_string(format!("/proc/{ssh}/comm")).unwrap(),
+        "ssh\n"
+    );
+    assert!(
+        Command::new(format!("{SW}/kill"))
+            .args(["-KILL", "--", &ssh.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 pub(super) fn run() {
@@ -44,24 +75,44 @@ pub(super) fn run() {
         ("approved", true, Some(0)),
         ("exit-code", true, Some(7)),
         ("cancelled", true, Some(125)),
+        ("disconnected", true, Some(125)),
     ] {
         let mut child = start(case);
         click(&mut child, allow, false);
-        if case == "cancelled" {
+        if matches!(case, "cancelled" | "disconnected") {
+            let mut pid = None;
             wait_for("remote start", || {
-                Path::new(OBSERVE).join("product-cancelled").exists()
+                pid = fs::read_to_string(format!("{OBSERVE}/{case}.pid"))
+                    .ok()
+                    .and_then(|s| s.parse::<u32>().ok());
+                pid.is_some()
             });
+            let pid = pid.unwrap();
+            assert!(running(pid));
+            if case == "cancelled" {
+                click(&mut child, false, true);
+            } else {
+                disconnect_ssh(&child);
+            }
+            wait_for("remote stop", || !running(pid));
             assert!(
                 !Path::new(OBSERVE)
-                    .join("product-cancelled-finished")
-                    .exists()
+                    .join(format!("{case}.finished"))
+                    .try_exists()
+                    .unwrap()
             );
-            thread::sleep(Duration::from_secs(1));
-            click(&mut child, false, true);
+            println!("KEYVEIL_PRODUCT {case}-stopped");
         }
         let result = child.wait("SSH product");
         if let Some(code) = exit {
             assert_eq!(result.code(), Some(code), "{case}");
+            if code == 125 {
+                let audit =
+                    fs::read_to_string("/home/fixture/.local/state/keyveil/audit.jsonl").unwrap();
+                let end: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+                assert_eq!(end["event"]["result"], "unknown");
+                assert_eq!(end["event"].get("exit_code"), Some(&Value::Null));
+            }
         } else {
             assert!(!result.success(), "denied request succeeded");
         }
@@ -80,7 +131,7 @@ pub(super) fn run() {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(rows.len(), 22);
+    assert_eq!(rows.len(), 24);
     for pair in rows.as_chunks::<2>().0 {
         assert_eq!(pair[0]["id"], pair[1]["id"]);
         assert_eq!(pair[0]["event"]["stage"], "received");

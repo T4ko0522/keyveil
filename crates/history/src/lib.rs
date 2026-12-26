@@ -10,6 +10,7 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::PathBuf,
+    time::{Duration, Instant},
 };
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -117,6 +118,21 @@ impl History {
         }
         Ok(())
     }
+    /// Bounds lock contention by `timeout` and observes cancellation while waiting.
+    /// An immediately available lock is acquired even if already cancelled.
+    pub fn record_interruptible(
+        &self,
+        row: Record,
+        timeout: Duration,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<()> {
+        if self.policy.enabled {
+            self.update_with_lock(row.timestamp, Some(row), |lock| {
+                lock_interruptible(lock, timeout, cancelled)
+            })?;
+        }
+        Ok(())
+    }
     pub fn read(&self, now: u64) -> io::Result<Vec<Record>> {
         if !self.dir.try_exists()? {
             return Ok(Vec::new());
@@ -124,6 +140,14 @@ impl History {
         self.update(now, None)
     }
     fn update(&self, now: u64, new: Option<Record>) -> io::Result<Vec<Record>> {
+        self.update_with_lock(now, new, File::lock)
+    }
+    fn update_with_lock(
+        &self,
+        now: u64,
+        new: Option<Record>,
+        acquire: impl FnOnce(&File) -> io::Result<()>,
+    ) -> io::Result<Vec<Record>> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -133,7 +157,7 @@ impl History {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let lock = self.open("audit.lock", true)?;
-        lock.lock()?;
+        acquire(&lock)?;
         let mut rows = Vec::new();
         match self.open("audit.jsonl", false) {
             Ok(file) => {
@@ -171,6 +195,35 @@ impl History {
     }
 }
 
+fn lock_interruptible(
+    lock: &File,
+    timeout: Duration,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<()> {
+    let started = Instant::now();
+    let try_lock = || match lock.try_lock() {
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(err)) => Err(err),
+    };
+    if try_lock()? {
+        return Ok(());
+    }
+    loop {
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        if try_lock()? {
+            return Ok(());
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(25)));
+    }
+}
+
 fn replace(
     dest: &std::path::Path,
     write: impl FnOnce(&mut File) -> io::Result<()>,
@@ -186,6 +239,166 @@ fn replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+
+    fn row(id: &str) -> Record {
+        let field = || keyveil_agent::IdentityField {
+            value: None,
+            source: keyveil_agent::Source::Unknown,
+            claim: None,
+        };
+        Record {
+            id: id.into(),
+            timestamp: 1,
+            kind: "agent-sudo".into(),
+            executable: "/test".into(),
+            identity: Identity {
+                harness: field(),
+                provider: field(),
+                model: field(),
+            },
+            use_auth_cache: false,
+            arguments: None,
+            cwd: None,
+            impact: None,
+            event: Observation::Received,
+        }
+    }
+
+    fn contended_history() -> (tempfile::TempDir, History, File) {
+        let root = tempfile::tempdir().unwrap();
+        let history = History::new(root.path().join("history"), Audit::default());
+        history.record(row("previous")).unwrap();
+        let lock = history.open("audit.lock", true).unwrap();
+        lock.lock().unwrap();
+        (root, history, lock)
+    }
+
+    #[test]
+    fn contended_record_times_out_without_replacing_history() {
+        for timeout in [Duration::ZERO, Duration::from_millis(40)] {
+            let (_root, history, lock) = contended_history();
+            let started = Instant::now();
+
+            let err = history
+                .record_interruptible(row("blocked"), timeout, || false)
+                .unwrap_err();
+
+            assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+            assert!(started.elapsed() >= timeout);
+            assert!(started.elapsed() < Duration::from_secs(1));
+            drop(lock);
+            let rows = history.read(1).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].id, "previous");
+        }
+    }
+
+    #[test]
+    fn contended_record_observes_cancellation_while_waiting() {
+        let (_root, history, lock) = contended_history();
+        let cancelled = AtomicBool::new(false);
+        let (waiting, received) = mpsc::channel();
+
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                history.record_interruptible(row("blocked"), Duration::from_secs(2), || {
+                    waiting.send(()).unwrap();
+                    cancelled.load(Ordering::Relaxed)
+                })
+            });
+            received.recv_timeout(Duration::from_secs(1)).unwrap();
+            cancelled.store(true, Ordering::Relaxed);
+            let started = Instant::now();
+            assert_eq!(
+                worker.join().unwrap().unwrap_err().kind(),
+                io::ErrorKind::Interrupted
+            );
+            assert!(started.elapsed() < Duration::from_secs(1));
+        });
+        drop(lock);
+        let rows = history.read(1).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "previous");
+    }
+
+    #[test]
+    fn contended_record_preserves_exclusion_and_saves_after_unlock() {
+        let (root, history, lock) = contended_history();
+        let before = fs::read(root.path().join("history/audit.jsonl")).unwrap();
+        let (waiting, received) = mpsc::channel();
+
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                history.record_interruptible(row("next"), Duration::from_secs(2), || {
+                    waiting.send(()).unwrap();
+                    false
+                })
+            });
+            received.recv_timeout(Duration::from_secs(1)).unwrap();
+            assert_eq!(
+                fs::read(root.path().join("history/audit.jsonl")).unwrap(),
+                before
+            );
+            drop(lock);
+            worker.join().unwrap().unwrap();
+        });
+        let rows = history.read(1).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "previous");
+        assert_eq!(rows[1].id, "next");
+    }
+
+    #[test]
+    fn uncontended_record_saves_even_when_already_cancelled_and_expired() {
+        let root = tempfile::tempdir().unwrap();
+        let history = History::new(root.path().join("history"), Audit::default());
+
+        history
+            .record_interruptible(row("finished"), Duration::ZERO, || true)
+            .unwrap();
+
+        let rows = history.read(1).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "finished");
+    }
+
+    #[test]
+    fn disabled_record_does_not_create_history() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("history");
+        let history = History::new(
+            dir.clone(),
+            Audit {
+                enabled: false,
+                ..Audit::default()
+            },
+        );
+
+        history
+            .record_interruptible(row("ignored"), Duration::ZERO, || true)
+            .unwrap();
+
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn interruptible_record_propagates_file_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("history");
+        fs::write(&dir, b"not a directory").unwrap();
+        let history = History::new(dir, Audit::default());
+
+        let err = history
+            .record_interruptible(row("failed"), Duration::from_secs(1), || false)
+            .unwrap_err();
+
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    }
+
     #[test]
     fn no_space_does_not_replace_the_previous_history() {
         let root = tempfile::tempdir().unwrap();

@@ -1,6 +1,262 @@
 use std::process::Command;
 
 #[test]
+#[ignore = "builds two minimal HM generations, then activates only inside bubblewrap"]
+fn claude_pre_tool_use_activation_preserves_existing_hooks_on_removal() {
+    use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
+    fn success(command: &mut Command) -> Vec<u8> {
+        let out = command.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    }
+    fn has_keyveil_hook(settings: &serde_json::Value) -> bool {
+        settings["hooks"]["PreToolUse"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|group| {
+                group["matcher"] == "Bash"
+                    && group["hooks"].as_array().unwrap().iter().any(|hook| {
+                        hook["type"] == "command"
+                            && hook["command"]
+                                .as_str()
+                                .is_some_and(|command| command.ends_with(" pre-tool-use claude"))
+                    })
+            })
+    }
+    if std::env::current_exe().unwrap() == Path::new("/hm-test") {
+        assert_eq!(
+            fs::read_to_string("/etc/keyveil-hm-fixture").unwrap(),
+            "isolated HM\n"
+        );
+        assert!(!Path::new("/nix/var/nix/daemon-socket/socket").exists());
+        assert_eq!(
+            fs::read_to_string("/proc/net/route")
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
+        success(
+            Command::new("nix-store")
+                .arg("--load-db")
+                .stdin(fs::File::open("/etc/metadata").unwrap()),
+        );
+        fs::create_dir_all("/home/fixture/.local/state/nix/profiles").unwrap();
+        let generations = fs::read_to_string("/etc/generations").unwrap();
+        let generations: Vec<_> = generations.lines().collect();
+        assert_eq!(generations.len(), 2);
+        for (index, generation) in generations.iter().enumerate() {
+            success(&mut Command::new(format!("{generation}/activate")));
+            let settings: serde_json::Value =
+                serde_json::from_slice(&fs::read("/home/fixture/.claude/settings.json").unwrap())
+                    .unwrap();
+            let hooks = settings["hooks"]["PreToolUse"].as_array().unwrap();
+            assert!(hooks.contains(&serde_json::json!({"matcher":"Read","hooks":[]})));
+            assert_eq!(hooks.len(), 2);
+            assert_eq!(hooks.contains(&serde_json::json!({"matcher":"Write","hooks":[{"type":"command","command":"user-declared-hook"}]})), index == 1);
+            assert_eq!(has_keyveil_hook(&settings), index == 0);
+        }
+        println!("\nKEYVEIL_HM_ACTIVATION_COMPLETE");
+        return;
+    }
+    struct Stage(std::path::PathBuf);
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let stage_path = std::env::temp_dir().join(format!(
+        "keyveil-hm-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&stage_path)
+        .unwrap();
+    let stage = Stage(stage_path);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let expression = r#"
+let
+  p = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = p.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  make = enabled: (p.inputs.home-manager.lib.homeManagerConfiguration {
+    inherit pkgs;
+    modules = [ p.homeManagerModules.default {
+      home.username = "fixture";
+      home.homeDirectory = "/home/fixture";
+      home.stateVersion = "26.05";
+      services.keyveil = {
+        enable = true;
+        claudePreToolUse = enabled;
+        package = pkgs.writeTextDir "lib/systemd/user/keyveild.service" "[Unit]\nDescription=fixture only\n";
+      };
+      programs.claude-code = {
+        enable = true;
+        package = null;
+        settings.hooks.PreToolUse = [ { matcher = "Read"; hooks = []; } ]
+          ++ pkgs.lib.optionals (!enabled) [ {
+            matcher = "Write";
+            hooks = [ { type = "command"; command = "user-declared-hook"; } ];
+          } ];
+      };
+    } ];
+  }).activationPackage;
+in [ (make true) (make false) ]
+"#;
+    let built = success(Command::new("nix").current_dir(repo).args([
+        "build",
+        "--no-link",
+        "--json",
+        "--max-jobs",
+        "1",
+        "--cores",
+        "1",
+        "--impure",
+        "--expr",
+        expression,
+    ]));
+    let outputs: serde_json::Value = serde_json::from_slice(&built).unwrap();
+    assert_eq!(outputs.as_array().unwrap().len(), 2);
+    let mut generations = [String::new(), String::new()];
+    for output in outputs.as_array().unwrap() {
+        let path = output["outputs"]["out"].as_str().unwrap();
+        let settings: serde_json::Value = serde_json::from_slice(
+            &fs::read(Path::new(path).join("home-files/.claude/settings.json")).unwrap(),
+        )
+        .unwrap();
+        let index = usize::from(!has_keyveil_hook(&settings));
+        assert!(generations[index].is_empty(), "duplicate generation state");
+        generations[index] = path.into();
+    }
+    assert!(generations.iter().all(|g| !g.is_empty()));
+    fs::write(stage.0.join("generations"), generations.join("\n")).unwrap();
+    let nix = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("nix-store"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let nix_root = fs::canonicalize(nix)
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let nix_bin = nix_root.join("bin");
+    let store = nix_bin.join("nix-store");
+    let closure = String::from_utf8(success(
+        Command::new(&store)
+            .arg("-qR")
+            .arg(&nix_root)
+            .args(&generations),
+    ))
+    .unwrap();
+    let metadata = success(Command::new(&store).arg("--dump-db").args(closure.lines()));
+    fs::write(stage.0.join("metadata"), metadata).unwrap();
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let id = |kind: &str| {
+        status
+            .lines()
+            .find(|s| s.starts_with(kind))
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+    };
+    assert_ne!(id("Uid:"), "0", "run the fixture as an unprivileged user");
+    fs::write(
+        stage.0.join("passwd"),
+        format!(
+            "fixture:x:{}:{}::/home/fixture:/bin/sh\n",
+            id("Uid:"),
+            id("Gid:")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        stage.0.join("group"),
+        format!("fixture:x:{}:\n", id("Gid:")),
+    )
+    .unwrap();
+    fs::write(
+        stage.0.join("nsswitch.conf"),
+        "passwd: files\ngroup: files\n",
+    )
+    .unwrap();
+    fs::write(stage.0.join("keyveil-hm-fixture"), "isolated HM\n").unwrap();
+    let mut isolated = Command::new("bwrap");
+    isolated.args([
+        "--unshare-all",
+        "--die-with-parent",
+        "--clearenv",
+        "--tmpfs",
+        "/nix/store",
+    ]);
+    for path in closure.lines() {
+        isolated.args(["--ro-bind", path, path]);
+    }
+    isolated
+        .arg("--ro-bind")
+        .arg(std::env::current_exe().unwrap())
+        .arg("/hm-test")
+        .arg("--ro-bind")
+        .arg(&stage.0)
+        .arg("/etc")
+        .args([
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--dir",
+            "/home/fixture",
+            "--dir",
+            "/nix/var/nix",
+            "--setenv",
+            "HOME",
+            "/home/fixture",
+            "--setenv",
+            "USER",
+            "fixture",
+            "--setenv",
+            "PATH",
+        ])
+        .arg(nix_bin)
+        .args([
+            "--setenv",
+            "NIX_REMOTE",
+            "local",
+            "--setenv",
+            "NIX_CONFIG",
+            "substituters =\nbuild-users-group =\n",
+            "--chdir",
+            "/tmp",
+            "--",
+            "/hm-test",
+            "--exact",
+            "claude_pre_tool_use_activation_preserves_existing_hooks_on_removal",
+            "--ignored",
+            "--nocapture",
+        ]);
+    let output = String::from_utf8(success(&mut isolated)).unwrap();
+    assert!(
+        output
+            .lines()
+            .any(|line| line == "KEYVEIL_HM_ACTIVATION_COMPLETE")
+    );
+    assert!(output.contains("test result: ok. 1 passed;"));
+}
+
+#[test]
 #[ignore = "evaluates the optional SSH plugin without activating it"]
 fn ssh_plugin_uses_the_selected_package_and_preserves_session_settings() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -689,4 +945,112 @@ in {
             }})
         );
     }
+}
+
+#[test]
+#[ignore = "evaluates Claude Code hook composition without activation"]
+fn claude_pre_tool_use_is_opt_in_and_composes_with_existing_hooks() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let result = Command::new("nix")
+        .current_dir(repo)
+        .args([
+            "eval",
+            "--json",
+            "--impure",
+            "--expr",
+            r#"
+let
+  project = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  hooks = enabled: let c = (project.inputs.home-manager.lib.homeManagerConfiguration {
+    inherit pkgs;
+    modules = [ project.homeManagerModules.default {
+      home.username = "test";
+      home.homeDirectory = "/tmp/test";
+      home.stateVersion = "26.05";
+      services.keyveil.enable = true;
+      services.keyveil.claudePreToolUse = enabled;
+      programs.claude-code.enable = true;
+      programs.claude-code.package = null;
+      programs.claude-code.mutableSettings = false;
+      programs.claude-code.settings.hooks.PreToolUse = [ { matcher = "Read"; hooks = []; } ];
+    } ];
+  }).config;
+  in assert builtins.hasAttr "${c.programs.claude-code.configDir}/settings.json" c.home.file;
+     c.programs.claude-code.settings.hooks.PreToolUse;
+in [ (hooks false) (hooks true) ]
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let hooks: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(hooks[0].as_array().unwrap().len(), 1);
+    assert_eq!(hooks[1].as_array().unwrap().len(), 2);
+    assert!(hooks[1].as_array().unwrap().contains(&hooks[0][0]));
+}
+
+#[test]
+#[ignore = "evaluates Claude hook safety assertions without activation"]
+fn claude_pre_tool_use_rejects_disabled_hooks_and_mutable_settings() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new("nix")
+        .current_dir(repo)
+        .args([
+            "eval",
+            "--json",
+            "--impure",
+            "--expr",
+            r#"
+let
+  project = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  hm = project.inputs.home-manager;
+  lib = import (hm + "/modules/lib/stdlib-extended.nix") pkgs.lib;
+  baseModules = import (hm + "/modules/modules.nix") { inherit pkgs lib; };
+  evaluate = options: let
+    modules = [ project.homeManagerModules.default {
+      home.username = "test";
+      home.homeDirectory = "/tmp/test";
+      home.stateVersion = "26.05";
+      services.keyveil.enable = true;
+      services.keyveil.claudePreToolUse = true;
+      programs.claude-code = { enable = true; package = null; } // options;
+    } ];
+    checked = (hm.lib.homeManagerConfiguration { inherit pkgs modules; }).config;
+    # Inspect the same HM modules before its wrapper throws on failed assertions.
+    raw = (lib.evalModules {
+      modules = modules ++ baseModules;
+      class = "homeManager";
+      specialArgs.modulesPath = toString (hm + "/modules");
+    }).config;
+  in {
+    rejected = !(builtins.tryEval (builtins.deepSeq checked.assertions true)).success;
+    failures = map (a: a.message) (builtins.filter (a: !a.assertion) raw.assertions);
+  };
+in {
+  valid = evaluate {};
+  disabled = evaluate { enable = false; };
+  mutable = evaluate { mutableSettings = true; };
+  hooksDisabled = evaluate { settings.disableAllHooks = true; };
+}
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({
+            "valid": {"rejected":false,"failures":[]},
+            "disabled": {"rejected":true,"failures":["services.keyveil.claudePreToolUse requires programs.claude-code.enable."]},
+            "mutable": {"rejected":true,"failures":["services.keyveil.claudePreToolUse requires immutable Claude Code settings so disabling it removes the hook."]},
+            "hooksDisabled": {"rejected":true,"failures":["services.keyveil.claudePreToolUse requires Claude Code hooks to remain enabled."]}
+        })
+    );
 }

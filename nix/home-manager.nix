@@ -35,6 +35,7 @@ in
     gitSigning = lib.mkEnableOption "Keyveil for Git signing";
     pinentry = lib.mkEnableOption "Keyveil Pinentry for GnuPG";
     sshAskpass = lib.mkEnableOption "Keyveil AskPass for SSH";
+    claudePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Claude Code";
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
     gitAskpass = lib.mkEnableOption "Keyveil AskPass for Git HTTPS";
     sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
@@ -79,6 +80,34 @@ in
     xdg.dataFile."keyveil/skills/keyveil-sudo/SKILL.md" = lib.mkIf cfg.installSkill {
       source = "${cfg.package}/share/keyveil/skills/keyveil-sudo/SKILL.md";
     };
+    assertions = [
+      {
+        assertion = !cfg.claudePreToolUse || config.programs.claude-code.enable;
+        message = "services.keyveil.claudePreToolUse requires programs.claude-code.enable.";
+      }
+      {
+        assertion = !cfg.claudePreToolUse || !config.programs.claude-code.mutableSettings;
+        message = "services.keyveil.claudePreToolUse requires immutable Claude Code settings so disabling it removes the hook.";
+      }
+      {
+        assertion =
+          !cfg.claudePreToolUse || !(config.programs.claude-code.settings.disableAllHooks or false);
+        message = "services.keyveil.claudePreToolUse requires Claude Code hooks to remain enabled.";
+      }
+    ];
+    programs.claude-code.settings.hooks.PreToolUse = lib.mkIf cfg.claudePreToolUse (
+      lib.mkAfter [
+        {
+          matcher = "Bash";
+          hooks = [
+            {
+              type = "command";
+              command = "${lib.getExe' cfg.package "keyveil"} pre-tool-use claude";
+            }
+          ];
+        }
+      ]
+    );
     home.packages = [
       cfg.package
     ]

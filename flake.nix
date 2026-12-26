@@ -181,6 +181,7 @@
               (lib.getBin openssh)
               spirv-tools
               # Tools called by the isolated session, unit, keyboard and OpenCode probes.
+              (lib.getBin bubblewrap)
               (lib.getBin dbus)
               (lib.getBin systemd)
               (lib.getBin libxkbcommon)

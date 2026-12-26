@@ -1,6 +1,8 @@
 //! Dedicated headless compositors only. Never inherit display or IPC sockets.
 #[path = "wayland/click.rs"]
 mod click;
+#[path = "wayland/credentials.rs"]
+mod credentials;
 #[path = "wayland/edit.rs"]
 mod edit;
 #[path = "wayland/hyprland.rs"]
@@ -157,6 +159,10 @@ fn main() {
     exit.arg("-s").arg(&ipc).arg("exit").stderr(Stdio::null());
     let _sway = Sway { launcher, exit };
     let wayland = socket(&root, "wayland-");
+    if let Some(mode @ ("--credentials" | "--pinentry")) = env::args().nth(2).as_deref() {
+        let daemon = fs::canonicalize(env::args_os().nth(3).expect("keyveild binary")).unwrap();
+        return credentials::exercise(&root, &wayland, &preview, &daemon, mode, run);
+    }
     if env::args().nth(2).as_deref() == Some("--timing") {
         let status = run(&preview)
             .env("WAYLAND_DISPLAY", &wayland)

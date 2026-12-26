@@ -8,14 +8,20 @@ struct Dialog {
     blocked: Vec<Attempts>,
     confirmations: Vec<String>,
     sent: usize,
+    messages: Vec<String>,
+    cancel_dialog: bool,
 }
 impl Ui for Dialog {
+    fn message(&mut self, prompt: Prompt) -> bool {
+        self.messages.push(prompt.description);
+        !self.cancel_dialog
+    }
     fn response_sent(&mut self) {
         self.sent += 1;
     }
     fn confirm(&mut self, prompt: Prompt) -> bool {
         self.confirmations.push(prompt.description);
-        self.confirmations.len() == 1
+        !self.cancel_dialog && self.confirmations.len() == 1
     }
     fn blocked(&mut self, prompt: Prompt) {
         self.blocked.push(prompt.attempts);
@@ -139,6 +145,26 @@ fn japanese_admin_pin_notice_does_not_block_the_last_attempt() {
         Some("残された試行回数: 1")
     );
     assert_eq!(dialog.prompts[0].attempts, Attempts::Unknown);
+}
+
+#[test]
+fn a_message_consumes_its_own_attempt_notice_even_if_cancelled() {
+    for cancel_dialog in [false, true] {
+        let mut dialog = Dialog {
+            cancel_dialog,
+            ..Default::default()
+        };
+        run(
+            &b"SETDESC Card%0A%0ARemaining attempts: 2\nMESSAGE\nGETPIN\n"[..],
+            &mut Vec::new(),
+            &mut dialog,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(dialog.messages, ["Card\n\nRemaining attempts: 2"]);
+        assert_eq!(dialog.prompts[0].pin_notice, None);
+        assert_eq!(dialog.prompts[0].description, "Card");
+    }
 }
 
 #[test]
@@ -330,4 +356,66 @@ fn escaped_bytes_are_not_split_across_data_lines() {
         out,
         format!("OK ready\nD {}\nD %25\nOK\n", "a".repeat(995)).as_bytes()
     );
+}
+
+#[test]
+fn repeat_status_precedes_data_only_once_and_message_never_prompts() {
+    let mut ui = Dialog::default();
+    ui.answers.push("second".into());
+    ui.answers.push("first".into());
+    let mut out = Vec::new();
+    run(
+        &b"SETREPEATERROR Wrong%20value\nSETREPEAT Again\nGETPIN\nGETPIN\nMESSAGE\nBYE\n"[..],
+        &mut out,
+        &mut ui,
+        || None,
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        b"OK ready\nOK\nOK\nS PIN_REPEATED\nD first\nOK\nD second\nOK\nOK\nOK\n"
+    );
+    assert_eq!(ui.prompts.len(), 2);
+    assert_eq!(ui.prompts[0].repeat.as_deref(), Some("Again"));
+    assert_eq!(ui.prompts[0].repeat_error, "Wrong value");
+    assert!(ui.prompts[1].repeat.is_none() && ui.prompts[1].repeat_error.is_empty());
+    assert_eq!(ui.messages.len(), 1);
+    assert_eq!(ui.sent, 2);
+}
+
+#[test]
+fn cancellation_and_reset_discard_repeat_and_never_claim_a_match() {
+    let mut ui = Dialog::default();
+    let mut out = Vec::new();
+    run(
+        &b"SETREPEAT Again\nGETPIN\nGETPIN\nSETREPEAT Again\nRESET\nGETPIN\n"[..],
+        &mut out,
+        &mut ui,
+        || None,
+    )
+    .unwrap();
+    assert!(!out.windows(2).any(|s| s == b"S " || s == b"D "));
+    assert!(ui.prompts[0].repeat.is_some());
+    assert!(ui.prompts[1..].iter().all(|p| p.repeat.is_none()));
+}
+
+#[test]
+fn cancelling_a_notice_or_confirmation_discards_pending_repeat_settings() {
+    for command in ["MESSAGE", "CONFIRM"] {
+        let mut ui = Dialog {
+            cancel_dialog: true,
+            answers: vec!["fresh".into()],
+            ..Default::default()
+        };
+        let input = format!("SETREPEAT Again\nSETREPEATERROR Mismatch\n{command}\nGETPIN\n");
+        let mut out = vec![];
+        run(input.as_bytes(), &mut out, &mut ui, || None).unwrap();
+        assert_eq!(
+            out,
+            b"OK ready\nOK\nOK\nERR 83886179 canceled\nD fresh\nOK\n"
+        );
+        assert_eq!(ui.prompts.len(), 1);
+        assert!(ui.prompts[0].repeat.is_none());
+        assert!(ui.prompts[0].repeat_error.is_empty());
+    }
 }

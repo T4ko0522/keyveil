@@ -52,6 +52,10 @@ impl Ui for Session {
         self.panel = Some(panel);
         pin
     }
+    fn message(&mut self, prompt: Prompt) -> bool {
+        self.reset();
+        self.ui.message(prompt)
+    }
     fn confirm(&mut self, prompt: Prompt) -> bool {
         self.reset();
         self.ui.confirm(prompt)
@@ -63,6 +67,9 @@ impl Ui for Session {
 }
 
 fn main() -> ExitCode {
+    if keyveil_credentials::memory::protect().is_err() {
+        return ExitCode::FAILURE;
+    }
     let Ok(ui) = RuneUi::load() else {
         return ExitCode::FAILURE;
     };
@@ -72,12 +79,10 @@ fn main() -> ExitCode {
         stream: None,
         panel: None,
     };
-    let result = pinentry::run(
-        io::stdin().lock(),
-        &mut io::stdout().lock(),
-        &mut session,
-        || None,
-    );
+    let Ok(mut response) = keyveil_credentials::memory::response_file() else {
+        return ExitCode::FAILURE;
+    };
+    let result = pinentry::run(io::stdin().lock(), &mut response, &mut session, || None);
     if let Some(panel) = session.panel {
         panel.wait();
     }

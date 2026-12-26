@@ -10,14 +10,33 @@ pub struct Prompt {
     pub ok: String,
     pub cancel: String,
     pub error: String,
+    pub repeat: Option<String>,
+    pub repeat_error: String,
     /// Display-only text from GnuPG. Only `attempts` can block input.
     pub pin_notice: Option<String>,
     pub attempts: Attempts,
 }
 
+impl Prompt {
+    // Keep the full text for this dialog only. A later GETPIN may target another PIN.
+    fn take_dialog(&mut self) -> Self {
+        let current = self.clone();
+        take_pin_notice(&mut self.description);
+        self.error.clear();
+        current
+    }
+
+    fn clear_repeat(&mut self) {
+        self.repeat = None;
+        self.repeat_error.clear();
+    }
+}
+
 pub trait Ui {
+    fn message(&mut self, prompt: Prompt) -> bool;
     fn confirm(&mut self, prompt: Prompt) -> bool;
     fn blocked(&mut self, prompt: Prompt);
+    /// If repeat was requested, return only a locally matched pair.
     fn input(&mut self, prompt: Prompt) -> Option<SecretString>;
     fn response_sent(&mut self) {}
 }
@@ -69,12 +88,18 @@ pub fn run<'a>(
             "SETCANCEL" => prompt.cancel = decode(arg)?,
             "SETPROMPT" => prompt.label = decode(arg)?,
             "SETERROR" => prompt.error = decode(arg)?,
+            "SETREPEAT" => prompt.repeat = Some(decode(arg)?),
+            "SETREPEATERROR" => prompt.repeat_error = decode(arg)?,
             "RESET" => prompt = Prompt::default(),
+            "MESSAGE" if arg.is_empty() => {
+                if !ui.message(prompt.take_dialog()) {
+                    prompt.clear_repeat();
+                    status = CANCELED;
+                }
+            }
             "CONFIRM" if matches!(arg, "" | "--focus=ok" | "--focus=cancel") => {
-                let current = prompt.clone();
-                take_pin_notice(&mut prompt.description);
-                prompt.error.clear();
-                if !ui.confirm(current) {
+                if !ui.confirm(prompt.take_dialog()) {
+                    prompt.clear_repeat();
                     status = CANCELED;
                 } else {
                     answered = true;
@@ -83,6 +108,8 @@ pub fn run<'a>(
             "GETPIN" if arg.is_empty() => {
                 let notice = take_pin_notice(&mut prompt.description);
                 let mut current = prompt.clone();
+                let repeated = current.repeat.is_some();
+                prompt.clear_repeat();
                 current.attempts = Attempts::resolve(counter());
                 if current.attempts == Attempts::Unknown {
                     current.pin_notice = notice;
@@ -92,6 +119,9 @@ pub fn run<'a>(
                     ui.blocked(current);
                     status = CANCELED;
                 } else if let Some(secret) = ui.input(current) {
+                    if repeated {
+                        writeln!(out, "S PIN_REPEATED")?;
+                    }
                     send(out, secret)?;
                     answered = true;
                 } else {

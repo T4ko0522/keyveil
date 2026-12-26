@@ -345,6 +345,8 @@ impl RuneUi {
         let mut details = vec![prompt.error, prompt.description];
         if scene == Scene::Secret {
             state.secret_label = prompt.label;
+            state.repeat_label = prompt.repeat;
+            state.repeat_error = prompt.repeat_error;
             state.pin_notice = prompt.pin_notice;
         } else {
             details.push(prompt.label);
@@ -738,6 +740,18 @@ fn askpass_prompt(prompt: &str) -> Prompt {
 }
 
 impl pinentry::Ui for RuneUi {
+    fn message(&mut self, prompt: Prompt) -> bool {
+        let state = self.prepare(Scene::Information, "GnuPG", prompt);
+        matches!(
+            lease::interact(
+                &self.socket,
+                Duration::from_secs(120),
+                std::io::stdout(),
+                |signals| { (self.render)(state, self.output.clone(), signals, None) }
+            ),
+            Some(CredentialAnswer::Confirmed)
+        )
+    }
     fn response_sent(&mut self) {
         RuneUi::response_sent(self);
     }

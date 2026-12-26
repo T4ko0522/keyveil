@@ -371,6 +371,7 @@ impl RuneUi {
         prompt: Prompt,
         stream: Arc<UnixStream>,
     ) -> (Option<SecretString>, SigningPanel) {
+        prefetch_pinentry();
         self.operation_input(prompt, stream, CredentialOperation::Gpg, std::io::stdout())
     }
 
@@ -742,6 +743,34 @@ fn askpass_prompt(prompt: &str) -> Prompt {
     }
 }
 
+// On a cold start, fetching the UI code one page fault at a time can stall
+// the first frame under I/O pressure. Only hint on the first actual GETPIN,
+// before requesting a display lease. Never read credentials or start a UI here.
+fn prefetch_pinentry() {
+    use rustix::fs::{Advice, fadvise};
+    use std::{fs::File, num::NonZeroU64, sync::Once};
+
+    static FIRST: Once = Once::new();
+    FIRST.call_once(|| {
+        let Ok(file) = File::open("/proc/self/exe") else {
+            return;
+        };
+        let Ok(metadata) = file.metadata() else {
+            return;
+        };
+        // Linux caps readahead per call. Bound the total even for binaries
+        // with hundreds of MiB of unmapped debug information.
+        const CHUNK: u64 = 512 * 1024;
+        let end = metadata.len().min(128 * 1024 * 1024);
+        for offset in (0..end).step_by(CHUNK as usize) {
+            let len = NonZeroU64::new(CHUNK.min(end - offset));
+            if fadvise(&file, offset, len, Advice::WillNeed).is_err() {
+                break;
+            }
+        }
+    });
+}
+
 impl pinentry::Ui for RuneUi {
     fn message(&mut self, prompt: Prompt) -> bool {
         let state = self.prepare(Scene::Information, "GnuPG", prompt);
@@ -759,6 +788,7 @@ impl pinentry::Ui for RuneUi {
         RuneUi::response_sent(self);
     }
     fn input(&mut self, prompt: Prompt) -> Option<SecretString> {
+        prefetch_pinentry();
         match self.show(Scene::Secret, "GnuPG", prompt)? {
             CredentialAnswer::Secret(value) => Some(value),
             _ => None,

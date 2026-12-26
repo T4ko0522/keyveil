@@ -38,6 +38,16 @@ fn percentile_uses_nearest_rank() {
 #[test]
 #[ignore = "requires a disposable Wayland session and an isolated keyveild"]
 fn measure_pinentry_input_ready() {
+    measure_samples(false);
+}
+
+#[test]
+#[ignore = "requires isolated Wayland, keyveild and space for a private test executable"]
+fn measure_pinentry_cold_input_ready() {
+    measure_samples(true);
+}
+
+fn measure_samples(cold: bool) {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").unwrap();
     assert_eq!(
         Some(runtime.clone()),
@@ -68,9 +78,27 @@ fn measure_pinentry_input_ready() {
         println!("\nTIMING {startup} {grant} {first} {ready}");
         return;
     }
+    let executable = std::env::current_exe().unwrap();
+    let copy = cold.then(|| {
+        let dir = tempfile::tempdir_in(&runtime).unwrap();
+        let path = dir.path().join("pinentry-sample");
+        std::fs::copy(&executable, &path).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        file.sync_all().unwrap();
+        (dir, path, file)
+    });
     let mut samples = Vec::<[u128; 4]>::new();
-    for _ in 0..21 {
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
+    for index in 0..21 {
+        let program = if let Some((_, path, file)) = &copy {
+            // Evict only the disposable copy, never a shared Cargo output.
+            if index % 2 == 1 {
+                rustix::fs::fadvise(file, 0, None, rustix::fs::Advice::DontNeed).unwrap();
+            }
+            path
+        } else {
+            &executable
+        };
+        let result = std::process::Command::new(program)
             .args([
                 "--exact",
                 "display::timing::measure_pinentry_input_ready",
@@ -82,7 +110,11 @@ fn measure_pinentry_input_ready() {
             .stderr(std::process::Stdio::inherit())
             .output()
             .unwrap();
-        assert!(result.status.success(), "sample failed: {}", result.status);
+        assert!(
+            result.status.success(),
+            "sample {index} failed: {}",
+            result.status
+        );
         let text = String::from_utf8(result.stdout).unwrap();
         let times = text
             .lines()
@@ -101,6 +133,15 @@ fn measure_pinentry_input_ready() {
         "first us [startup, grant, first frame, interactive, request total, total] {:?}",
         intervals(samples[0])
     );
+    if cold {
+        report("cold", samples.iter().skip(1).step_by(2).copied());
+        report("warm", samples.iter().skip(2).step_by(2).copied());
+    } else {
+        report("warm", samples[1..].iter().copied());
+    }
+}
+
+fn report(label: &str, samples: impl Iterator<Item = [u128; 4]> + Clone) {
     for (index, name) in [
         "startup",
         "grant",
@@ -113,8 +154,8 @@ fn measure_pinentry_input_ready() {
     .enumerate()
     {
         println!(
-            "warm {name} us p50/p95 {:?}",
-            percentiles(samples[1..].iter().map(|s| intervals(*s)[index]).collect())
+            "{label} {name} us p50/p95 {:?}",
+            percentiles(samples.clone().map(|s| intervals(s)[index]).collect())
         );
     }
 }
@@ -139,6 +180,7 @@ fn measure(
     let start = START.lock().unwrap().take()?;
     let granted = start.elapsed().as_micros();
     run_panel(view, output, move |handle, stopped| {
+        let panel = start.elapsed();
         let mut first = None;
         while start.elapsed() < Duration::from_secs(6)
             && !lease.revoked.load(Ordering::Acquire)
@@ -150,16 +192,31 @@ fn measure(
                 ctx.after_presented(move |s: &mut OverlayState, outcome, _| {
                     if matches!(outcome, ui::PresentedOutcome::Presented(Some(_))) {
                         let _ = tx.send((start.elapsed().as_micros(), ready && ui::input_ready(s)));
+                    } else {
+                        eprintln!("no timed presentation: {outcome:?}");
                     }
                 });
             });
-            let (time, ready) = rx.recv_timeout(Duration::from_secs(3)).ok()?;
+            let (time, ready) = match rx.recv_timeout(Duration::from_secs(3)) {
+                Ok(frame) => frame,
+                Err(err) => {
+                    eprintln!("presentation wait: {err:?}");
+                    break;
+                }
+            };
             let initial = *first.get_or_insert(time);
             if ready && !lease.revoked.load(Ordering::Acquire) {
                 RESULT.lock().unwrap().replace([granted, initial, time]);
                 break;
             }
             thread::sleep(Duration::from_millis(10));
+        }
+        if RESULT.lock().unwrap().is_none() {
+            eprintln!(
+                "no interactive frame: grant {granted} us, panel {panel:?}, first {first:?} us, elapsed {:?}, revoked {}",
+                start.elapsed(),
+                lease.revoked.load(Ordering::Acquire)
+            );
         }
         None
     })

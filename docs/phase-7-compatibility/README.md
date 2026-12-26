@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+[KeePassXC の GUI と連携先](compatibility.md#keepassxc-の-gui-と連携先)で、解除の中止と再試行、SSH 鍵の登録・削除・再登録、ブラウザ用プロキシの公開鍵交換と未関連付け時の拒否を確認した。
+
 [実行前フック](compatibility.md#実行前フックの配布と登録)を FUSE なしの最小 AppImage と Home Manager で検証した。
 
 [OpenVPN と実 AskPass](compatibility.md#openvpn-と実-askpass-ui) で通常要求と追加質問を検証した。追加質問の取消・ロック時は回答を送らず、次の要求で両方の入力を管理チャネルが受理した。KeePassXC CLI でも取消・ロック・再要求を確認した。

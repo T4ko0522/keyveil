@@ -69,7 +69,7 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | PKCS#11 | [pkcs11-tool 連携](../../plugin/pkcs11/README.md)でユーザーと鍵操作の PIN に対応。[機器側の認証経路](https://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/os/pkcs11-base-v2.40-os.html)は維持。実機で YKCS11 の再認証とタッチ待ちを確認する |
 | age ・ agenix | [YubiKey プラグイン](../../plugin/age/README.md) で復号時の PIN 要求とタッチ待ちに接続。実機で PIN 省略時と取消時を含む復号操作の確認が必要 |
 | VPN | [OpenVPN の management-query-passwords](https://openvpn.net/community-docs/community-articles/openvpn-2-6-manual/) は管理チャネルへ入力を要求する。Keyveil からの回答と取消には専用の接続が必要 |
-| KeePassXC | [データベースのキー認証](https://keepassxc.org/docs/KeePassXC_UserGuide#_database_settings)はアプリが扱う。Keyveil に専用連携はない。データベース解除、SSH エージェント、ブラウザ連携を分けて入力の担当とタッチ待機の接続点を確認する |
+| KeePassXC | [データベースのキー認証](https://keepassxc.org/docs/KeePassXC_UserGuide#_database_settings)はアプリが扱う。[GUI と連携先](#keepassxc-の-gui-と連携先)の試験では SSH 鍵の登録・削除とブラウザ用プロキシの応答を確認した。Keyveil との直接連携と実機のタッチ待ちは未検証 |
 | OTP | [Yubico OTP](https://developers.yubico.com/OTP/OTPs_Explained.html) など方式を特定してから評価する。Keyveil に OTP の生成・検証・専用要求経路はない。既存入力欄に渡す場合も、要求元が OTP を求めることと取消・期限の扱いを確認する |
 
 ### OpenVPN と KeePassXC の入力経路
@@ -84,7 +84,7 @@ nix develop -c nix shell nixpkgs#openvpn nixpkgs#keepassxc -c cargo test -j1 --l
 - OpenVPN 2.6.23 は管理用 Unix ソケットで通常要求と static-challenge 付きの要求を区別し、それぞれ回答と取消の計 4 条件が成功した。回答はユーザー名とパスワード、追加質問への固定のダミー回答を `SCRV1` 形式で送り、管理チャネルの受理を確認した。取消時は回答を送らず、切断後にプロセスが終了した。VPN への接続と認証は対象外。追加質問の文面だけでは OTP の方式や期限を確定できない。
 - KeePassXC CLI 2.8.0 では一時データベースを作成し、AskPass の取消で標準入力を閉じると解除に失敗した。次の起動で AskPass の回答を渡すと解除に成功した。
 
-対象 3 件が成功。画面、表示権、ロック後の回答破棄はこの試験の対象外で、製品の専用連携は追加していない。KeePassXC の GUI、SSH エージェント、ブラウザ連携も対象外。
+対象 3 件が成功。画面、表示権、ロック後の回答破棄はこの試験の対象外で、製品の専用連携は追加していない。
 
 ### KeePassXC と実 AskPass UI
 
@@ -96,7 +96,21 @@ nix develop -c nix shell nixpkgs#openvpn nixpkgs#keepassxc -c cargo test -j1 --l
 poc/target/debug/wayland target/debug/keyveil-ssh-askpass --applications target/debug/keyveild "$(command -v keepassxc-cli)"
 ```
 
-アプリケーションへの受け渡しは試験内で行う。製品の専用連携、KeePassXC GUI は対象外。
+CLI への回答の受け渡しは試験内で行う。製品に専用連携はない。
+
+### KeePassXC の GUI と連携先
+
+[KeePassXC 2.8.0 の隔離試験](../../poc/credentials/tests/keepassxc_gui.rs)では外部通信を遮断し、一時 HOME、専用 Xvfb、使い捨てのデータベースと SSH エージェントを使った。
+
+- GUI のパスワード欄は KeePassXC が管理する。入力後に Ctrl+W で閉じると未解除のままで、開き直して入力を確定すると解除できた。
+- データベースを開いたときに鍵を追加し、閉じたときに削除する設定で、専用エージェントの鍵は中止後 0 件、解除後 1 件、Ctrl+L でロック後 0 件、再解除後 1 件となった。鍵は試験ごとに生成した。
+- `keepassxc-proxy` を通した `get-logins` は公開鍵交換前にエラー 3、交換成功後のロック中は 1、解除後も未関連付けのため 8 を返した。[エラー定義](https://github.com/keepassxreboot/keepassxc/blob/2.8.0/src/browser/BrowserMessageBuilder.h)と[要求の判定順](https://github.com/keepassxreboot/keepassxc/blob/2.8.0/src/browser/BrowserAction.cpp)を照合した。
+
+この試験では Keyveil を起動していない。実 SSH 接続、ブラウザ拡張のペアリングと資格情報の送信は未検証。
+
+```sh
+nix develop -c nix shell nixpkgs#keepassxc nixpkgs#xorg-server nixpkgs#xdotool -c cargo test -j2 --locked --manifest-path poc/Cargo.toml -p poc-credentials --test keepassxc_gui -- --ignored
+```
 
 ## 実行前フックの配布と登録
 

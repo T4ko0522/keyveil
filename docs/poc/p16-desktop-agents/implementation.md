@@ -35,7 +35,7 @@ Polkit の試験は Nix パッケージの polkituser を使用する構成を�
 
 ## VM でのユーザー認証
 
-x86_64 Linux の KVM と Nix を使い、リポジトリのルートで次を実行する。
+Polkit と systemd の試験は [共通の microvm.nix 設定](../../../poc/microvm.nix)と [Rust の起動処理](../../../poc/microvm.rs)を使う。x86_64 Linux の KVM と Nix を用意し、リポジトリのルートで次を実行する。
 
 ```sh
 nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test vm -- --ignored

@@ -4,6 +4,8 @@ mod lease;
 pub mod polkit;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timing;
 
 use crate::{
     askpass,

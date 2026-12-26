@@ -248,6 +248,27 @@ nix develop -c cargo test --locked --release -p keyveil-overlay --features rune-
 
 全 2160 回で処理時間は設定した時間刻みを下回った。静止後の呼び出しも含む。イベント投入、GPU 描画、実画面への提示は含まず、実機のフレーム落ちを判定する値ではない。
 
+## Pinentry 経路
+
+[P10 と同じ隔離 Sway](../p10-secret-input/implementation.md#パネル描画と連続要求)を使う。開発シェルで `cargo test -j1 -p keyveil-credentials --lib --no-run` が示すテスト実行ファイルを指定する。
+
+```sh
+nix shell nixpkgs#sway -c poc/target/debug/wayland "$TEST_BINARY" --credentials target/debug/keyveild display::timing::measure_pinentry_input_ready
+```
+
+同じセッションで debug 版の試験プロセスを毎回起動し、模擬 GETPIN を 1 回ずつ処理した。起動準備は親が子を起動する直前から試験ハーネス、メモリ保護、`RuneUi::load()` を経て要求処理を始めるまで。最初に観測した時刻付き提示には透明なフレームを含む。入場後に入力を受け付ける状態が提示されるまでを測り、利用者の操作は除いた。単位は ms。
+
+| 区間 | 初回 | 続く 20 回の中央値 | p95 |
+| --- | ---: | ---: | ---: |
+| 起動準備 | 3.808 | 3.638 | 3.795 |
+| 要求受付から表示権取得 | 0.498 | 0.457 | 0.515 |
+| 表示権取得から初回提示 | 117.482 | 83.975 | 89.072 |
+| 初回提示から入力可能 | 384.676 | 386.013 | 394.279 |
+| 受付から入力可能 | 502.656 | 470.973 | 477.345 |
+| 子の起動から入力可能 | 506.464 | 474.474 | 480.543 |
+
+各区間を別々に集計し、中央値と p95 は昇順の 10 番目と 19 番目を使った。先行試行では要求から初回提示まで約 1.84 秒かかった例がある。原因は切り分けていない。
+
 ## CPU 競合時の Pinentry
 
 debug 版の `display::timing::measure_pinentry_input_ready` を Sway 1.12 のヘッドレス出力 2 面、pixman 描画、論理 CPU 2 個に固定して実行した。同じ CPU で動かす計算スレッドを 0、4、4、0、0、4 本の順に変え、各回で Sway とデーモンを起動し直した。別のビルドも並行していた。CPU 負荷と次節のページキャッシュを操作した Rust 試験は一時的なもので、リポジトリには含まれない。

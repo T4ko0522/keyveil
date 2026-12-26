@@ -1,60 +1,8 @@
 #![cfg(feature = "rune-ui")]
 use keyveil_overlay::{Event, OverlayState, Scene};
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::SeqCst},
-};
-
-struct ObservedAllocator;
-static TARGET: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
-static LENGTH: AtomicUsize = AtomicUsize::new(0);
-static OBSERVED: AtomicBool = AtomicBool::new(false);
-static ZEROED: AtomicBool = AtomicBool::new(false);
-
-// No allocation or formatting is allowed inside these callbacks.
-unsafe impl GlobalAlloc for ObservedAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if TARGET
-            .compare_exchange(ptr, std::ptr::null_mut(), SeqCst, SeqCst)
-            .is_ok()
-        {
-            let length = LENGTH.load(SeqCst);
-            // The fixture initialized every observed byte before handing ownership to Rune.
-            // This callback still owns the live allocation. It reads before System.dealloc.
-            let mut zeroed = length <= layout.size();
-            if zeroed {
-                for offset in 0..length {
-                    zeroed &= unsafe { ptr.add(offset).read_volatile() } == 0;
-                }
-            }
-            ZEROED.store(zeroed, SeqCst);
-            OBSERVED.store(true, SeqCst);
-        }
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-#[global_allocator]
-static ALLOCATOR: ObservedAllocator = ObservedAllocator;
-
-fn fixture() -> String {
-    assert!(TARGET.load(SeqCst).is_null());
-    // Initialize capacity including bytes beyond the final string length.
-    let mut text = String::from_utf8(vec![b'Q'; 128]).unwrap();
-    text.truncate(64);
-    LENGTH.store(128, SeqCst);
-    OBSERVED.store(false, SeqCst);
-    ZEROED.store(false, SeqCst);
-    TARGET.store(text.as_mut_ptr(), SeqCst);
-    text
-}
-
-fn observed(zeroed: bool) {
-    assert!(OBSERVED.load(SeqCst), "allocation must have been released");
-    assert_eq!(ZEROED.load(SeqCst), zeroed);
-}
+#[path = "../../credentials/tests/support/secret_allocation.rs"]
+mod allocation;
+use allocation::{fixture, observed, pending, track};
 
 #[test]
 fn secret_allocations_are_wiped_before_return_to_the_allocator() {
@@ -80,17 +28,122 @@ fn secret_allocations_are_wiped_before_return_to_the_allocator() {
     state.secret = rune::SecretInput::new(fixture());
     state.submit_credential();
     assert!(state.secret.is_empty());
-    assert!(!OBSERVED.load(SeqCst), "submission transfers ownership");
+    assert!(pending(), "submission transfers ownership");
     let answer = state.take_answer().expect("submitted answer");
     drop(state);
-    assert!(!OBSERVED.load(SeqCst), "answer owns the allocation");
+    assert!(pending(), "answer owns the allocation");
     drop(answer);
     observed(true);
 
     let mut input = rune::SecretInput::new(fixture());
     input.replace("replacement-only");
     observed(true);
+    observe_repeat();
     observe_render_copy();
+    observe_frame_copies();
+}
+
+fn observe_frame_copies() {
+    // Track the initialized TextEdit buffer made by the real panel view,
+    // without retaining any reference into the committed tree.
+    const WATCH: &str = "render-frame-dummy";
+    fn inspect(element: &rune::El) -> usize {
+        let mut tracked = 0;
+        if let Some(input) = element.cold.get().and_then(|cold| cold.input.as_ref())
+            && input.edit.text == WATCH
+        {
+            assert!(input.edit.is_secure());
+            track(input.edit.text.as_bytes());
+            tracked += 1;
+        }
+        tracked + element.children.iter().map(inspect).sum::<usize>()
+    }
+    fn view(state: &OverlayState, cx: &mut rune::Cx<OverlayState>) -> rune::El {
+        let element = keyveil_overlay::ui::view(state, cx);
+        if !state.secret.is_empty() {
+            assert_eq!(inspect(&element), 1);
+        }
+        element
+    }
+    for (repeat, event) in [false, true].into_iter().flat_map(|repeat| {
+        [
+            Event::Close,
+            Event::Escape,
+            Event::ToggleCollapse,
+            Event::Hidden(true),
+        ]
+        .map(|event| (repeat, event))
+    }) {
+        let mut state = OverlayState::new(Scene::Secret);
+        state.theme.animation = false;
+        state.focused = true;
+        state.repeat_label = Some("Again".into());
+        state.secret.insert(if repeat { "other" } else { WATCH });
+        state
+            .repeat_secret
+            .insert(if repeat { WATCH } else { "other" });
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            keyveil_overlay::ui::OVERLAY_SIZE,
+            rune::Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        assert!(rt.find("repeat-secret").is_some());
+        assert!(pending(), "the current frame retains its input snapshot");
+        assert!(!rt.state.secret.is_empty() && !rt.state.repeat_secret.is_empty());
+        rt.update(move |s, _| s.event(event));
+        rt.frame(0.04);
+        assert!(rt.state.secret.is_empty() && rt.state.repeat_secret.is_empty());
+        observed(true);
+    }
+}
+
+fn observe_repeat() {
+    // Track each initialized allocation separately. Check at the event boundary,
+    // before dropping the panel might hide a failure to clear a live field.
+    for watch_repeat in [false, true] {
+        for event in [
+            Event::Close,
+            Event::Escape,
+            Event::ToggleCollapse,
+            Event::Hidden(true),
+        ] {
+            let mut state = repeat_pair(watch_repeat, false);
+            state.focused = true;
+            state.event(event);
+            observed(true);
+            assert!(state.secret.is_empty() && state.repeat_secret.is_empty());
+            assert!(state.take_answer().is_none());
+        }
+        for same in [false, true] {
+            let mut state = repeat_pair(watch_repeat, same);
+            state.submit_credential();
+            assert!(state.secret.is_empty() && state.repeat_secret.is_empty());
+            let answer = state.take_answer();
+            assert_eq!(answer.is_some(), same);
+            if same && !watch_repeat {
+                assert!(pending());
+            } else {
+                observed(true);
+            }
+            drop(answer);
+            observed(true);
+        }
+    }
+}
+
+fn repeat_pair(watch_repeat: bool, same: bool) -> OverlayState {
+    let mut state = OverlayState::new(Scene::Secret);
+    state.repeat_label = Some("Repeat".into());
+    let tracked = rune::SecretInput::new(fixture());
+    let other = rune::SecretInput::new(if same { "Q".repeat(64) } else { "R".repeat(64) });
+    (state.secret, state.repeat_secret) = if watch_repeat {
+        (other, tracked)
+    } else {
+        (tracked, other)
+    };
+    state
 }
 
 fn observe_render_copy() {
@@ -102,10 +155,7 @@ fn observe_render_copy() {
         assert_ne!(edit.text.as_ptr(), original.as_ptr());
     });
     assert!(edit.is_secure());
-    LENGTH.store(edit.text.len(), SeqCst);
-    OBSERVED.store(false, SeqCst);
-    ZEROED.store(false, SeqCst);
-    TARGET.store(edit.text.as_ptr().cast_mut(), SeqCst);
+    track(edit.text.as_bytes());
     drop(element);
     observed(true);
     assert!(!input.is_empty());

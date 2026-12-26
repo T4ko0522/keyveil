@@ -1,0 +1,126 @@
+//! Opt-in host runner. Guest results must be present even on a clean poweroff.
+#[path = "../../microvm.rs"]
+mod microvm;
+#[path = "../src/bin/microvm/samples.rs"]
+mod samples;
+
+fn credentials_passed(serial: &str) -> bool {
+    samples::clean(serial.as_bytes())
+        && microvm::has_marker(serial, "KEYVEIL_INPUT_SUCCESS")
+        && microvm::has_marker(serial, "KEYVEIL_LOGS_CLEAN")
+}
+
+#[test]
+#[ignore = "requires Nix, KVM and the credential helpers in target/debug"]
+fn secret_inputs_are_isolated_across_requests() {
+    // Strip before Nix imports the executables. A full set of unstripped
+    // development binaries can add several GiB to the host store.
+    let inputs = microvm::stage(
+        env!("CARGO_BIN_EXE_microvm"),
+        &[
+            "keyveil",
+            "keyveild",
+            "keyveil-pinentry",
+            "keyveil-ssh-askpass",
+            "keyveil-git-askpass",
+            "keyveil-sudo-askpass",
+            "keyveil-plugin-age",
+            "keyveil-plugin-pkcs11",
+            "keyveil-systemd-agent",
+            "keyveil-polkit-agent",
+        ],
+    );
+    let serial = microvm::run(
+        "./poc/agent/vm/default.nix",
+        &[
+            "--argstr".as_ref(),
+            "credentialDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    assert!(
+        samples::clean(serial.as_bytes()),
+        "input reached the console"
+    );
+    for line in serial.lines() {
+        if let Some((_, event)) = line.rsplit_once(": ")
+            && event.starts_with("KEYVEIL_INPUT ")
+        {
+            println!("{event}");
+        }
+    }
+    assert!(credentials_passed(&serial), "missing input or log check");
+}
+
+#[test]
+fn credentials_require_both_completion_and_clean_diagnostics() {
+    let done = "KEYVEIL_INPUT_SUCCESS\nKEYVEIL_LOGS_CLEAN\n";
+    assert!(credentials_passed(done));
+    assert!(!credentials_passed("KEYVEIL_INPUT_SUCCESS\n"));
+    assert!(!credentials_passed("KEYVEIL_LOGS_CLEAN\n"));
+    assert!(!credentials_passed(&format!("{done}test: 917346\n")));
+}
+
+fn complete(serial: &str) -> bool {
+    ["KEYVEIL_SSH_SUCCESS", "KEYVEIL_VM_LOCAL_SUCCESS"]
+        .iter()
+        .all(|expected| microvm::has_marker(serial, expected))
+}
+
+#[test]
+#[ignore = "builds and boots the isolated x86_64-linux microvm.nix guest using KVM"]
+fn cli_mcp_and_ssh_in_disposable_guest() {
+    let serial = microvm::run("./poc/agent/vm/default.nix", &[]);
+    for line in serial.lines() {
+        if let Some((_, event)) = line.rsplit_once(": ")
+            && event.starts_with("KEYVEIL_")
+        {
+            println!("{event}");
+        }
+    }
+    assert!(complete(&serial), "missing guest completion marker");
+}
+
+#[test]
+#[ignore = "builds and boots the isolated sudo microvm.nix guest using KVM"]
+fn sudo_requests_in_disposable_guest() {
+    let inputs = microvm::stage(
+        env!("CARGO_BIN_EXE_microvm"),
+        &["keyveil", "keyveild", "keyveil-polkit-agent"],
+    );
+    let serial = microvm::run(
+        "./poc/agent/vm/default.nix",
+        &[
+            "--arg".as_ref(),
+            "testSudoOnly".as_ref(),
+            "true".as_ref(),
+            "--argstr".as_ref(),
+            "credentialDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    for line in serial.lines() {
+        if let Some((_, event)) = line.rsplit_once(": ")
+            && event.starts_with("KEYVEIL_")
+        {
+            println!("{event}");
+        }
+    }
+    assert!(
+        microvm::has_marker(&serial, "KEYVEIL_VM_LOCAL_SUCCESS"),
+        "missing sudo completion marker"
+    );
+}
+
+#[test]
+fn clean_poweroff_or_a_partial_run_is_not_a_pass() {
+    assert!(!complete("systemd: Powering off"));
+    assert!(!complete("KEYVEIL_VM_LOCAL_SUCCESS\n"));
+    assert!(!complete("KEYVEIL_SSH_SUCCESS\n"));
+    assert!(!complete(
+        "KEYVEIL_SSH_SUCCESS\nKEYVEIL_VM_LOCAL_SUCCESS extra"
+    ));
+    assert!(complete(
+        "[ 12.1] probe[12]: KEYVEIL_SSH_SUCCESS\r\n[ 33.7] probe[33]: KEYVEIL_VM_LOCAL_SUCCESS\r\n"
+    ));
+}

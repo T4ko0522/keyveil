@@ -6,7 +6,7 @@
 
 ## 状態連携と操作支援
 
-- [x] [常駐処理](../phase-3-daemon/daemon.md) の公開状態をセッション D-Bus に接続する。Waybar と Quickshell で初回表示、状態変化、再接続を試す。購読経路で要求を操作できず、コマンドや入力値が流れないことを確認する。
+- [x] [常駐処理](../phase-3-daemon/daemon.md) の公開状態をセッション D-Bus に接続し、初回取得、変更通知、再接続を試す。購読経路で要求を操作できず、コマンドや入力値が流れないことを確認する。
 - [x] Niri ・ Hyprland のキーバインドから [表示中の要求](../phase-2-overlay/overlay.md) を呼び出す。要求がないときやロック中に入力欄を開かないことを確認する。
 - [x] 効果音、デスクトップ通知、読み上げに対応する。待機リマインダー・抜き忘れ通知の個別設定を確認する。通知や読み上げに入力内容、コマンド、パスが含まれないことを検証する。
 - [x] 表示環境と認証経路の[読み取り専用診断](#診断)を追加する。
@@ -90,12 +90,6 @@ cargo install --locked --path crates/credentials --bins
 ## セッション D-Bus
 
 `keyveild` はバス名とインターフェース名 `org.keyveil.Status1`、オブジェクト `/org/keyveil/Status1` の読み取り専用プロパティ `Snapshot` に [CLI と同じ JSON](../phase-3-daemon/daemon.md#状態購読と設定) を返す。`PropertiesChanged` を購読し、初回とサービスの所有者が変わったときに現在値を読み直す。要求の操作はできない。
-
-## Waybar と Quickshell
-
-[Waybar のモジュール](../../integrations/waybar/config.json) と [Quickshell のパネル](../../integrations/quickshell/shell.qml) は PATH にある `keyveil status --watch` を使う。CLI が終了したら 1 秒後に再接続する。
-
-隔離 Sway での確認には `poc/target/debug/notifications --bars` に順に Keyveil CLI、sway-unwrapped の sway、waybar、qs、grim、dbus-daemon の実行ファイルを指定する。模擬ソケットで初回と再接続時の購読要求を確認し、待機中から要求中への画面変化と再接続後の待機表示を比較する。
 
 ## AskPass の隔離検証
 

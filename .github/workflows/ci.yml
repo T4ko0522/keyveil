@@ -58,16 +58,57 @@ jobs:
         if: matrix.workspace == 'Keyveil'
         run: nix develop -c cargo run --locked -p keyveil-overlay --features rune-ui --example optimize_shaders
 
-  preview:
-    name: Nix packages and modules
+  nix-plan:
+    name: Evaluate Nix checks
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.checks.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-nix
         with:
           cache: 'off'
-      - run: nix flake check --no-update-lock-file --print-build-logs
-      - run: nix develop -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --test home_manager --test nixos_module --test distribution -- --ignored
+      - run: nix flake check --no-update-lock-file --no-build
+      - id: checks
+        run: |
+          groups=$(nix eval --no-update-lock-file --json .#checks.x86_64-linux --apply "$(cat nix/ci-checks.nix)")
+          matrix=$(jq -c '{include: to_entries | map({name: .key, checks: (.value | join(" "))})}' <<< "$groups")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  nix-build:
+    needs: nix-plan
+    name: Nix build (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.nix-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-nix
+        with:
+          cache: 'off'
+      - name: Build checks
+        env:
+          CHECKS: ${{ matrix.checks }}
+        run: |
+          read -r -a checks <<< "$CHECKS"
+          nix build --no-link --no-update-lock-file --max-jobs 2 --cores 2 "${checks[@]/#/.#checks.x86_64-linux.}"
+
+  preview:
+    name: Nix packages and modules
+    needs: nix-build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all Nix checks before distribution tests
+        if: needs.nix-build.result != 'success'
+        run: exit 1
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-nix
+        with:
+          cache: 'off'
+      - run: nix develop -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --test ci_checks --test home_manager --test nixos_module --test distribution -- --ignored
 
   linux:
     name: Linux without Nix

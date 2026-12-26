@@ -9,6 +9,7 @@
   openssh,
   polkit,
   glib,
+  gcr_4,
   systemd,
   preview ? false,
 }:
@@ -72,6 +73,9 @@ rustPlatform.buildRustPackage {
           ]
         }"
       fi
+      if [ "$bin" = "$out/bin/keyveil-keyring" ]; then
+        extraLibs=":${lib.makeLibraryPath [ gcr_4 ]}"
+      fi
       wrapProgram "$bin" \
         --set-default KEYVEIL_FONT ${fontPaths.KEYVEIL_FONT} \
         --set-default KEYVEIL_CODE_FONT ${fontPaths.KEYVEIL_CODE_FONT} \
@@ -85,7 +89,7 @@ rustPlatform.buildRustPackage {
     done
   ''
   + lib.optionalString (!preview) ''
-    for program in keyveil keyveild keyveil-gpg keyveil-ssh-keygen keyveil-pinentry keyveil-ssh keyveil-{ssh,git,sudo}-askpass keyveil-{polkit,systemd}-agent; do
+    for program in keyveil keyveild keyveil-gpg keyveil-ssh-keygen keyveil-pinentry keyveil-ssh keyveil-ssh-sudo keyveil-keyring keyveil-{ssh,git,sudo}-askpass keyveil-{polkit,systemd}-agent; do
       test -x "$out/bin/$program" || { echo "missing $program" >&2; exit 1; }
     done
     install -Dm644 integrations/claude/settings.json "$out/share/keyveil/integrations/claude/settings.json"

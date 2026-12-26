@@ -39,6 +39,7 @@ in
     gitAskpass = lib.mkEnableOption "Keyveil AskPass for Git HTTPS";
     sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
+    gnomeKeyring = lib.mkEnableOption "Keyveil GNOME Keyring system prompter (GCR 4)";
     systemdPasswordAgent = lib.mkEnableOption "Keyveil systemd user password agent";
     systemdPasswordAgentSystemWide = lib.mkEnableOption "Keyveil for system-wide systemd password requests";
     plugins.ssh = {
@@ -86,6 +87,21 @@ in
     ++ lib.optional cfg.plugins.age.enable (lib.hiPrio cfg.plugins.age.package)
     ++ lib.optional cfg.plugins.pkcs11.enable (lib.hiPrio cfg.plugins.pkcs11.package);
     systemd.user.services = {
+      keyveil-keyring = lib.mkIf cfg.gnomeKeyring {
+        Unit = {
+          Description = "Keyveil GNOME Keyring system prompter";
+          PartOf = [ "graphical-session.target" ];
+          After = [ "keyveild.service" ];
+          Requires = [ "keyveild.service" ];
+        };
+        Service = {
+          Type = "dbus";
+          BusName = "org.gnome.keyring.SystemPrompter";
+          ExecStart = lib.getExe' cfg.package "keyveil-keyring";
+          UMask = "0077";
+        };
+        Install.WantedBy = [ "graphical-session.target" ];
+      };
       keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");
       keyveil-systemd-agent = lib.mkIf cfg.systemdPasswordAgent (agent "systemd" " --user");
       keyveil-systemd-agent-system = lib.mkIf cfg.systemdPasswordAgentSystemWide (

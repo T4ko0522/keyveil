@@ -1,5 +1,7 @@
 # Phase 11　デスクトップ認証の拡張
 
+[実行ファイルに `POSIX_FADV_DONTNEED` を指定した場合](../poc/p13-performance/implementation.md#pinentry-の実行ファイルの読み直し)は 30 件中 3 件で入力可能なフレームを観測できなかった。直後の再実行は全 30 件で観測できた。
+
 [隔離 Sway での Pinentry 計測](../poc/p13-performance/implementation.md#cpu-競合時の-pinentry)で、CPU が競合すると表示権取得から初回提示までの時間が延びた。追加負荷なしでも初回提示に 1.77 秒かかった例があり、[原因を調査中](https://github.com/T4ko0522/keyveil/issues/97)。
 
 GCR 4 用の[本体と Home Manager の個別設定](desktop-auth.md#導入と復旧)を実装。[登録直後の要求失敗 #77](https://github.com/T4ko0522/keyveil/issues/77)と[非空入力を空と判定する問題 #79](https://github.com/T4ko0522/keyveil/issues/79)を修正し、隔離 Sway で実キーリングの作成・解除・取消と登録交代を確認した。

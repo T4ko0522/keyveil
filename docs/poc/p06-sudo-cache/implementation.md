@@ -55,6 +55,6 @@ Niri の一時設定で `agent_sudo.use_auth_cache = true` とし、`keyveil sud
 
 ## 端末別の認証と失効
 
-隔離 VM で sudo に `timestamp_type=tty`、`timestamp_timeout=0.1`（6 秒）を指定した。別セッションの制御端末 A、B からゲストの `/run/wrappers/bin/sudo` を直接呼び、試験用 PAM の認証回数を記録した。
+隔離 VM で sudo に `timestamp_type=tty`、`timestamp_timeout=0.1`（6 秒）を指定した。別セッションの制御端末 A、B からゲストの `/run/wrappers/bin/sudo` を直接呼び、試験用 PAM の認証回数を記録した。端末を操作した Rust 試験は一時的なもので、リポジトリには含まれない。
 
 A、B、A、B、8 秒待機後の A の順に実行すると、累積認証回数は 1、2、2、2、3 回だった。終了コードは全て 0。Keyveil 独自のセッション再利用や実機の設定はこの試験の対象外。

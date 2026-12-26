@@ -219,9 +219,10 @@ mod tests {
         assert_eq!(guard.unit(), None);
     }
     #[test]
-    fn notifications_and_invalid_ids_never_select_a_service() {
+    fn nonlocal_requests_and_invalid_ids_never_select_a_service() {
         for (kind, id) in [
             (Kind::Notification, ID),
+            (Kind::SshSudo, ID),
             (Kind::AgentSudo, "../other"),
             (Kind::AgentSudo, "*.service"),
         ] {

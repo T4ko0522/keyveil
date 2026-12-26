@@ -4,6 +4,9 @@
 mod bus;
 #[path = "keyveild/control.rs"]
 mod control;
+#[cfg(test)]
+#[path = "keyveild/idle_tests.rs"]
+mod idle_tests;
 #[path = "keyveild/openpgp.rs"]
 mod openpgp;
 #[path = "keyveild/reminders.rs"]
@@ -19,7 +22,7 @@ use keyveil_daemon::{Command, Event, Manager, TouchEvent, WaitingFile, read_fram
 use rustix::{net::sockopt::socket_peercred, process::geteuid};
 use std::{
     fs,
-    io::{self, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     os::unix::{
         fs::{MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -50,6 +53,33 @@ fn lock<T>(state: &Mutex<T>) -> io::Result<std::sync::MutexGuard<'_, T>> {
 fn session_unlocked() -> bool {
     keyveil_daemon::logind::session_active() == Some(true)
 }
+
+fn next_command(
+    reader: &mut BufReader<UnixStream>,
+    previous: &Event,
+    owner: u64,
+    manager: &Mutex<Manager>,
+    runtime: &Mutex<control::Runtime>,
+) -> io::Result<Command> {
+    // A scheduling pause can delay the next poll. Only wait between complete
+    // frames and recheck the existing grant on every one-second socket timeout.
+    if let Event::Granted { id } | Event::Focus { id } = previous {
+        let idle = Instant::now();
+        while let Err(error) = reader.fill_buf() {
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ) || idle.elapsed() >= Duration::from_secs(5)
+                || !lock(manager)?.holds_sudo(owner, id, now())
+            {
+                return Err(error);
+            }
+            drop(lock(runtime)?);
+        }
+    }
+    Ok(serde_json::from_slice(&read_frame(reader)?)?)
+}
+
 fn serve(
     mut stream: UnixStream,
     manager: Arc<Mutex<Manager>>,
@@ -64,8 +94,7 @@ fn serve(
     let mut sudo_guard = sudo_guard::SudoGuard::default();
     let mut first = true;
     loop {
-        let bytes = read_frame(&mut reader)?;
-        let command: Command = serde_json::from_slice(&bytes)?;
+        let command = next_command(&mut reader, &previous, owner, &manager, &runtime)?;
         // Runtime failure must also stop clients whose command only needs Manager.
         drop(lock(&runtime)?);
         if first {

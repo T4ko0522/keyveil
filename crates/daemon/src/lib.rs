@@ -39,6 +39,8 @@ pub fn new_request_id() -> io::Result<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     AgentSudo,
+    /// Interactive approval for a remote sudo. Never creates a local permit.
+    SshSudo,
     Notification,
     /// Waiting for physical presence, never an input or an approval.
     Touch,
@@ -235,7 +237,8 @@ impl Manager {
                 Some(l)
                     if self.queue.iter().any(|next| {
                         (l.continued && next.kind == Kind::Touch)
-                            || (l.kind == Kind::Touch && next.kind == Kind::Interaction)
+                            || (l.kind == Kind::Touch
+                                && matches!(next.kind, Kind::Interaction | Kind::SshSudo))
                     }) =>
                 {
                     l.revoked = Some(RevocationReason::Cancelled);
@@ -255,6 +258,17 @@ impl Manager {
                 None => Event::Idle,
             },
         }
+    }
+    /// Inspect an existing sudo grant without consuming its pending focus event.
+    pub fn holds_sudo(&self, owner: u64, id: &str, now: u64) -> bool {
+        !self.locked
+            && self.active.as_ref().is_some_and(|lease| {
+                lease.owner == owner
+                    && lease.id == id
+                    && matches!(lease.kind, Kind::AgentSudo | Kind::SshSudo)
+                    && lease.revoked.is_none()
+                    && now < lease.deadline
+            })
     }
     pub fn revocation_reason(&self, owner: u64) -> Option<RevocationReason> {
         self.active
@@ -484,6 +498,32 @@ mod tests {
             kind,
             deadline_ms: 100,
         }
+    }
+    #[test]
+    fn ssh_sudo_gets_the_display_after_touch_and_only_for_its_owner() {
+        let mut m = Manager::default();
+        m.command(1, request("touch", Kind::Touch), 0);
+        assert_eq!(
+            m.command(2, request("ssh", Kind::SshSudo), 0),
+            Event::Queued
+        );
+        assert!(!m.holds_sudo(2, "ssh", 1));
+        assert!(matches!(
+            m.command(1, Command::Poll, 1),
+            Event::Revoked { .. }
+        ));
+        m.disconnect(1);
+        assert!(matches!(
+            m.command(2, Command::Poll, 2),
+            Event::Granted { .. }
+        ));
+        assert!(m.holds_sudo(2, "ssh", 3));
+        assert!(!m.holds_sudo(1, "ssh", 3));
+        assert!(!m.holds_sudo(2, "wrong", 3));
+        assert!(!m.holds_sudo(2, "ssh", 100));
+        m.set_locked(true);
+        m.set_locked(false);
+        assert!(!m.holds_sudo(2, "ssh", 4));
     }
     #[test]
     fn cancelling_another_id_preserves_queued_request() {

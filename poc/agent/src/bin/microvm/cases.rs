@@ -146,6 +146,70 @@ pub(super) fn run() {
         }
     }
     cancel_during_authentication(&original);
+    selection_delays_sudo(&original);
+}
+
+fn selection_delays_sudo(original: &str) {
+    use wayland_client::protocol::wl_pointer::ButtonState;
+
+    configure(original, true);
+    let id = "selection-holds-sudo";
+    let before = auth_count();
+    let display = PathBuf::from(std::env::var_os("WAYLAND_DISPLAY").unwrap());
+    let (connection, pointer) = super::virtual_pointer::pointer(&display);
+    let mut child = Process(
+        command()
+            .args(["sudo", "--impact", id, "--", PAYLOAD])
+            .args(arguments(id, "ok"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for("selection request", || {
+        !history(id).is_empty() && status()["state"] == "active"
+    });
+    thread::sleep(Duration::from_millis(800));
+    let started = Instant::now();
+    let now = || started.elapsed().as_millis() as u32;
+    let step = || {
+        pointer.frame();
+        connection.roundtrip().unwrap();
+        thread::sleep(Duration::from_millis(45));
+    };
+    pointer.motion_absolute(now(), 360, 56, 1280, 720);
+    step();
+    pointer.button(now(), 272, ButtonState::Pressed);
+    step();
+    pointer.motion_absolute(now(), 420, 56, 1280, 720);
+    step();
+    pointer.button(now(), 272, ButtonState::Released);
+    step();
+    wait_for("selected text", || {
+        Command::new("wl-paste")
+            .args(["--primary", "--no-newline"])
+            .output()
+            .is_ok_and(|out| out.status.success() && !out.stdout.is_empty())
+    });
+    thread::sleep(Duration::from_secs(4));
+    assert!(
+        !observation(id, "started").exists(),
+        "sudo started during selection"
+    );
+    assert_eq!(auth_count(), before, "PAM started during selection");
+    assert_eq!(history(id).len(), 1, "request ended during selection");
+    pointer.motion_absolute(now(), 360, 56, 1280, 720);
+    step();
+    pointer.button(now(), 272, ButtonState::Pressed);
+    step();
+    pointer.button(now(), 272, ButtonState::Released);
+    step();
+    assert_eq!(child.wait("selection released").code(), Some(0));
+    assert_completed(id, true, "success", Some(0));
+    assert!(auth_count() - before <= 1, "unexpected PAM count");
+    assert!(observation(id, "finished").exists());
+    clean();
+    println!("KEYVEIL_VM_SELECTION_SUCCESS");
 }
 
 fn cancel_during_authentication(original: &str) {

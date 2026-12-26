@@ -9,7 +9,7 @@ P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は�
 | P01 | [Rune と Nix](p01-rune-nix/summary.md) | P0 | なし | ネイティブ起動確認済み | [手順](p01-rune-nix/implementation.md) |
 | P02 | [Layer Shell](p02-layer-shell/summary.md) | P0 | P01 | 実機で再接続後の復帰を確認 | [手順](p02-layer-shell/implementation.md) |
 | P03 | [入力透過とフォーカス](p03-input-region/summary.md) | P0 | P02 | 部分検証 | [手順](p03-input-region/implementation.md) |
-| P04 | [表示完了と起動順序](p04-presentation/summary.md) | P0 | P02 | 部分検証 | [手順](p04-presentation/implementation.md) |
+| P04 | [表示完了と起動順序](p04-presentation/summary.md) | P0 | P02 | 隔離 VM で表示権の最終確認と文字選択が重なったときの起動保留を確認 | [手順](p04-presentation/implementation.md) |
 | P05 | [sudo の実行と取消](p05-sudo-lifecycle/summary.md) | P0 | なし | VM で昇格、PAM 応答待ちと起動前後の取消を確認 | [手順](p05-sudo-lifecycle/implementation.md) |
 | P06 | [sudo 認証キャッシュ](p06-sudo-cache/summary.md) | P0 | P05 | VM で CLI と MCP 間の再利用を確認 | [手順](p06-sudo-cache/implementation.md) |
 | P07 | [YubiKey タッチ検出](p07-touch/summary.md) | P0 | なし | sudo と OpenPGP ・ SSH は実機確認、U2F ・ HMAC は模擬検出器で検証 | [手順](p07-touch/implementation.md) |

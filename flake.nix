@@ -34,13 +34,17 @@
       fonts =
         pkgs:
         let
-          plexSource = "https://raw.githubusercontent.com/google/fonts/0b58fb370093f9a9f4ff785d94405710b79de67c/ofl/ibmplexsansjp";
+          plexRevision = "0b58fb370093f9a9f4ff785d94405710b79de67c";
+          plexUrls = name: [
+            "https://raw.githubusercontent.com/google/fonts/${plexRevision}/ofl/ibmplexsansjp/${name}"
+            "https://cdn.jsdelivr.net/gh/google/fonts@${plexRevision}/ofl/ibmplexsansjp/${name}"
+          ];
           plex = pkgs.fetchurl {
-            url = "${plexSource}/IBMPlexSansJP-Regular.ttf";
+            urls = plexUrls "IBMPlexSansJP-Regular.ttf";
             hash = "sha256-Ny+LupXzhoVq5DXcDmnwjbHKwpvtUT2ZFxoK4tMHuio=";
           };
           plexLicense = pkgs.fetchurl {
-            url = "${plexSource}/OFL.txt";
+            urls = plexUrls "OFL.txt";
             hash = "sha256-fmsoGO29j2oBroBkHMjxalEIDQj7TlMr46C290rbB9o=";
           };
           openMono = pkgs.fetchurl {

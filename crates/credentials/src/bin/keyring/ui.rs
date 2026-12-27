@@ -2,7 +2,7 @@
 use keyveil_credentials::display::{RuneUi, keyring};
 use std::{
     io::{self, Read, Write},
-    os::{fd::FromRawFd, unix::net::UnixStream},
+    os::unix::net::UnixStream,
     sync::Arc,
     time::Duration,
 };
@@ -39,9 +39,8 @@ pub fn disconnected(socket: &UnixStream) -> bool {
             || fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
     }
 }
-pub fn run() -> io::Result<()> {
-    // SAFETY: internal mode is exec'd with an owned UnixStream as stdin.
-    let socket = Arc::new(unsafe { UnixStream::from_raw_fd(0) });
+pub fn run(socket: UnixStream) -> io::Result<()> {
+    let socket = Arc::new(socket);
     socket.peer_addr()?;
     socket.set_read_timeout(Some(Duration::from_secs(3)))?;
     socket.set_write_timeout(Some(Duration::from_secs(3)))?;

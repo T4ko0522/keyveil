@@ -1,6 +1,6 @@
 # Phase 8　セキュリティ強化
 
-[昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) で `7769582` に 7 件の原因が残ることを確認。起動承認と実行対象の制限に続き、[認証元の照合](../phase-5-credentials/credentials.md#認証元との接続)で直接起動を拒否し、Git、SSH、gpg-agent の正規経路が表示要求まで進むことを確認した。次に Keyring と systemd の受付経路を確認する。
+[昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) で `7769582` に 7 件の原因が残ることを確認。昇格と[認証元の照合](../phase-5-credentials/credentials.md#認証元との接続)に続き、Keyring の内部 UI の直接起動拒否と専用バスでの GCR 連携を確認した。次に systemd の受付範囲と配布設定を確認する。
 
 [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html) に対応し、本体と PoC の `zbus` を 6.9.0 に更新。3 つの `Cargo.lock` を `cargo audit` で検査し、脆弱性と警告はともに 0 件。隔離した D-Bus で認証の取り消し、セッションの失効、通知の表示と取り消し、デーモンの再起動要求を確認した。
 

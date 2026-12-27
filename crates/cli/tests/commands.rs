@@ -84,6 +84,82 @@ fn denied_lease_sends_no_execution_context_and_does_not_draw() {
 }
 
 #[test]
+fn queued_sudo_returns_only_its_own_grant_when_binding_fails() {
+    use keyveil_daemon::{Command as Wire, Event, Kind, read_frame};
+    use std::{
+        io::{BufReader, Write},
+        os::unix::net::UnixListener,
+        time::Duration,
+    };
+    for ours in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("keyveil");
+        fs::create_dir(&dir).unwrap();
+        let listener = UnixListener::bind(dir.join("daemon.sock")).unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut next = || -> std::io::Result<Wire> {
+                Ok(serde_json::from_slice(&read_frame(&mut reader)?)?)
+            };
+            let mut reply = |event: Event| {
+                writeln!(stream, "{}", serde_json::to_string(&event).unwrap()).unwrap()
+            };
+            let Wire::Request {
+                id,
+                kind: Kind::AgentSudo,
+                ..
+            } = next().unwrap()
+            else {
+                panic!("expected a local sudo lease")
+            };
+            reply(Event::Queued);
+            assert!(matches!(next(), Ok(Wire::Poll)));
+            reply(Event::Granted {
+                id: if ours { id.clone() } else { "foreign".into() },
+            });
+            if ours {
+                loop {
+                    match next().unwrap() {
+                        Wire::Poll => reply(Event::Granted { id: id.clone() }),
+                        Wire::Release { id: owner } if owner == id => {
+                            reply(Event::Idle);
+                            break;
+                        }
+                        command => panic!("unexpected lease command: {command:?}"),
+                    }
+                }
+            }
+            assert_eq!(
+                next().unwrap_err().kind(),
+                std::io::ErrorKind::UnexpectedEof
+            );
+        });
+        let out = Command::new(env!("CARGO_BIN_EXE_keyveil"))
+            .env_clear()
+            .env("HOME", tmp.path())
+            .env("XDG_RUNTIME_DIR", tmp.path())
+            .args(["sudo", "--impact", "test", "--"])
+            .arg(tmp.path().join("missing-executable"))
+            .output()
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let audit =
+            fs::read_to_string(tmp.path().join(".local/state/keyveil/audit.jsonl")).unwrap();
+        let record: serde_json::Value =
+            serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+        assert_eq!(
+            record["event"]["reason"],
+            if ours { "unavailable" } else { "lease-lost" }
+        );
+    }
+}
+
+#[test]
 fn invalid_theme_rejected_before_ipc() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(".config/keyveil");

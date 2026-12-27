@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+残る[環境別・経路別の評価](compatibility.md)は初回リリース後に進める。これまでに確認した範囲は引き続き対応表に残す。
+
 [KeePassXC の GUI と連携先](compatibility.md#keepassxc-の-gui-と連携先)で、解除の中止と再試行、SSH 鍵の登録・削除・再登録、ブラウザ用プロキシの公開鍵交換と未関連付け時の拒否を確認した。
 
 [実行前フック](compatibility.md#実行前フックの配布と登録)を FUSE なしの最小 AppImage と Home Manager で検証した。

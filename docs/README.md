@@ -5,7 +5,7 @@
 - [PoC 一覧](poc/README.md) から検証手順と結果を確認する。
 - [判断待ちの記録](adr/) はユーザー判断で作業を止めた場合に作成する。
 
-開始順は [Phase 0](phase-0-validation/README.md) を参照する。基盤の後に UI と常駐処理を並行開発し、Phase 4 で統合する。仕様のリリース段階 1〜4 は、それぞれ Phase 4〜7 で判定する。
+開始順は [Phase 0](phase-0-validation/README.md) を参照する。仕様の段階 1〜4 はそれぞれ Phase 4〜7 で判定する。[Phase 7 の対応環境の拡張](phase-7-compatibility/compatibility.md)は初回リリース後に進める。
 
 ## 追加の実装計画
 

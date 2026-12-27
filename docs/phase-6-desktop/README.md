@@ -1,5 +1,7 @@
 # Phase 6　デスクトップ統合
 
+[一般の sudo のエイリアス #99](https://github.com/T4ko0522/keyveil/issues/99) を[Home Manager](desktop.md#端末での-sudo) に追加。Bash、Zsh、Fish で各 14 条件を検証し、ローカルの Wayland 対話時だけ有効になることと、既存の定義を保つことを確認した。実際の sudo は起動していない。
+
 [Git SSH 署名の診断 #67](https://github.com/T4ko0522/keyveil/issues/67) を修正。SSH と OpenPGP の設定を分け、リポジトリ側の上書きと解除を含む 4 件で、選択した署名プログラムと設定元の表示を確認した。
 
 2026-12-25、[Niri 実機で配布版を検証](hardware.md)。署名、SSH 接続、age 復号、PKCS#11 ログイン、AI Sudo、ユーザー向け systemd 要求を確認。システム全体向け systemd 要求は再ログイン後に確認する。

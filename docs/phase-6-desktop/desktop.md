@@ -26,6 +26,7 @@
 | `sshAskpass` | SSH の AskPass を指定し、利用を優先する |
 | `gitAskpass` | Git HTTPS 用に `GIT_ASKPASS` を設定する |
 | `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。AI Sudo は対象外 |
+| `sudoAlias` | `sudoAskpass` と併用すると、ローカルの Wayland 対話シェルで `sudo` を `sudo -A` にする |
 | `polkitAgent` | グラフィカルセッションで `keyveil-polkit-agent` を起動する。既存のエージェントと登録が競合すると起動に失敗する |
 | `systemdPasswordAgent` | `keyveil-systemd-agent --user` を起動し、同じユーザーの systemd パスワード要求に応答する |
 | `systemdPasswordAgentSystemWide` | `keyveil-systemd-agent --system` を起動し、管理者が許可したユーザーからシステム全体の要求に応答する |
@@ -34,6 +35,10 @@
 | `plugins.age.enable` | [age と agenix の YubiKey 復号](../../plugin/age/README.md) で PIN 入力とタッチ待ちを表示する |
 
 Polkit にはローカルのアクティブなセッションを示す `XDG_SESSION_ID` と libpolkit-agent が必要。認証候補が複数ある場合は表示された UID から 1 つを入力する。既存エージェントの停止や復元は自動で行わない。
+
+### 端末での sudo
+
+Home Manager で管理する Bash、Zsh、Fish で毎回 `-A` を付けずにパスワード入力画面を使うには、`services.keyveil.sudoAskpass` と `services.keyveil.sudoAlias` を両方有効にし、新しいシェルを開く。起動時に `SUDO_ASKPASS` が同じパッケージの実行可能なヘルパーを指す場合だけ設定する。SSH、Wayland のない端末、非対話シェル、既存の `sudo` エイリアスや関数には干渉しない。端末でパスワードを入力する場合は `command sudo` を使う。
 
 ### config.toml
 

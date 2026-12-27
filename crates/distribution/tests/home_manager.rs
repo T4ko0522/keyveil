@@ -801,6 +801,148 @@ in {
 }
 
 #[test]
+#[ignore = "runs Home Manager shell initialization without activating it or invoking sudo"]
+fn sudo_alias_only_applies_to_local_interactive_wayland_shells() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let expression = r#"
+let
+  project = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  helper = executable: pkgs.writeTextFile {
+    name = "keyveil-test-askpass";
+    destination = "/bin/keyveil-sudo-askpass";
+    inherit executable;
+    text = "";
+  };
+  evaluate = settings: (project.inputs.home-manager.lib.homeManagerConfiguration {
+    inherit pkgs;
+    modules = [ project.homeManagerModules.default {
+      home.username = "fixture";
+      home.homeDirectory = "/home/fixture";
+      home.stateVersion = "26.05";
+      programs.bash = { enable = true; enableCompletion = false; };
+      programs.zsh = { enable = true; enableCompletion = false; };
+      programs.fish.enable = true;
+      services.keyveil = { enable = true; sudoAskpass = true; package = helper true; } // settings;
+    } ];
+  }).config;
+  init = c: {
+    bash = c.programs.bash.initExtra;
+    zsh = c.programs.zsh.initContent;
+    fish = c.programs.fish.interactiveShellInit;
+  };
+  enabled = evaluate { sudoAlias = true; };
+  nonExecutable = evaluate { sudoAlias = true; package = helper false; };
+in pkgs.writeText "keyveil-shell-init.json" (builtins.toJSON {
+  shells = {
+    bash = "${pkgs.bashInteractive}/bin/bash";
+    zsh = "${pkgs.zsh}/bin/zsh";
+    fish = "${pkgs.fish}/bin/fish";
+  };
+  askpass = enabled.home.sessionVariables.SUDO_ASKPASS;
+  invalidAskpass = nonExecutable.home.sessionVariables.SUDO_ASKPASS;
+  nonExecutable = init nonExecutable;
+  enabled = init enabled;
+  default = init (evaluate {});
+  disabled = init (evaluate { enable = false; sudoAlias = true; });
+  withoutAskpass = init (evaluate { sudoAskpass = false; sudoAlias = true; });
+})
+"#;
+    let output = Command::new("nix")
+        .current_dir(repo)
+        .args([
+            "build",
+            "--impure",
+            "--no-link",
+            "--print-out-paths",
+            "--expr",
+            expression,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let path = std::str::from_utf8(&output.stdout).unwrap().trim();
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    for (name, shell) in config["shells"].as_object().unwrap() {
+        let askpass = config["askpass"].as_str().unwrap();
+        let run = |mode: &str, interactive: bool, overrides: &[(&str, &str)], before: &str| {
+            let mut command = Command::new(shell.as_str().unwrap());
+            command
+                .env_clear()
+                .env("HOME", "/dev/null")
+                .env("WAYLAND_DISPLAY", "wayland-1")
+                .env("SUDO_ASKPASS", askpass)
+                .envs(overrides.iter().copied());
+            match name.as_str() {
+                "bash" => command.args(["--noprofile", "--norc"]),
+                "zsh" => command.arg("-f"),
+                "fish" => command.arg("--no-config"),
+                _ => unreachable!(),
+            };
+            let init = config[mode][name].as_str().unwrap();
+            let result = command
+                .arg(if interactive { "-ic" } else { "-c" })
+                .arg(format!("{before}\n{init}\nalias"))
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{name}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            String::from_utf8(result.stdout).unwrap()
+        };
+        let local = run("enabled", true, &[], "");
+        assert!(local.contains("sudo -A"), "{name}: {local}");
+        for mode in ["default", "disabled", "withoutAskpass"] {
+            assert!(
+                !run(mode, true, &[], "").contains("sudo -A"),
+                "{name} {mode}"
+            );
+        }
+        assert!(
+            !run("enabled", false, &[], "").contains("sudo -A"),
+            "{name}"
+        );
+        let invalid = config["invalidAskpass"].as_str().unwrap();
+        assert!(
+            !run("nonExecutable", true, &[("SUDO_ASKPASS", invalid)], "").contains("sudo -A"),
+            "{name}"
+        );
+        let (alias, function) = if name == "fish" {
+            ("alias sudo 'user-sudo'", "function sudo; end")
+        } else {
+            ("alias sudo='user-sudo'", "sudo() { :; }")
+        };
+        assert!(
+            run("enabled", true, &[], alias).contains("user-sudo"),
+            "{name}"
+        );
+        assert!(
+            !run("enabled", true, &[], function).contains("sudo -A"),
+            "{name}"
+        );
+        for (var, value) in [
+            ("WAYLAND_DISPLAY", ""),
+            ("SSH_CONNECTION", "remote"),
+            ("SSH_CLIENT", "remote"),
+            ("SSH_TTY", "/dev/pts/1"),
+            ("SUDO_ASKPASS", ""),
+            ("SUDO_ASKPASS", "/bin/sh"),
+        ] {
+            assert!(
+                !run("enabled", true, &[(var, value)], "").contains("sudo -A"),
+                "{name} {var}"
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "evaluates the real Home Manager module without activating it"]
 fn credential_integrations_can_be_disabled_individually() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

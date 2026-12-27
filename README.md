@@ -6,7 +6,7 @@
 
 Keyveil は Linux の Wayland 環境で、sudo、GPG、SSH から委譲された認証要求を共通のオーバーレイにまとめます。画面上部で認証を求めている操作を確認し、パスワードやパスフレーズを入力できます。YubiKey の PIN も入力できます。タッチ待ちの通知には、認証元が提供する[待機ファイルの設定](docs/phase-3-daemon/daemon.md)が必要です。
 
-連携は個別に有効にでき、セキュリティキーがなくても使えます。一般の sudo でパスワードを入力するには、[sudoAskpass を有効にして](docs/phase-6-desktop/desktop.md) `sudo -A` を使います。[実機での検証状況](docs/phase-6-desktop/README.md)も確認してください。
+連携は個別に有効にでき、セキュリティキーがなくても使えます。一般の sudo でパスワードを入力するには、`sudoAskpass` を有効にして `sudo -A` を使います。Home Manager で管理する Bash、Zsh、Fish では、[sudoAlias](docs/phase-6-desktop/desktop.md#端末での-sudo) でローカルの Wayland 対話時に `-A` を省略できます。[実機での検証状況](docs/phase-6-desktop/README.md)も確認してください。
 
 [仕様書](spec.md) · [開発状況](docs/implementation.md) · [環境別の検証範囲](docs/phase-7-compatibility/compatibility.md#検証範囲)
 

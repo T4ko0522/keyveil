@@ -7,6 +7,18 @@
 let
   cfg = config.services.keyveil;
   settingsFormat = pkgs.formats.toml { };
+  sudoAskpass = lib.getExe' cfg.package "keyveil-sudo-askpass";
+  enableSudoAlias = cfg.sudoAskpass && cfg.sudoAlias;
+  sudoAliasInit = lib.mkIf enableSudoAlias (
+    lib.mkAfter ''
+      if [[ $- == *i* && -n ''${WAYLAND_DISPLAY:-}
+            && -z ''${SSH_CONNECTION:-} && -z ''${SSH_CLIENT:-} && -z ''${SSH_TTY:-}
+            && ''${SUDO_ASKPASS:-} == ${lib.escapeShellArg sudoAskpass} && -x "$SUDO_ASKPASS" ]] \
+         && ! alias sudo >/dev/null 2>&1 && ! typeset -f sudo >/dev/null 2>&1; then
+        alias sudo='sudo -A'
+      fi
+    ''
+  );
   agent = name: args: {
     Unit = {
       Description = "Keyveil ${name} authentication agent";
@@ -39,6 +51,7 @@ in
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
     gitAskpass = lib.mkEnableOption "Keyveil AskPass for Git HTTPS";
     sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
+    sudoAlias = lib.mkEnableOption "a local interactive Wayland sudo -A alias with Keyveil sudoAskpass";
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
     gnomeKeyring = lib.mkEnableOption "Keyveil GNOME Keyring system prompter (GCR 4)";
     systemdPasswordAgent = lib.mkEnableOption "Keyveil systemd user password agent";
@@ -156,11 +169,24 @@ in
         program = "keyveil-pinentry";
       };
     };
+    programs.bash.initExtra = sudoAliasInit;
+    programs.zsh.initContent = sudoAliasInit;
+    programs.fish.interactiveShellInit = lib.mkIf enableSudoAlias (
+      lib.mkAfter ''
+        if status is-interactive; and test -n "$WAYLAND_DISPLAY"
+          and test -z "$SSH_CONNECTION$SSH_CLIENT$SSH_TTY"
+          and test "$SUDO_ASKPASS" = ${lib.escapeShellArg sudoAskpass}
+          and test -x "$SUDO_ASKPASS"
+          and not functions -q sudo
+          alias sudo 'sudo -A'
+        end
+      ''
+    );
     home.sessionVariables = {
       SSH_ASKPASS = lib.mkIf cfg.sshAskpass (lib.getExe' cfg.package "keyveil-ssh-askpass");
       SSH_ASKPASS_REQUIRE = lib.mkIf cfg.sshAskpass "prefer";
       GIT_ASKPASS = lib.mkIf cfg.gitAskpass (lib.getExe' cfg.package "keyveil-git-askpass");
-      SUDO_ASKPASS = lib.mkIf cfg.sudoAskpass (lib.getExe' cfg.package "keyveil-sudo-askpass");
+      SUDO_ASKPASS = lib.mkIf cfg.sudoAskpass sudoAskpass;
     };
     xdg.configFile = {
       "keyveil/config.toml" = lib.mkIf (cfg.settings != { }) {

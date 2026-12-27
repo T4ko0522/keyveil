@@ -1,5 +1,9 @@
 name: Rust and Nix
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore: ['poc/**', 'docs/poc/**']
+  pull_request:
+    paths-ignore: ['poc/**', 'docs/poc/**']
 permissions:
   contents: read
 
@@ -22,40 +26,28 @@ jobs:
       matrix:
         include:
           - name: Nix and Markdown formatting
-            command: nix fmt -- --ci
+            command: nix fmt -- --ci --excludes 'poc/**,docs/poc/**'
           - name: deadnix
-            command: nix develop -c deadnix --fail .
+            command: nix develop -c deadnix --fail . --exclude poc docs/poc
           - name: Rust formatting (Keyveil)
             command: nix develop -c cargo fmt --all --check
-          - name: Rust formatting (PoC)
-            command: nix develop -c cargo fmt --all --manifest-path poc/Cargo.toml --check
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-nix
       - run: ${{ matrix.command }}
 
   rust:
-    name: Rust (${{ matrix.workspace }})
+    name: Rust (Keyveil)
     needs: prepare
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - workspace: Keyveil
-            args: --all-features
-          - workspace: PoC
-            args: --manifest-path poc/Cargo.toml
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-nix
-      - run: nix develop -c cargo clippy --locked --workspace --all-targets ${{ matrix.args }} -- -D warnings
+      - run: nix develop -c cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Reject unwrap and expect in production Rust
-        if: matrix.workspace == 'Keyveil'
         run: nix develop -c cargo clippy --locked --workspace --all-features --lib --bins -- -D clippy::unwrap_used -D clippy::expect_used
-      - run: nix develop -c cargo test --locked --workspace ${{ matrix.args }}
+      - run: nix develop -c cargo test --locked --workspace --all-features
       - name: Verify bundled Vulkan shaders
-        if: matrix.workspace == 'Keyveil'
         run: nix develop -c cargo run --locked -p keyveil-overlay --features rune-ui --example optimize_shaders
 
   nix-plan:

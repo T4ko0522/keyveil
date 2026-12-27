@@ -1,5 +1,7 @@
 # Phase 1　プロジェクト基盤
 
+`poc/` と `docs/poc/` だけの変更では[通常の CI](../../.github/workflows/ci.yml)を起動しない。Kani は手動実行のまま。PoC を除いた作業コピーで配布・モジュール試験 17 件と Debian 12 での AppImage 展開試験が成功した。セッション E2E は並行ビルド中に接続エラーが出たが、一時領域を tmpfs にして通過した。FUSE 起動は未確認。
+
 [nh の再検証](https://github.com/T4ko0522/keyveil/actions/runs/51947315119/job/160611293462)はフォント取得を通過し、フック 2 件の同梱漏れで失敗した。[#98](https://github.com/T4ko0522/keyveil/issues/98#issuecomment-8093519267) の修正で Pi と OpenCode のフックをビルド入力に加え、ローカルで `.#keyveil-plugin-nh` のビルドが成功した。
 
 [CI の Clippy](https://github.com/T4ko0522/keyveil/actions/runs/51947315119/job/160611389376) が検出したフック設定の `unwrap()` を除去した。ファイル名のないパスを拒否する試験を含む 15 件と、本実装全体で同じ Clippy 検査が成功した。

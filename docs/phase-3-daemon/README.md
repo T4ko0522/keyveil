@@ -22,7 +22,7 @@ Unix ソケット、表示権管理、クライアント、systemd user service 
 
 [配布用 unit の起動パス #25](https://github.com/T4ko0522/keyveil/issues/25) を修正。開発版 keyveild をビルド後、`nix develop -c cargo test --offline --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --test unit -- --ignored` で配布処理の unit 部分を一時ディレクトリに適用し、絶対パスと systemd-analyze の検証が通った。ホストへの導入・起動は行っていない。
 
-Home Manager の `services.keyveil.enable` と `installSkill` の全 4 組を、プロジェクトの既定パッケージと実モジュールで評価した。パッケージ・サービス・ Skill の有無と起動先が一致した。`nix develop -c cargo test --offline --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --test home_manager -- --ignored` は設定を適用しない。
+Home Manager の `services.keyveil.enable` と `installSkill` の全 4 組を、プロジェクトの既定パッケージと実モジュールで評価した。パッケージ・サービス・ Skill の有無と起動先が一致した。`nix develop -c cargo test --offline -p keyveil-distribution --test home_manager -- --ignored` はホストの設定を変更しない。
 
 隔離した Sway 1.12 と mako 1.11.0 で待機通知を 2 回表示した。待機終了時と設定の再読み込みによる無効化時に、通知一覧が空になり画面が表示前と一致した。無効化後は待機を続けても 1.2 秒間再送されなかった。logind と通知バーは模擬し、ホストの画面は使用していない。 再実行時に 1 回失敗し、原因は特定できていない。検証箇所をエラーに追加し、観測の待ち時間上限を 8 秒から 15 秒に変更後、3 回連続で成功した。
 

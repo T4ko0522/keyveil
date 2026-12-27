@@ -22,7 +22,7 @@ jobs:
         run: |
           nix run .#appimage -- target/release
           sha256sum -c Keyveil-x86_64.AppImage.sha256
-          rustc --edition 2024 --test poc/daemon/tests/appimage.rs -o "$RUNNER_TEMP/test-image"
+          rustc --edition 2024 --test crates/distribution/tests/appimage.rs -o "$RUNNER_TEMP/test-image"
           KEYVEIL_TEST_IMAGE="$PWD/Keyveil-x86_64.AppImage" "$RUNNER_TEMP/test-image" --ignored appimage_dispatches
       - name: Test regular FUSE startup when available
         run: |

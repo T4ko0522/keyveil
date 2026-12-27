@@ -47,7 +47,7 @@ Rust の判別 1 件、一時ディレクトリの設定試験 3 件、環境変
 - `cargo test -j1 -p keyveil-agent --lib pre_tool::`
 - `cargo test -j1 -p keyveil-agent --lib setup::`
 - `cargo test -j1 -p keyveil-agent --test phase10`
-- `cargo test -j1 --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --test home_manager claude_pre_tool -- --ignored`
+- `cargo test -j1 -p keyveil-distribution --test home_manager claude_pre_tool -- --ignored`
 
 ## 閉域の実ハーネス検証
 
@@ -89,7 +89,7 @@ Claude Code 2.1.358 に模擬モデルから同じ疑似 sudo を 2 回、その
 
 ## Home Manager の閉域 activation
 
-前述の `claude_pre_tool -- --ignored` は [Home Manager の試験](../../poc/daemon/tests/home_manager.rs)を含む。Claude Code 本体は導入せず、Keyveil はサービスファイルだけの代替パッケージとした。有効・無効の 2 世代だけを `--no-link` でビルドし、必要な依存を読み取り専用で隔離先に渡した。activation は非特権の bubblewrap 内で専用の HOME と Nix ストアを使う。ホストのプロファイルは変更せず、サービスも起動しない。
+前述の `claude_pre_tool -- --ignored` は [Home Manager の試験](../../crates/distribution/tests/home_manager.rs)を含む。Claude Code 本体は導入せず、Keyveil はサービスファイルだけの代替パッケージとした。有効・無効の 2 世代だけを `--no-link` でビルドし、必要な依存を読み取り専用で隔離先に渡した。activation は非特権の bubblewrap 内で専用の HOME と Nix ストアを使う。ホストのプロファイルは変更せず、サービスも起動しない。
 
 有効化と解除はともに終了 0。生成された設定を読み、既存の Read フックは両世代に、導入後に利用者が宣言に加えた Write フックは解除後に残ることを確認した。Keyveil フックは有効時だけ存在した。
 

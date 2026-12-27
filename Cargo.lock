@@ -532,6 +532,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyveil-distribution"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "keyveil-history"
 version = "0.1.0"
 dependencies = [

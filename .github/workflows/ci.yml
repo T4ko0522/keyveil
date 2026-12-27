@@ -108,7 +108,7 @@ jobs:
       - uses: ./.github/actions/setup-nix
         with:
           cache: 'off'
-      - run: nix develop -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --test ci_checks --test home_manager --test nixos_module --test distribution -- --ignored
+      - run: nix develop -c cargo test --locked -p keyveil-distribution --test ci_checks --test home_manager --test nixos_module --test distribution -- --ignored
 
   linux:
     name: Linux without Nix

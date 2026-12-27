@@ -49,62 +49,66 @@ pub(super) fn start(manager: Arc<Mutex<Manager>>) {
 }
 
 fn monitor(tx: mpsc::Sender<Change>) -> Result<(), Box<dyn std::error::Error>> {
+    use futures_lite::StreamExt;
     use keyveil_daemon::logind::{MANAGER, ROOT, SERVICE, SESSION};
     use zbus::{
-        MatchRule,
-        blocking::{MessageIterator, Proxy, connection::Builder},
+        MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, Proxy, connection::Builder,
         message::Type,
-        zvariant::{OwnedObjectPath, OwnedValue},
     };
-    let session = std::env::var("XDG_SESSION_ID")?;
-    let address = keyveil_core::host::local_bus(zbus::Address::system()?)?;
-    let bus = Builder::address(address)?.build()?;
-    let proxy = Proxy::new(&bus, SERVICE, ROOT, MANAGER)?;
-    let path: OwnedObjectPath = proxy.call("GetSession", &(session,))?;
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .sender(SERVICE)?
-        .path_namespace(ROOT)?
-        .build();
-    let signals = MessageIterator::for_match_rule(rule, &bus, Some(64))?;
-    tx.send(Change::Ready(proxy.get_property("PreparingForSleep")?))?;
-    for signal in signals {
-        let message = signal?;
-        let header = message.header();
-        let Some(object) = header.path() else {
-            continue;
-        };
-        let interface = header.interface().map(|s| s.as_str());
-        let member = header.member().map(|s| s.as_str());
-        if object.as_str() == ROOT
-            && interface == Some(MANAGER)
-            && member == Some("PrepareForSleep")
-        {
-            tx.send(Change::Sleep(message.body().deserialize()?))?;
-        } else if object.as_str() == path.as_str() {
-            match (interface, member) {
-                (Some(SESSION), Some("Lock")) => tx.send(Change::Invalidate)?,
-                (Some("org.freedesktop.DBus.Properties"), Some("PropertiesChanged")) => {
-                    let body = message.body();
-                    let (name, changed, invalidated): (
-                        &str,
-                        std::collections::HashMap<&str, OwnedValue>,
-                        Vec<&str>,
-                    ) = body.deserialize()?;
-                    if name == SESSION
-                        && ["Active", "LockedHint"]
-                            .iter()
-                            .any(|key| changed.contains_key(key) || invalidated.contains(key))
-                    {
-                        // Even if the snapshot already sees the subsequent unlock, revoke first.
-                        tx.send(Change::Invalidate)?;
+    zbus::block_on(async {
+        let session = std::env::var("XDG_SESSION_ID")?;
+        let address = keyveil_core::host::local_bus(zbus::Address::system()?)?;
+        let bus = Builder::address(address).build().await?;
+        let proxy = Proxy::new(&bus, SERVICE, ROOT, MANAGER).await?;
+        let path: OwnedObjectPath = proxy.call("GetSession", &(session,)).await?;
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(SERVICE)
+            .path_namespace(ROOT)
+            .build()?;
+        let mut signals =
+            MessageStream::for_match_rule(rule, &bus, std::num::NonZeroUsize::new(64)).await?;
+        tx.send(Change::Ready(
+            proxy.get_property("PreparingForSleep").await?,
+        ))?;
+        while let Some(signal) = signals.next().await {
+            let message = signal?;
+            let header = message.header();
+            let Some(object) = header.path() else {
+                continue;
+            };
+            let interface = header.interface().map(|s| s.as_str());
+            let member = header.member().map(|s| s.as_str());
+            if object.as_str() == ROOT
+                && interface == Some(MANAGER)
+                && member == Some("PrepareForSleep")
+            {
+                tx.send(Change::Sleep(message.body().deserialize()?))?;
+            } else if object.as_str() == path.as_str() {
+                match (interface, member) {
+                    (Some(SESSION), Some("Lock")) => tx.send(Change::Invalidate)?,
+                    (Some("org.freedesktop.DBus.Properties"), Some("PropertiesChanged")) => {
+                        let body = message.body();
+                        let (name, changed, invalidated): (
+                            &str,
+                            std::collections::HashMap<&str, OwnedVariant>,
+                            Vec<&str>,
+                        ) = body.deserialize()?;
+                        if name == SESSION
+                            && ["Active", "LockedHint"]
+                                .iter()
+                                .any(|key| changed.contains_key(key) || invalidated.contains(key))
+                        {
+                            // Even if the snapshot already sees the subsequent unlock, revoke first.
+                            tx.send(Change::Invalidate)?;
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 #[cfg(test)]
 mod tests {

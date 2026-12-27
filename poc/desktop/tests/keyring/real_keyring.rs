@@ -1,4 +1,5 @@
 use super::*;
+use futures_lite::StreamExt;
 
 #[test]
 #[ignore = "requires bwrap, KEYVEIL_KEYRING_DAEMON and KEYVEIL_GCR_LIBRARY"]
@@ -180,10 +181,9 @@ fn keyring_child() {
     }
     let _daemon = Daemon(daemon);
     let connection = bus.connect();
-    let dbus = DBusProxy::new(&connection).unwrap();
+    let dbus = zbus::block_on(DBusProxy::new(&connection)).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while !dbus
-        .name_has_owner("org.freedesktop.secrets".try_into().unwrap())
+    while !zbus::block_on(dbus.name_has_owner("org.freedesktop.secrets".try_into().unwrap()))
         .unwrap()
     {
         assert!(
@@ -192,12 +192,12 @@ fn keyring_child() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let service = zbus::blocking::Proxy::new(
+    let service = zbus::block_on(zbus::Proxy::new(
         &connection,
         "org.freedesktop.secrets",
         "/org/freedesktop/secrets",
         "org.freedesktop.Secret.Service",
-    )
+    ))
     .unwrap();
     unsafe {
         expect(
@@ -209,44 +209,35 @@ fn keyring_child() {
     }
     let properties = std::collections::HashMap::from([(
         "org.freedesktop.Secret.Collection.Label",
-        zbus::zvariant::Value::from("Keyveil isolated fixture"),
+        zbus::Variant::from("Keyveil isolated fixture"),
     )]);
-    let (_, prompt): (
-        zbus::zvariant::OwnedObjectPath,
-        zbus::zvariant::OwnedObjectPath,
-    ) = service.call("CreateCollection", &(properties, "")).unwrap();
+    let (_, prompt): (zbus::OwnedObjectPath, zbus::OwnedObjectPath) =
+        zbus::block_on(service.call("CreateCollection", &(properties, ""))).unwrap();
     let (dismissed, result) = finish_secret_prompt(&connection, prompt.as_str());
     assert!(!dismissed);
-    let collection = zbus::zvariant::OwnedObjectPath::try_from(result).unwrap();
-    let collection_proxy: zbus::blocking::Proxy = zbus::blocking::proxy::Builder::new(&connection)
-        .destination("org.freedesktop.secrets")
-        .unwrap()
-        .path(collection.as_str())
-        .unwrap()
-        .interface("org.freedesktop.Secret.Collection")
-        .unwrap()
-        .cache_properties(zbus::proxy::CacheProperties::No)
-        .build()
-        .unwrap();
-    assert!(!collection_proxy.get_property::<bool>("Locked").unwrap());
-    let (locked, lock_prompt): (
-        Vec<zbus::zvariant::OwnedObjectPath>,
-        zbus::zvariant::OwnedObjectPath,
-    ) = service.call("Lock", &(vec![collection.clone()],)).unwrap();
+    let collection = zbus::OwnedObjectPath::try_from(result).unwrap();
+    let collection_proxy: zbus::Proxy = zbus::block_on(
+        zbus::proxy::Builder::new(&connection)
+            .destination("org.freedesktop.secrets")
+            .path(collection.as_str())
+            .interface("org.freedesktop.Secret.Collection")
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build(),
+    )
+    .unwrap();
+    assert!(!zbus::block_on(collection_proxy.get_property::<bool>("Locked")).unwrap());
+    let (locked, lock_prompt): (Vec<zbus::OwnedObjectPath>, zbus::OwnedObjectPath) =
+        zbus::block_on(service.call("Lock", &(vec![collection.clone()],))).unwrap();
     assert_eq!(locked, vec![collection.clone()]);
     assert_eq!(lock_prompt.as_str(), "/");
-    assert!(collection_proxy.get_property::<bool>("Locked").unwrap());
+    assert!(zbus::block_on(collection_proxy.get_property::<bool>("Locked")).unwrap());
     unsafe {
         cancel();
     }
-    let (_, prompt): (
-        Vec<zbus::zvariant::OwnedObjectPath>,
-        zbus::zvariant::OwnedObjectPath,
-    ) = service
-        .call("Unlock", &(vec![collection.clone()],))
-        .unwrap();
+    let (_, prompt): (Vec<zbus::OwnedObjectPath>, zbus::OwnedObjectPath) =
+        zbus::block_on(service.call("Unlock", &(vec![collection.clone()],))).unwrap();
     assert!(finish_secret_prompt(&connection, prompt.as_str()).0);
-    assert!(collection_proxy.get_property::<bool>("Locked").unwrap());
+    assert!(zbus::block_on(collection_proxy.get_property::<bool>("Locked")).unwrap());
     unsafe {
         expect(
             c"public-keyring-fixture".as_ptr(),
@@ -255,19 +246,15 @@ fn keyring_child() {
             null::<c_char>(),
         );
     }
-    let (_, prompt): (
-        Vec<zbus::zvariant::OwnedObjectPath>,
-        zbus::zvariant::OwnedObjectPath,
-    ) = service
-        .call("Unlock", &(vec![collection.clone()],))
-        .unwrap();
+    let (_, prompt): (Vec<zbus::OwnedObjectPath>, zbus::OwnedObjectPath) =
+        zbus::block_on(service.call("Unlock", &(vec![collection.clone()],))).unwrap();
     let (dismissed, unlocked) = finish_secret_prompt(&connection, prompt.as_str());
     assert!(!dismissed);
     assert_eq!(
-        Vec::<zbus::zvariant::OwnedObjectPath>::try_from(unlocked).unwrap(),
+        Vec::<zbus::OwnedObjectPath>::try_from(unlocked).unwrap(),
         vec![collection.clone()]
     );
-    assert!(!collection_proxy.get_property::<bool>("Locked").unwrap());
+    assert!(!zbus::block_on(collection_proxy.get_property::<bool>("Locked")).unwrap());
     assert_eq!(unsafe { expecting() }, 0);
     assert!(
         std::fs::read_dir("/tmp/home/data/keyrings")
@@ -283,16 +270,20 @@ fn keyring_child() {
     println!("\nKEYVEIL_CHILD_COMPLETED:keyring");
 }
 
-fn finish_secret_prompt(connection: &Connection, path: &str) -> (bool, zbus::zvariant::OwnedValue) {
+fn finish_secret_prompt(connection: &Connection, path: &str) -> (bool, zbus::OwnedVariant) {
     assert_ne!(path, "/");
-    let prompt = zbus::blocking::Proxy::new(
+    let prompt = zbus::block_on(zbus::Proxy::new(
         connection,
         "org.freedesktop.secrets",
         path,
         "org.freedesktop.Secret.Prompt",
-    )
+    ))
     .unwrap();
-    let mut completed = prompt.receive_signal("Completed").unwrap();
-    prompt.call::<_, _, ()>("Prompt", &("",)).unwrap();
-    completed.next().unwrap().body().deserialize().unwrap()
+    let mut completed = zbus::block_on(prompt.receive_signal("Completed")).unwrap();
+    zbus::block_on(prompt.call::<_, _, ()>("Prompt", &("",))).unwrap();
+    zbus::block_on(completed.next())
+        .unwrap()
+        .body()
+        .deserialize()
+        .unwrap()
 }

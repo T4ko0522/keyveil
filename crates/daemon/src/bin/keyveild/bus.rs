@@ -1,7 +1,7 @@
 use super::{Arc, Manager, Mutex, lock, now};
 use keyveil_daemon::Status;
 use std::{sync::mpsc::RecvTimeoutError, thread, time::Duration};
-use zbus::blocking::{Connection, connection::Builder};
+use zbus::{Connection, connection::Builder};
 
 const NAME: &str = "org.keyveil.Status1";
 const PATH: &str = "/org/keyveil/Status1";
@@ -20,17 +20,24 @@ impl PublicStatus {
 }
 
 fn publish(address: zbus::Address, initial: Status) -> zbus::Result<Connection> {
-    Builder::address(keyveil_core::host::local_bus(address)?)?
-        .serve_at(PATH, PublicStatus(initial))?
-        .name(NAME)?
-        .build()
+    zbus::block_on(
+        Builder::address(keyveil_core::host::local_bus(address)?)
+            .serve_at(PATH, PublicStatus(initial))
+            .name(NAME)
+            .build(),
+    )
 }
 
 fn update(server: &Connection, status: Status) -> zbus::Result<()> {
-    let interface = server.object_server().interface::<_, PublicStatus>(PATH)?;
-    let mut value = interface.get_mut();
-    value.0 = status;
-    async_io::block_on(value.snapshot_changed(interface.signal_emitter()))
+    zbus::block_on(async {
+        let interface = server
+            .object_server()
+            .interface::<_, PublicStatus>(PATH)
+            .await?;
+        let mut value = interface.get_mut().await;
+        value.0 = status;
+        value.snapshot_changed(interface.signal_emitter()).await
+    })
 }
 
 fn run(manager: &Mutex<Manager>) -> zbus::Result<()> {
@@ -47,7 +54,7 @@ fn run(manager: &Mutex<Manager>) -> zbus::Result<()> {
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
             Err(RecvTimeoutError::Timeout) => {
                 // Detect a restarted bus even when there are no requests.
-                zbus::blocking::fdo::DBusProxy::new(&server)?.get_id()?;
+                zbus::block_on(async { zbus::fdo::DBusProxy::new(&server).await?.get_id().await })?;
             }
         }
     }
@@ -74,7 +81,7 @@ mod tests {
         io::{BufRead, BufReader},
         process::{Command, Stdio},
     };
-    use zbus::blocking::{Proxy, connection::Builder};
+    use zbus::{Proxy, connection::Builder};
 
     #[test]
     fn public_bus_snapshot_is_read_only_and_current_after_reconnect() {
@@ -101,15 +108,43 @@ mod tests {
             .unwrap();
         let mut manager = Manager::default();
         let server = publish(address.parse().unwrap(), manager.status(0)).unwrap();
-        let connect = || Builder::address(address.as_str()).unwrap().build().unwrap();
+        let connect = || {
+            zbus::block_on(
+                Builder::address(address.as_str())
+                    .method_timeout(Duration::from_secs(2))
+                    .build(),
+            )
+            .unwrap()
+        };
+        // The publisher's thread is outside block_on while another runtime reads it.
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let client = connect();
+                    let snapshot = zbus::block_on(async {
+                        Proxy::new(&client, NAME, PATH, NAME)
+                            .await
+                            .unwrap()
+                            .get_property::<String>("Snapshot")
+                            .await
+                            .unwrap()
+                    });
+                    assert_eq!(
+                        snapshot,
+                        r#"{"state":"idle","kind":null,"queued":0,"elapsed_ms":0}"#
+                    );
+                })
+                .join()
+                .unwrap();
+        });
         let client = connect();
-        let proxy = Proxy::new(&client, NAME, PATH, NAME).unwrap();
+        let proxy = zbus::block_on(Proxy::new(&client, NAME, PATH, NAME)).unwrap();
         assert_eq!(
-            proxy.get_property::<String>("Snapshot").unwrap(),
+            zbus::block_on(proxy.get_property::<String>("Snapshot")).unwrap(),
             r#"{"state":"idle","kind":null,"queued":0,"elapsed_ms":0}"#
         );
-        assert!(proxy.set_property("Snapshot", "other").is_err());
-        assert!(proxy.call::<_, _, ()>("Focus", &()).is_err());
+        assert!(zbus::block_on(proxy.set_property("Snapshot", "other")).is_err());
+        assert!(zbus::block_on(proxy.call::<_, _, ()>("Focus", &())).is_err());
         manager.command(
             1,
             Request::Request {
@@ -122,18 +157,25 @@ mod tests {
         update(&server, manager.status(1000)).unwrap();
         let expected = r#"{"state":"active","kind":"Interaction","queued":0,"elapsed_ms":1000}"#;
         for _ in 0..100 {
-            if proxy.get_property::<String>("Snapshot").unwrap() == expected {
+            if zbus::block_on(proxy.get_property::<String>("Snapshot")).unwrap() == expected {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(proxy.get_property::<String>("Snapshot").unwrap(), expected);
+        assert_eq!(
+            zbus::block_on(proxy.get_property::<String>("Snapshot")).unwrap(),
+            expected
+        );
         let next = connect();
         assert_eq!(
-            Proxy::new(&next, NAME, PATH, NAME)
-                .unwrap()
-                .get_property::<String>("Snapshot")
-                .unwrap(),
+            zbus::block_on(async {
+                Proxy::new(&next, NAME, PATH, NAME)
+                    .await
+                    .unwrap()
+                    .get_property::<String>("Snapshot")
+                    .await
+                    .unwrap()
+            }),
             expected
         );
     }

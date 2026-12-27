@@ -9,7 +9,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use zbus::{blocking::connection::Builder, zvariant::OwnedObjectPath};
+use zbus::{OwnedObjectPath, connection::Builder};
 
 struct Process(Child);
 impl Drop for Process {
@@ -92,14 +92,14 @@ fn restart_command_waits_for_display_release_before_requesting_a_service_restart
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => false,
             Err(error) => panic!("private service manager: {error}"),
         });
-        let manager = Builder::unix_stream(accepted.unwrap())
-            .server(zbus::Guid::generate())
-            .unwrap()
-            .p2p()
-            .serve_at("/org/freedesktop/systemd1", ServiceManager(tx))
-            .unwrap()
-            .build()
-            .unwrap();
+        let manager = zbus::block_on(
+            Builder::unix_stream(accepted.unwrap())
+                .server(zbus::Guid::generate())
+                .p2p()
+                .serve_at("/org/freedesktop/systemd1", ServiceManager(tx))
+                .build(),
+        )
+        .unwrap();
         connected.send(manager).unwrap();
     });
     let spawn = |args: &[String]| {
@@ -170,20 +170,19 @@ fn restart_command_waits_for_display_release_before_requesting_a_service_restart
     assert_eq!(later.send(&request).unwrap(), Event::Rejected);
     // systemctl waits for its job to finish, as it does with the real manager.
     thread::sleep(Duration::from_millis(50));
-    manager
-        .emit_signal(
-            None::<&str>,
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
-            "JobRemoved",
-            &(
-                1u32,
-                OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/1").unwrap(),
-                "keyveild.service",
-                "done",
-            ),
-        )
-        .unwrap();
+    zbus::block_on(manager.emit_signal(
+        None::<&str>,
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "JobRemoved",
+        &(
+            1u32,
+            OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/1").unwrap(),
+            "keyveild.service",
+            "done",
+        ),
+    ))
+    .unwrap();
     wait_until(|| update.0.try_wait().unwrap().is_some());
     assert!(update.0.wait().unwrap().success());
     assert_eq!(

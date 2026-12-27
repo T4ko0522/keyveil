@@ -223,11 +223,10 @@ unsafe fn round_trip(lib: &Library) {
 
         // The first standard SystemPrompt in this fresh process uses p0.
         // A second connection may not address its callback, even while live.
-        let outsider =
-            Builder::address(std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap().as_str())
-                .unwrap()
-                .build()
-                .unwrap();
+        let outsider = zbus::block_on(
+            Builder::address(std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap().as_str()).build(),
+        )
+        .unwrap();
         assert_unknown_callback(&outsider, destination, "/org/gnome/keyring/Prompt/p0");
         assert_ne!(close(prompt, null_mut(), &mut error), 0);
         assert!(error.is_null());
@@ -397,7 +396,7 @@ impl Callback {
     fn prompt_ready(
         &self,
         _reply: &str,
-        _properties: std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+        _properties: std::collections::HashMap<String, zbus::OwnedVariant>,
         _exchange: &str,
     ) {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -420,25 +419,24 @@ fn caller_disappearance_and_recovery(
     let first_ready = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let next_ready = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let connect = |ready| {
-        Builder::address(address.as_str())
-            .unwrap()
-            .serve_at("/test/callback", Callback(ready))
-            .unwrap()
-            .build()
-            .unwrap()
+        zbus::block_on(
+            Builder::address(address.as_str())
+                .serve_at("/test/callback", Callback(ready))
+                .build(),
+        )
+        .unwrap()
     };
     let first = connect(first_ready.clone());
     let next = connect(next_ready.clone());
     let request = |connection: &Connection, method: &str| {
-        connection
-            .call_method(
-                Some(destination),
-                "/org/gnome/keyring/Prompter",
-                Some("org.gnome.keyring.internal.Prompter"),
-                method,
-                &(zbus::zvariant::ObjectPath::try_from("/test/callback").unwrap(),),
-            )
-            .unwrap();
+        zbus::block_on(connection.call_method(
+            Some(destination),
+            "/org/gnome/keyring/Prompter",
+            Some("org.gnome.keyring.internal.Prompter"),
+            method,
+            &(zbus::ObjectPath::try_from("/test/callback").unwrap(),),
+        ))
+        .unwrap();
     };
     let wait_ready = |ready: &std::sync::atomic::AtomicUsize| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
@@ -464,7 +462,7 @@ fn caller_disappearance_and_recovery(
     wait_ready(&first_ready);
     if matches!(handoff, Handoff::Fresh) {
         assert_unknown_callback(&next, destination, "/test/callback");
-        first.close().unwrap();
+        zbus::block_on(first.close()).unwrap();
         wait_idle();
         request(&next, "BeginPrompting");
     } else {
@@ -475,27 +473,27 @@ fn caller_disappearance_and_recovery(
         if matches!(handoff, Handoff::ExplicitStop) {
             request(&first, "StopPrompting");
         } else {
-            first.close().unwrap();
+            zbus::block_on(first.close()).unwrap();
         }
     }
     wait_ready(&next_ready);
-    next.close().unwrap();
+    zbus::block_on(next.close()).unwrap();
     wait_idle();
 }
 
 fn assert_unknown_callback(connection: &Connection, destination: &str, path: &str) {
-    let result = connection.call_method(
+    let result = zbus::block_on(connection.call_method(
         Some(destination),
         "/org/gnome/keyring/Prompter",
         Some("org.gnome.keyring.internal.Prompter"),
         "PerformPrompt",
         &(
-            zbus::zvariant::ObjectPath::try_from(path).unwrap(),
+            zbus::ObjectPath::try_from(path).unwrap(),
             "password",
-            std::collections::HashMap::<String, zbus::zvariant::Value<'_>>::new(),
+            std::collections::HashMap::<String, zbus::Variant<'_>>::new(),
             "",
         ),
-    );
+    ));
     let error = result.unwrap_err().to_string();
     assert!(
         error.contains("Not begun prompting for this prompt callback"),

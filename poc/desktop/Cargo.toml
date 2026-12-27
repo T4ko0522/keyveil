@@ -4,8 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dev-dependencies]
+futures-lite = "2"
 tempfile = "3"
-zbus = "5.13.2"
-async-io = "2"
+zbus.workspace = true
+zruntime = { version = "0.2.5", default-features = false, features = ["helper"] }
 keyveil-credentials = { path = "../../crates/credentials" }
 zeroize = "1"

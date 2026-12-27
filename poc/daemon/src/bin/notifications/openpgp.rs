@@ -86,7 +86,7 @@ pub(super) fn probe(
     config: &Path,
     marker: &Path,
     socket: &Path,
-    session: &zbus::blocking::Connection,
+    session: &zbus::Connection,
 ) -> io::Result<()> {
     let detector = UnixListener::bind(root.join("yubikey-touch-detector.socket"))?;
     detector.set_nonblocking(true)?;
@@ -145,7 +145,7 @@ fn watch_probe(
     detector: &UnixListener,
     helper: &UnixListener,
     socket: &Path,
-    session: &zbus::blocking::Connection,
+    session: &zbus::Connection,
 ) -> io::Result<()> {
     let mut stream = accept(detector)?;
     let mut watcher = Client::connect(socket)?;
@@ -170,26 +170,24 @@ fn watch_probe(
     })?;
     stream.write_all(b"GPG_1")?;
     watch_event(&mut watcher, Event::OpenPgpWaiting)?;
-    session
-        .emit_signal(
-            None::<&str>,
-            "/org/freedesktop/login1",
-            "org.freedesktop.login1.Manager",
-            "PrepareForSleep",
-            &(true,),
-        )
-        .map_err(io::Error::other)?;
+    zbus::block_on(session.emit_signal(
+        None::<&str>,
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+        "PrepareForSleep",
+        &(true,),
+    ))
+    .map_err(io::Error::other)?;
     watch_event(&mut watcher, Event::Rejected)?;
     no_notification(helper)?;
-    session
-        .emit_signal(
-            None::<&str>,
-            "/org/freedesktop/login1",
-            "org.freedesktop.login1.Manager",
-            "PrepareForSleep",
-            &(false,),
-        )
-        .map_err(io::Error::other)?;
+    zbus::block_on(session.emit_signal(
+        None::<&str>,
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+        "PrepareForSleep",
+        &(false,),
+    ))
+    .map_err(io::Error::other)?;
     let started = Instant::now();
     while StatusClient::connect(socket, false)?.read()?.state != State::Idle {
         assert!(started.elapsed() < Duration::from_secs(5));

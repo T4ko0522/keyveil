@@ -13,6 +13,9 @@ impl Drop for Process {
 }
 #[test]
 fn registers_without_replacing_an_owner_and_releases_on_termination() {
+    zbus::block_on(registration());
+}
+async fn registration() {
     let mut bus = Process(
         Command::new("dbus-daemon")
             .args([
@@ -28,11 +31,11 @@ fn registers_without_replacing_an_owner_and_releases_on_termination() {
     BufReader::new(bus.0.stdout.take().unwrap())
         .read_line(&mut address)
         .unwrap();
-    let connection = zbus::blocking::connection::Builder::address(address.trim())
-        .unwrap()
+    let connection = zbus::connection::Builder::address(address.trim())
         .build()
+        .await
         .unwrap();
-    let proxy = zbus::blocking::fdo::DBusProxy::new(&connection).unwrap();
+    let proxy = zbus::fdo::DBusProxy::new(&connection).await.unwrap();
     let root = tempfile::tempdir().unwrap();
     let spawn = || {
         Process(
@@ -51,35 +54,44 @@ fn registers_without_replacing_an_owner_and_releases_on_termination() {
     let mut first = spawn();
     let deadline = Instant::now() + Duration::from_secs(5);
     let name: zbus::names::BusName<'_> = "org.gnome.keyring.SystemPrompter".try_into().unwrap();
-    while !proxy.name_has_owner(name.clone()).unwrap() {
+    while !proxy.name_has_owner(name.clone()).await.unwrap() {
         assert!(
             first.0.try_wait().unwrap().is_none(),
             "prompter exited before registration"
         );
         assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
+        zruntime::SharedRuntime::current()
+            .unwrap()
+            .sleep(Duration::from_millis(10))
+            .await;
     }
-    independent_requests(address.trim());
-    real_gcr_client(address.trim(), root.path());
-    let owner = proxy.get_name_owner(name.clone()).unwrap();
+    independent_requests(address.trim()).await;
+    real_gcr_client(address.trim(), root.path()).await;
+    let owner = proxy.get_name_owner(name.clone()).await.unwrap();
     let mut second = spawn();
     let deadline = Instant::now() + Duration::from_secs(5);
     while second.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
+        zruntime::SharedRuntime::current()
+            .unwrap()
+            .sleep(Duration::from_millis(10))
+            .await;
     }
     assert!(!second.0.wait().unwrap().success());
-    assert_eq!(proxy.get_name_owner(name.clone()).unwrap(), owner);
+    assert_eq!(proxy.get_name_owner(name.clone()).await.unwrap(), owner);
     unsafe {
         libc::kill(first.0.id() as i32, libc::SIGTERM);
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     while first.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
+        zruntime::SharedRuntime::current()
+            .unwrap()
+            .sleep(Duration::from_millis(10))
+            .await;
     }
     assert!(first.0.wait().unwrap().success());
-    assert!(!proxy.name_has_owner(name.clone()).unwrap());
+    assert!(!proxy.name_has_owner(name.clone()).await.unwrap());
 }
 
 #[derive(Clone)]
@@ -89,56 +101,59 @@ impl Callback {
     fn prompt_ready(
         &self,
         _reply: &str,
-        _properties: std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+        _properties: std::collections::HashMap<String, zbus::OwnedVariant>,
         _exchange: &str,
     ) {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
     fn prompt_done(&self) {}
 }
-fn independent_requests(address: &str) {
+async fn independent_requests(address: &str) {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
     let counts = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
-    let connect = |count| {
-        zbus::blocking::connection::Builder::address(address)
-            .unwrap()
+    async fn connect(address: &str, count: Arc<AtomicUsize>) -> zbus::Connection {
+        zbus::connection::Builder::address(address)
             .serve_at("/test/callback", Callback(count))
-            .unwrap()
             .build()
+            .await
             .unwrap()
-    };
-    let first = connect(counts[0].clone());
-    let next = connect(counts[1].clone());
-    let request = |connection: &zbus::blocking::Connection, method| {
+    }
+    let first = connect(address, counts[0].clone()).await;
+    let next = connect(address, counts[1].clone()).await;
+    async fn request(connection: &zbus::Connection, method: &str) {
         connection
             .call_method(
                 Some("org.gnome.keyring.SystemPrompter"),
                 "/org/gnome/keyring/Prompter",
                 Some("org.gnome.keyring.internal.Prompter"),
                 method,
-                &(zbus::zvariant::ObjectPath::try_from("/test/callback").unwrap(),),
+                &(zbus::ObjectPath::try_from("/test/callback").unwrap(),),
             )
+            .await
             .unwrap_or_else(|error| panic!("{method}: {error}"));
-    };
-    let ready = |count: &AtomicUsize| {
+    }
+    async fn ready(count: &AtomicUsize) {
         let deadline = Instant::now() + Duration::from_secs(3);
         while count.load(Ordering::SeqCst) == 0 {
             assert!(
                 Instant::now() < deadline,
                 "independent request did not become ready"
             );
-            std::thread::sleep(Duration::from_millis(5));
+            zruntime::SharedRuntime::current()
+                .unwrap()
+                .sleep(Duration::from_millis(5))
+                .await;
         }
-    };
-    request(&first, "BeginPrompting");
-    ready(&counts[0]);
-    request(&next, "BeginPrompting");
-    first.close().unwrap();
-    ready(&counts[1]);
-    let perform = |connection: &zbus::blocking::Connection| {
+    }
+    request(&first, "BeginPrompting").await;
+    ready(&counts[0]).await;
+    request(&next, "BeginPrompting").await;
+    first.close().await.unwrap();
+    ready(&counts[1]).await;
+    async fn perform(connection: &zbus::Connection) -> String {
         connection
             .call_method(
                 Some("org.gnome.keyring.SystemPrompter"),
@@ -146,20 +161,33 @@ fn independent_requests(address: &str) {
                 Some("org.gnome.keyring.internal.Prompter"),
                 "PerformPrompt",
                 &(
-                    zbus::zvariant::ObjectPath::try_from("/test/callback").unwrap(),
+                    zbus::ObjectPath::try_from("/test/callback").unwrap(),
                     "password",
-                    std::collections::HashMap::<String, zbus::zvariant::Value<'_>>::new(),
+                    std::collections::HashMap::<String, zbus::Variant<'_>>::new(),
                     "",
                 ),
             )
+            .await
             .unwrap_err()
             .to_string()
-    };
-    assert!(perform(&next).contains("Invalid secret exchange received"));
-    let outsider = connect(Arc::new(AtomicUsize::new(0)));
-    assert!(perform(&outsider).contains("Not begun prompting for this prompt callback"));
-    request(&next, "StopPrompting");
-    assert!(perform(&next).contains("Not begun prompting for this prompt callback"));
+    }
+    assert!(
+        perform(&next)
+            .await
+            .contains("Invalid secret exchange received")
+    );
+    let outsider = connect(address, Arc::new(AtomicUsize::new(0))).await;
+    assert!(
+        perform(&outsider)
+            .await
+            .contains("Not begun prompting for this prompt callback")
+    );
+    request(&next, "StopPrompting").await;
+    assert!(
+        perform(&next)
+            .await
+            .contains("Not begun prompting for this prompt callback")
+    );
 }
 
 #[test]
@@ -229,7 +257,7 @@ fn isolated_real_gcr_client() {
     }
     println!("KEYVEIL_REAL_GCR_COMPLETED");
 }
-fn real_gcr_client(address: &str, root: &std::path::Path) {
+async fn real_gcr_client(address: &str, root: &std::path::Path) {
     let output = tempfile::tempfile().unwrap();
     let mut client = Process(
         Command::new(std::env::current_exe().unwrap())
@@ -252,7 +280,10 @@ fn real_gcr_client(address: &str, root: &std::path::Path) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while client.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "real GCR client timed out");
-        std::thread::sleep(Duration::from_millis(10));
+        zruntime::SharedRuntime::current()
+            .unwrap()
+            .sleep(Duration::from_millis(10))
+            .await;
     }
     let mut text = String::new();
     use std::io::{Read, Seek};

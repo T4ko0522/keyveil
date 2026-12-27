@@ -6,6 +6,7 @@ mod identity;
 mod native;
 #[path = "polkit_agent/worker.rs"]
 mod worker;
+use futures_lite::StreamExt;
 use std::{
     collections::HashMap,
     net::Shutdown,
@@ -13,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use zbus::{message::Header, zvariant::OwnedValue};
+use zbus::{OwnedVariant, message::Header};
 const PATH: &str = "/org/keyveil/AuthenticationAgent";
 const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
 struct Pending {
@@ -67,7 +68,7 @@ impl Agent {
         _icon_name: String,
         _details: HashMap<String, String>,
         cookie: String,
-        identities: Vec<(String, HashMap<String, OwnedValue>)>,
+        identities: Vec<(String, HashMap<String, OwnedVariant>)>,
         #[zbus(header)] header: Header<'_>,
     ) -> zbus::fdo::Result<()> {
         let cookie = zeroize::Zeroizing::new(cookie);
@@ -81,6 +82,8 @@ impl Agent {
                 "No supported identity".into(),
             ));
         }
+        let runtime = zruntime::SharedRuntime::current()
+            .map_err(|_| zbus::fdo::Error::Failed("Authentication runtime unavailable".into()))?;
         let socket = {
             let mut active = self.pending()?;
             if active.is_some() {
@@ -113,7 +116,7 @@ impl Agent {
             match rx.try_recv() {
                 Ok(result) => break result.unwrap_or(false),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => break false,
-                Err(_) => async_io::Timer::after(Duration::from_millis(20)).await,
+                Err(_) => runtime.sleep(Duration::from_millis(20)).await,
             };
         };
         let pending = self
@@ -148,60 +151,75 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // SAFETY: main has only hardened this process and checked POLKIT_DEBUG.
     let broker = unsafe { worker::start()? };
     native::prepare()?;
-    let connection = zbus::blocking::Connection::system()?;
+    // Start the D-Bus runtime only after the single-threaded broker fork.
+    zbus::block_on(serve(broker))
+}
+async fn serve(broker: UnixStream) -> Result<(), Box<dyn std::error::Error>> {
+    let connection = zbus::Connection::system().await?;
     let session_id = std::env::var("XDG_SESSION_ID")?;
-    let logind = zbus::blocking::Proxy::new(
+    let logind = zbus::Proxy::new(
         &connection,
         "org.freedesktop.login1",
         "/org/freedesktop/login1",
         "org.freedesktop.login1.Manager",
-    )?;
-    let path: zbus::zvariant::OwnedObjectPath = logind.call("GetSession", &(&session_id,))?;
-    let session = zbus::blocking::Proxy::new(
+    )
+    .await?;
+    let path: zbus::OwnedObjectPath = logind.call("GetSession", &(&session_id,)).await?;
+    let session = zbus::Proxy::new(
         &connection,
         "org.freedesktop.login1",
         path,
         "org.freedesktop.login1.Session",
-    )?;
-    let (uid, _): (u32, zbus::zvariant::OwnedObjectPath) = session.get_property("User")?;
+    )
+    .await?;
+    let (uid, _): (u32, zbus::OwnedObjectPath) = session.get_property("User").await?;
     if uid != rustix::process::getuid().as_raw()
-        || !session.get_property::<bool>("Active")?
-        || session.get_property::<bool>("Remote")?
+        || !session.get_property::<bool>("Active").await?
+        || session.get_property::<bool>("Remote").await?
     {
         return Err("An active local session owned by the current user is required".into());
     }
-    let bus = zbus::blocking::fdo::DBusProxy::new(&connection)?;
-    if !bus.name_has_owner(AUTHORITY.try_into()?)? {
-        bus.start_service_by_name(AUTHORITY.try_into()?, 0)?;
+    let bus = zbus::fdo::DBusProxy::new(&connection).await?;
+    if !bus.name_has_owner(AUTHORITY.try_into()?).await? {
+        bus.start_service_by_name(AUTHORITY.try_into()?, 0).await?;
     }
-    let owner_changes = bus.receive_name_owner_changed()?;
-    let authority = bus.get_name_owner(AUTHORITY.try_into()?)?.to_string();
-    connection.object_server().at(
-        PATH,
-        Agent {
-            broker,
-            authority: authority.clone(),
-            active: Mutex::new(None),
-        },
-    )?;
-    let proxy = zbus::blocking::Proxy::new(
+    let mut owner_changes = bus.receive_name_owner_changed().await?;
+    let authority = bus.get_name_owner(AUTHORITY.try_into()?).await?.to_string();
+    connection
+        .object_server()
+        .at(
+            PATH,
+            Agent {
+                broker,
+                authority: authority.clone(),
+                active: Mutex::new(None),
+            },
+        )
+        .await?;
+    let proxy = zbus::Proxy::new(
         &connection,
         AUTHORITY,
         "/org/freedesktop/PolicyKit1/Authority",
         "org.freedesktop.PolicyKit1.Authority",
-    )?;
+    )
+    .await?;
     let subject = (
         "unix-session",
         HashMap::from([(
             "session-id",
-            OwnedValue::from(zbus::zvariant::Str::from(session_id)),
+            OwnedVariant::from(zbus::Str::from(session_id)),
         )]),
     );
     // Registration fails if another agent already owns the session.
-    proxy.call::<_, _, ()>("RegisterAuthenticationAgent", &(subject, "C", PATH))?;
-    let agent = connection.object_server().interface::<_, Agent>(PATH)?;
-    let guard = agent.get();
-    for signal in owner_changes {
+    proxy
+        .call::<_, _, ()>("RegisterAuthenticationAgent", &(subject, "C", PATH))
+        .await?;
+    let agent = connection
+        .object_server()
+        .interface::<_, Agent>(PATH)
+        .await?;
+    let guard = agent.get().await;
+    while let Some(signal) = owner_changes.next().await {
         match signal.args() {
             Ok(args) if args.name().as_str() != AUTHORITY => continue,
             _ => break,
@@ -254,9 +272,7 @@ mod tests {
     }
     fn header(sender: &str) -> zbus::Message {
         zbus::Message::method_call(PATH, "CancelAuthentication")
-            .unwrap()
             .sender(sender)
-            .unwrap()
             .build(&())
             .unwrap()
     }
@@ -295,7 +311,7 @@ mod tests {
             active: Mutex::new(None),
         };
         let message = header(":1.42");
-        let result = async_io::block_on(agent.begin_authentication(
+        let result = zbus::block_on(agent.begin_authentication(
             "action".into(),
             "message".into(),
             String::new(),
@@ -333,69 +349,139 @@ mod tests {
         BufReader::new(bus.0.stdout.take().unwrap())
             .read_line(&mut address)
             .unwrap();
-        let connect = || {
-            zbus::blocking::connection::Builder::address(address.trim())
-                .unwrap()
-                .build()
-                .unwrap()
-        };
-        let authority = connect();
-        let agent_connection = connect();
-        let (socket, stopped) = UnixStream::pair().unwrap();
-        agent_connection
-            .object_server()
-            .at(
-                PATH,
-                Agent {
-                    authority: authority.unique_name().unwrap().to_string(),
-                    broker: UnixStream::pair().unwrap().0,
-                    active: Mutex::new(Some(Pending {
-                        cookie: zeroize::Zeroizing::new("pending-cookie".into()),
-                        socket: Arc::new(socket),
-                        cancelled: false,
-                    })),
-                },
-            )
-            .unwrap();
-        let proxy = |connection: &zbus::blocking::Connection| {
-            zbus::blocking::Proxy::new_owned(
-                connection.clone(),
-                agent_connection.unique_name().unwrap().to_owned(),
-                PATH,
-                "org.freedesktop.PolicyKit1.AuthenticationAgent",
-            )
-            .unwrap()
-        };
-        let attacker = connect();
-        assert!(
-            proxy(&attacker)
-                .call::<_, _, ()>("CancelAuthentication", &("pending-cookie",))
-                .is_err()
-        );
-        assert!(!channel::cancelled(&stopped));
-        proxy(&authority)
-            .call::<_, _, ()>("CancelAuthentication", &("other-cookie",))
-            .unwrap();
-        assert!(!channel::cancelled(&stopped));
-        proxy(&authority)
-            .call::<_, _, ()>("CancelAuthentication", &("pending-cookie",))
-            .unwrap();
-        assert!(channel::cancelled(&stopped));
-        let empty: Vec<(String, HashMap<String, OwnedValue>)> = vec![];
-        assert!(
-            proxy(&authority)
-                .call::<_, _, ()>(
-                    "BeginAuthentication",
-                    &(
-                        "action",
-                        "message",
-                        "",
-                        HashMap::<String, String>::new(),
-                        "new-cookie",
-                        empty
-                    )
+        zbus::block_on(async {
+            let connect = || {
+                zbus::connection::Builder::address(address.trim())
+                    .method_timeout(Duration::from_secs(3))
+                    .build()
+            };
+            let authority = connect().await.unwrap();
+            let agent_connection = connect().await.unwrap();
+            let (socket, stopped) = UnixStream::pair().unwrap();
+            let (broker, broker_peer) = UnixStream::pair().unwrap();
+            agent_connection
+                .object_server()
+                .at(
+                    PATH,
+                    Agent {
+                        authority: authority.unique_name().unwrap().to_string(),
+                        broker,
+                        active: Mutex::new(Some(Pending {
+                            cookie: zeroize::Zeroizing::new("pending-cookie".into()),
+                            socket: Arc::new(socket),
+                            cancelled: false,
+                        })),
+                    },
                 )
-                .is_err()
-        );
+                .await
+                .unwrap();
+            let proxy = |connection: &zbus::Connection| {
+                zbus::Proxy::new_owned(
+                    connection.clone(),
+                    agent_connection.unique_name().unwrap().to_owned(),
+                    PATH,
+                    "org.freedesktop.PolicyKit1.AuthenticationAgent",
+                )
+            };
+            let attacker = connect().await.unwrap();
+            assert!(
+                proxy(&attacker)
+                    .await
+                    .unwrap()
+                    .call::<_, _, ()>("CancelAuthentication", &("pending-cookie",))
+                    .await
+                    .is_err()
+            );
+            assert!(!channel::cancelled(&stopped));
+            proxy(&authority)
+                .await
+                .unwrap()
+                .call::<_, _, ()>("CancelAuthentication", &("other-cookie",))
+                .await
+                .unwrap();
+            assert!(!channel::cancelled(&stopped));
+            proxy(&authority)
+                .await
+                .unwrap()
+                .call::<_, _, ()>("CancelAuthentication", &("pending-cookie",))
+                .await
+                .unwrap();
+            assert!(channel::cancelled(&stopped));
+            let empty: Vec<(String, HashMap<String, OwnedVariant>)> = vec![];
+            assert!(
+                proxy(&authority)
+                    .await
+                    .unwrap()
+                    .call::<_, _, ()>(
+                        "BeginAuthentication",
+                        &(
+                            "action",
+                            "message",
+                            "",
+                            HashMap::<String, String>::new(),
+                            "new-cookie",
+                            empty
+                        )
+                    )
+                    .await
+                    .is_err()
+            );
+            let interface = agent_connection
+                .object_server()
+                .interface::<_, Agent>(PATH)
+                .await
+                .unwrap();
+            interface.get().await.pending().unwrap().take();
+            broker_peer.set_nonblocking(true).unwrap();
+            let authority_proxy = proxy(&authority).await.unwrap();
+            let body = (
+                "action",
+                "message",
+                "",
+                HashMap::<String, String>::new(),
+                "live-cookie",
+                vec![(
+                    "unix-user",
+                    HashMap::from([("uid", OwnedVariant::from(42u32))]),
+                )],
+            );
+            let begin = authority_proxy.call::<_, _, ()>("BeginAuthentication", &body);
+            let cancel = async {
+                let runtime = zruntime::SharedRuntime::current().unwrap();
+                let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                let worker = loop {
+                    match channel::receive(&broker_peer) {
+                        Ok(socket) => break socket,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                std::time::Instant::now() < deadline,
+                                "authentication never started"
+                            );
+                            runtime.sleep(Duration::from_millis(5)).await;
+                        }
+                        Err(error) => panic!("{error}"),
+                    }
+                };
+                authority_proxy
+                    .call::<_, _, ()>("CancelAuthentication", &("live-cookie",))
+                    .await
+                    .unwrap();
+                use std::io::Write;
+                assert!((&worker).write_all(&[1]).is_err());
+                worker
+            };
+            let (result, worker) = futures_lite::future::zip(begin, cancel).await;
+            assert!(
+                result.is_err(),
+                "cancelled authentication must never succeed"
+            );
+            use std::io::Read;
+            worker
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut remaining = Vec::new();
+            (&worker).read_to_end(&mut remaining).unwrap();
+            assert!(interface.get().await.pending().unwrap().is_none());
+        });
     }
 }

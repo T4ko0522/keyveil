@@ -18,7 +18,7 @@ impl LoginManager {
     fn preparing_for_sleep(&self) -> bool {
         false
     }
-    fn get_session(&self, session: &str) -> zbus::zvariant::OwnedObjectPath {
+    fn get_session(&self, session: &str) -> zbus::OwnedObjectPath {
         assert_eq!(session, "fixture");
         "/org/freedesktop/login1/session/fixture"
             .try_into()
@@ -39,7 +39,7 @@ impl LoginSession {
 }
 pub struct Session {
     address: String,
-    connection: zbus::blocking::Connection,
+    connection: zbus::Connection,
     _bus: Process,
 }
 impl Session {
@@ -58,16 +58,14 @@ impl Session {
         let mut address = String::new();
         BufReader::new(bus.0.stdout.take().unwrap()).read_line(&mut address)?;
         let address = address.trim().to_owned();
-        let connection = zbus::blocking::connection::Builder::address(address.as_str())
-            .map_err(io::Error::other)?
-            .name("org.freedesktop.login1")
-            .map_err(io::Error::other)?
-            .serve_at("/org/freedesktop/login1/session/fixture", LoginSession)
-            .map_err(io::Error::other)?
-            .serve_at("/org/freedesktop/login1", LoginManager)
-            .map_err(io::Error::other)?
-            .build()
-            .map_err(io::Error::other)?;
+        let connection = zbus::block_on(
+            zbus::connection::Builder::address(address.as_str())
+                .name("org.freedesktop.login1")
+                .serve_at("/org/freedesktop/login1/session/fixture", LoginSession)
+                .serve_at("/org/freedesktop/login1", LoginManager)
+                .build(),
+        )
+        .map_err(io::Error::other)?;
         Ok(Self {
             address,
             connection,
@@ -83,21 +81,21 @@ impl Session {
             .env("PATH", root.join("bin"));
     }
     pub fn prepare_for_sleep(&self, sleeping: bool) -> zbus::Result<()> {
-        self.connection.emit_signal(
+        zbus::block_on(self.connection.emit_signal(
             None::<&str>,
             "/org/freedesktop/login1",
             "org.freedesktop.login1.Manager",
             "PrepareForSleep",
             &(sleeping,),
-        )
+        ))
     }
     pub fn lock(&self) -> zbus::Result<()> {
-        self.connection.emit_signal(
+        zbus::block_on(self.connection.emit_signal(
             None::<&str>,
             "/org/freedesktop/login1/session/fixture",
             "org.freedesktop.login1.Session",
             "Lock",
             &(),
-        )
+        ))
     }
 }

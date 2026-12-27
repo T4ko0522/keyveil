@@ -52,7 +52,7 @@ impl Server {
         summary: &str,
         body: &str,
         actions: Vec<String>,
-        hints: HashMap<String, zbus::zvariant::OwnedValue>,
+        hints: HashMap<String, zbus::OwnedVariant>,
         expire: i32,
     ) -> u32 {
         assert_eq!(
@@ -96,7 +96,7 @@ impl LoginManager {
     fn preparing_for_sleep(&self) -> bool {
         false
     }
-    fn get_session(&self, session: &str) -> zbus::zvariant::OwnedObjectPath {
+    fn get_session(&self, session: &str) -> zbus::OwnedObjectPath {
         assert_eq!(session, "fixture");
         "/org/freedesktop/login1/session/fixture"
             .try_into()
@@ -158,29 +158,25 @@ fn probe(daemon: &Path) -> io::Result<()> {
     BufReader::new(bus.0.stdout.take().unwrap()).read_line(&mut address)?;
     let address = address.trim();
     let (sender, events) = mpsc::channel();
-    let connection = zbus::blocking::connection::Builder::address(address)
-        .map_err(io::Error::other)?
-        .name("org.freedesktop.Notifications")
-        .map_err(io::Error::other)?
-        .name("org.freedesktop.login1")
-        .map_err(io::Error::other)?
-        .serve_at(
-            "/org/freedesktop/Notifications",
-            Server {
-                events: sender,
-                next: AtomicU32::new(1),
-            },
-        )
-        .map_err(io::Error::other)?
-        .serve_at(
-            "/org/freedesktop/login1/session/fixture",
-            keyveil_daemon_poc::fixture::LoginSession,
-        )
-        .map_err(io::Error::other)?
-        .serve_at("/org/freedesktop/login1", LoginManager)
-        .map_err(io::Error::other)?
-        .build()
-        .map_err(io::Error::other)?;
+    let connection = zbus::block_on(
+        zbus::connection::Builder::address(address)
+            .name("org.freedesktop.Notifications")
+            .name("org.freedesktop.login1")
+            .serve_at(
+                "/org/freedesktop/Notifications",
+                Server {
+                    events: sender,
+                    next: AtomicU32::new(1),
+                },
+            )
+            .serve_at(
+                "/org/freedesktop/login1/session/fixture",
+                keyveil_daemon_poc::fixture::LoginSession,
+            )
+            .serve_at("/org/freedesktop/login1", LoginManager)
+            .build(),
+    )
+    .map_err(io::Error::other)?;
     let mut daemon = Process(
         Command::new(root.0.join("bin/keyveild"))
             .env_clear()

@@ -195,19 +195,17 @@ pub(super) fn probe(paths: &[PathBuf]) -> io::Result<()> {
     let mut address = String::new();
     BufReader::new(bus.0.stdout.take().unwrap()).read_line(&mut address)?;
     let address = address.trim();
-    let connection = zbus::blocking::connection::Builder::address(address)
-        .map_err(io::Error::other)?
-        .name("org.freedesktop.login1")
-        .map_err(io::Error::other)?
-        .serve_at(
-            "/org/freedesktop/login1/session/fixture",
-            keyveil_daemon_poc::fixture::LoginSession,
-        )
-        .map_err(io::Error::other)?
-        .serve_at("/org/freedesktop/login1", LoginManager)
-        .map_err(io::Error::other)?
-        .build()
-        .map_err(io::Error::other)?;
+    let connection = zbus::block_on(
+        zbus::connection::Builder::address(address)
+            .name("org.freedesktop.login1")
+            .serve_at(
+                "/org/freedesktop/login1/session/fixture",
+                keyveil_daemon_poc::fixture::LoginSession,
+            )
+            .serve_at("/org/freedesktop/login1", LoginManager)
+            .build(),
+    )
+    .map_err(io::Error::other)?;
     let sway = Compositor(Process(
         command(sway, &root.0, address, None)
             .env("WLR_BACKENDS", "headless")

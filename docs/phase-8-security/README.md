@@ -1,5 +1,7 @@
 # Phase 8　セキュリティ強化
 
+[RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html) に対応し、本体と PoC の `zbus` を 6.9.0 に更新。3 つの `Cargo.lock` を `cargo audit` で検査し、脆弱性と警告はともに 0 件。隔離した D-Bus で認証の取り消し、セッションの失効、通知の表示と取り消し、デーモンの再起動要求を確認した。
+
 Kani の[再検証用クレート](../../poc/agent/kani/Cargo.toml)で本体の状態遷移・結果の型・起動判定・検証定義を直接読み、GUI 依存を外した。ローカルで通常の回帰試験 3 件と Clippy に成功し、[GitHub Actions](https://github.com/T4ko0522/keyveil/actions/runs/51947513435) でも起動判定と状態遷移の有界検証が両方成功した。
 
 age と PKCS#11 の [PIN 消去試験の競合 #72](https://github.com/T4ko0522/keyveil/issues/72) を 2 スレッドで再現。メモリの観測区間を排他し、同じ並行度で各 2 件を 100 回ずつ実行して全て成功した。

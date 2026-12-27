@@ -90,7 +90,7 @@ impl LoginManager {
     fn preparing_for_sleep(&self) -> bool {
         false
     }
-    fn get_session(&self, session: &str) -> zbus::zvariant::OwnedObjectPath {
+    fn get_session(&self, session: &str) -> zbus::OwnedObjectPath {
         assert_eq!(session, "fixture");
         "/org/freedesktop/login1/session/fixture"
             .try_into()
@@ -115,7 +115,7 @@ impl LoginSession {
 }
 struct Bus {
     _process: Process,
-    connection: zbus::blocking::Connection,
+    connection: zbus::Connection,
     address: String,
 }
 impl Bus {
@@ -128,19 +128,17 @@ impl Bus {
         let mut address = String::new();
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut address)?;
         let address = address.trim().to_owned();
-        let connection = zbus::blocking::connection::Builder::address(address.as_str())
-            .map_err(io::Error::other)?
-            .name("org.freedesktop.login1")
-            .map_err(io::Error::other)?
-            .serve_at(
-                "/org/freedesktop/login1/session/fixture",
-                LoginSession(root.to_path_buf()),
-            )
-            .map_err(io::Error::other)?
-            .serve_at("/org/freedesktop/login1", LoginManager)
-            .map_err(io::Error::other)?
-            .build()
-            .map_err(io::Error::other)?;
+        let connection = zbus::block_on(
+            zbus::connection::Builder::address(address.as_str())
+                .name("org.freedesktop.login1")
+                .serve_at(
+                    "/org/freedesktop/login1/session/fixture",
+                    LoginSession(root.to_path_buf()),
+                )
+                .serve_at("/org/freedesktop/login1", LoginManager)
+                .build(),
+        )
+        .map_err(io::Error::other)?;
         Ok(Self {
             _process: Process(child),
             connection,
@@ -149,31 +147,29 @@ impl Bus {
     }
     fn locked(&self, locked: bool) -> io::Result<()> {
         let changed =
-            std::collections::HashMap::from([("LockedHint", zbus::zvariant::Value::from(locked))]);
-        self.connection
-            .emit_signal(
-                None::<&str>,
-                "/org/freedesktop/login1/session/fixture",
-                "org.freedesktop.DBus.Properties",
-                "PropertiesChanged",
-                &(
-                    "org.freedesktop.login1.Session",
-                    changed,
-                    Vec::<&str>::new(),
-                ),
-            )
-            .map_err(io::Error::other)
+            std::collections::HashMap::from([("LockedHint", zbus::Variant::from(locked))]);
+        zbus::block_on(self.connection.emit_signal(
+            None::<&str>,
+            "/org/freedesktop/login1/session/fixture",
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            &(
+                "org.freedesktop.login1.Session",
+                changed,
+                Vec::<&str>::new(),
+            ),
+        ))
+        .map_err(io::Error::other)
     }
     fn sleep(&self, sleeping: bool) -> io::Result<()> {
-        self.connection
-            .emit_signal(
-                None::<&str>,
-                "/org/freedesktop/login1",
-                "org.freedesktop.login1.Manager",
-                "PrepareForSleep",
-                &(sleeping,),
-            )
-            .map_err(io::Error::other)
+        zbus::block_on(self.connection.emit_signal(
+            None::<&str>,
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "PrepareForSleep",
+            &(sleeping,),
+        ))
+        .map_err(io::Error::other)
     }
 }
 fn probe(daemon: &Path, cli: &Path, measure: bool) -> io::Result<()> {

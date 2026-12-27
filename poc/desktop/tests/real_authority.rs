@@ -5,10 +5,7 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
-use zbus::{
-    blocking::{Proxy, connection::Builder},
-    zvariant::OwnedValue,
-};
+use zbus::{OwnedVariant, Proxy, connection::Builder};
 struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {
@@ -92,21 +89,24 @@ fn real_authority_registration_and_competition() {
             .spawn()
             .unwrap(),
     );
-    let connection = Builder::address(address).unwrap().build().unwrap();
-    let proxy = Proxy::new(
+    let connection = zbus::block_on(Builder::address(address).build()).unwrap();
+    let proxy = zbus::block_on(Proxy::new(
         &connection,
         "org.freedesktop.PolicyKit1",
         "/org/freedesktop/PolicyKit1/Authority",
         "org.freedesktop.PolicyKit1.Authority",
-    )
+    ))
     .unwrap();
     let until = Instant::now() + Duration::from_secs(40);
     loop {
-        if zbus::blocking::fdo::DBusProxy::new(&connection)
-            .unwrap()
-            .name_has_owner("org.freedesktop.PolicyKit1".try_into().unwrap())
-            .unwrap()
-        {
+        if zbus::block_on(async {
+            zbus::fdo::DBusProxy::new(&connection)
+                .await
+                .unwrap()
+                .name_has_owner("org.freedesktop.PolicyKit1".try_into().unwrap())
+                .await
+                .unwrap()
+        }) {
             break;
         }
         assert!(
@@ -120,49 +120,35 @@ fn real_authority_registration_and_competition() {
         (
             "unix-process",
             HashMap::from([
-                ("pid", OwnedValue::from(std::process::id())),
-                ("start-time", OwnedValue::from(0u64)),
-                ("uid", OwnedValue::from(0u32)),
+                ("pid", OwnedVariant::from(std::process::id())),
+                ("start-time", OwnedVariant::from(0u64)),
+                ("uid", OwnedVariant::from(0u32)),
             ]),
         )
     };
     let args = (subject(), "C", "/fixture/Agent");
-    proxy
-        .call::<_, _, ()>("RegisterAuthenticationAgent", &args)
-        .unwrap();
-    assert!(
-        proxy
-            .call::<_, _, ()>("RegisterAuthenticationAgent", &args)
-            .is_err()
-    );
-    let competitor = Builder::address(address).unwrap().build().unwrap();
-    let other = Proxy::new(
+    zbus::block_on(proxy.call::<_, _, ()>("RegisterAuthenticationAgent", &args)).unwrap();
+    assert!(zbus::block_on(proxy.call::<_, _, ()>("RegisterAuthenticationAgent", &args)).is_err());
+    let competitor = zbus::block_on(Builder::address(address).build()).unwrap();
+    let other = zbus::block_on(Proxy::new(
         &competitor,
         "org.freedesktop.PolicyKit1",
         "/org/freedesktop/PolicyKit1/Authority",
         "org.freedesktop.PolicyKit1.Authority",
-    )
+    ))
     .unwrap();
+    assert!(zbus::block_on(other.call::<_, _, ()>("RegisterAuthenticationAgent", &args)).is_err());
     assert!(
-        other
-            .call::<_, _, ()>("RegisterAuthenticationAgent", &args)
-            .is_err()
-    );
-    assert!(
-        other
-            .call::<_, _, ()>(
-                "UnregisterAuthenticationAgent",
-                &(subject(), "/fixture/Agent")
-            )
-            .is_err()
-    );
-    proxy
-        .call::<_, _, ()>(
+        zbus::block_on(other.call::<_, _, ()>(
             "UnregisterAuthenticationAgent",
-            &(subject(), "/fixture/Agent"),
-        )
-        .unwrap();
-    proxy
-        .call::<_, _, ()>("RegisterAuthenticationAgent", &args)
-        .unwrap();
+            &(subject(), "/fixture/Agent")
+        ))
+        .is_err()
+    );
+    zbus::block_on(proxy.call::<_, _, ()>(
+        "UnregisterAuthenticationAgent",
+        &(subject(), "/fixture/Agent"),
+    ))
+    .unwrap();
+    zbus::block_on(proxy.call::<_, _, ()>("RegisterAuthenticationAgent", &args)).unwrap();
 }

@@ -153,15 +153,13 @@ fn run_product(scenario: Scenario) {
             .spawn()
             .unwrap(),
     );
-    let connection = zbus::blocking::connection::Builder::address(address)
-        .unwrap()
-        .build()
-        .unwrap();
-    let proxy = zbus::blocking::fdo::DBusProxy::new(&connection).unwrap();
+    let connection = zbus::block_on(zbus::connection::Builder::address(address).build()).unwrap();
+    let proxy = zbus::block_on(zbus::fdo::DBusProxy::new(&connection)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !proxy
-        .name_has_owner("org.gnome.keyring.SystemPrompter".try_into().unwrap())
-        .unwrap()
+    while !zbus::block_on(
+        proxy.name_has_owner("org.gnome.keyring.SystemPrompter".try_into().unwrap()),
+    )
+    .unwrap()
     {
         assert!(
             service.0.try_wait().unwrap().is_none(),
@@ -309,16 +307,16 @@ fn run_product(scenario: Scenario) {
     registration_handoff(&connection, &binary, service);
 }
 
-fn registration_handoff(connection: &zbus::blocking::Connection, binary: &Path, product: Process) {
+fn registration_handoff(connection: &zbus::Connection, binary: &Path, product: Process) {
     drop(product);
     let deadline = Instant::now() + Duration::from_secs(5);
-    let proxy = zbus::blocking::fdo::DBusProxy::new(connection).unwrap();
+    let proxy = zbus::block_on(zbus::fdo::DBusProxy::new(connection)).unwrap();
     let name = "org.gnome.keyring.SystemPrompter";
-    while proxy.name_has_owner(name.try_into().unwrap()).unwrap() {
+    while zbus::block_on(proxy.name_has_owner(name.try_into().unwrap())).unwrap() {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(20));
     }
-    connection.request_name(name).unwrap();
+    zbus::block_on(connection.request_name(name)).unwrap();
     let mut conflict = Process(Command::new(binary).spawn().unwrap());
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -330,16 +328,15 @@ fn registration_handoff(connection: &zbus::blocking::Connection, binary: &Path, 
         thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(
-        proxy
-            .get_name_owner(name.try_into().unwrap())
+        zbus::block_on(proxy.get_name_owner(name.try_into().unwrap()))
             .unwrap()
             .as_str(),
         connection.unique_name().unwrap().as_str()
     );
-    assert!(connection.release_name(name).unwrap());
+    assert!(zbus::block_on(connection.release_name(name)).unwrap());
     let mut restored = Process(Command::new(binary).spawn().unwrap());
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !proxy.name_has_owner(name.try_into().unwrap()).unwrap() {
+    while !zbus::block_on(proxy.name_has_owner(name.try_into().unwrap())).unwrap() {
         assert!(restored.0.try_wait().unwrap().is_none());
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(20));

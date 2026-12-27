@@ -168,54 +168,57 @@ impl Desktop {
     }
 }
 struct Bus {
-    connection: Option<zbus::blocking::Connection>,
+    connection: Option<zbus::Connection>,
     japanese: bool,
 }
 impl Bus {
-    fn proxy(&mut self) -> zbus::Result<zbus::blocking::Proxy<'_>> {
+    async fn proxy(&mut self) -> zbus::Result<zbus::Proxy<'_>> {
         let connection = match &mut self.connection {
             Some(connection) => connection,
             slot => {
                 let address = keyveil_core::host::local_bus(zbus::Address::session()?)?;
                 slot.insert(
-                    zbus::blocking::connection::Builder::address(address)?
+                    zbus::connection::Builder::address(address)
                         .method_timeout(Duration::from_secs(2))
-                        .build()?,
+                        .build()
+                        .await?,
                 )
             }
         };
-        zbus::blocking::Proxy::new(
+        zbus::Proxy::new(
             connection,
             "org.freedesktop.Notifications",
             "/org/freedesktop/Notifications",
             "org.freedesktop.Notifications",
         )
+        .await
     }
 }
 impl NotificationSink for Bus {
     fn notify(&mut self, index: usize) -> Option<u32> {
         let body = message(index, self.japanese);
-        let result: zbus::Result<u32> = self.proxy().and_then(|proxy| {
-            let mut hints = std::collections::HashMap::from([(
-                "suppress-sound",
-                zbus::zvariant::Value::Bool(true),
-            )]);
+        let result: zbus::Result<u32> = zbus::block_on(async {
+            let proxy = self.proxy().await?;
+            let mut hints =
+                std::collections::HashMap::from([("suppress-sound", zbus::Variant::Bool(true))]);
             if let Some(uri) = option_env!("KEYVEIL_NOTIFICATION_ICON_URI") {
-                hints.insert("image-path", zbus::zvariant::Value::from(uri));
+                hints.insert("image-path", zbus::Variant::from(uri));
             }
-            proxy.call(
-                "Notify",
-                &(
-                    "Keyveil",
-                    0u32,
-                    "keyveil",
-                    "Keyveil",
-                    body,
-                    Vec::<&str>::new(),
-                    hints,
-                    0i32,
-                ),
-            )
+            proxy
+                .call(
+                    "Notify",
+                    &(
+                        "Keyveil",
+                        0u32,
+                        "keyveil",
+                        "Keyveil",
+                        body,
+                        Vec::<&str>::new(),
+                        hints,
+                        0i32,
+                    ),
+                )
+                .await
         });
         if result.is_err() {
             self.connection = None;
@@ -223,9 +226,8 @@ impl NotificationSink for Bus {
         result.ok()
     }
     fn close(&mut self, id: u32) -> bool {
-        let result: zbus::Result<()> = self
-            .proxy()
-            .and_then(|proxy| proxy.call("CloseNotification", &(id,)));
+        let result: zbus::Result<()> =
+            zbus::block_on(async { self.proxy().await?.call("CloseNotification", &(id,)).await });
         if result.is_err() {
             self.connection = None;
         }

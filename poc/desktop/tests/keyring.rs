@@ -8,9 +8,9 @@ fn owner_conflict_release_and_recovery_on_private_bus() {
     let next = bus.connect();
     assert!(register(&first));
     assert!(!register(&next));
-    assert!(first.release_name(NAME).unwrap());
+    assert!(zbus::block_on(first.release_name(NAME)).unwrap());
     assert!(register(&next));
-    assert!(next.release_name(NAME).unwrap());
+    assert!(zbus::block_on(next.release_name(NAME)).unwrap());
     assert!(register(&first));
 }
 
@@ -31,7 +31,7 @@ fn only_the_current_callback_can_finish_once() {
         assert!(!locked.finish(&service, &caller, "/test/one", kind));
     }
     let mut gone = Pending::new(&caller, "/test/one", Kind::Unlock);
-    caller.close().unwrap();
+    zbus::block_on(caller.close()).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while gone.live(&service) {
         assert!(std::time::Instant::now() < deadline);
@@ -45,8 +45,9 @@ use std::{
     process::{Child, Command, Stdio},
 };
 use zbus::{
-    blocking::{Connection, connection::Builder, fdo::DBusProxy},
-    fdo::{RequestNameFlags, RequestNameReply},
+    Connection,
+    connection::Builder,
+    fdo::{DBusProxy, RequestNameFlags, RequestNameReply},
 };
 
 const NAME: &str = "org.gnome.keyring.SystemPrompter";
@@ -89,15 +90,12 @@ impl PrivateBus {
         }
     }
     fn connect(&self) -> Connection {
-        Builder::address(self.address.trim())
-            .unwrap()
-            .build()
-            .unwrap()
+        zbus::block_on(Builder::address(self.address.trim()).build()).unwrap()
     }
 }
 fn register(bus: &Connection) -> bool {
     matches!(
-        bus.request_name_with_flags(NAME, RequestNameFlags::DoNotQueue.into()),
+        zbus::block_on(bus.request_name_with_flags(NAME, RequestNameFlags::DO_NOT_QUEUE)),
         Ok(RequestNameReply::PrimaryOwner)
     )
 }
@@ -127,10 +125,9 @@ impl Pending {
         self.active = false;
     }
     fn live(&mut self, service: &Connection) -> bool {
-        self.active &= DBusProxy::new(service)
+        self.active &= zbus::block_on(DBusProxy::new(service))
             .and_then(|proxy| {
-                proxy
-                    .name_has_owner(self.sender.as_str().try_into().unwrap())
+                zbus::block_on(proxy.name_has_owner(self.sender.as_str().try_into().unwrap()))
                     .map_err(Into::into)
             })
             .unwrap_or(false);

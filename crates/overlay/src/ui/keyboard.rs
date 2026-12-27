@@ -57,32 +57,38 @@ impl InputMethod {
     }
 }
 
-pub(super) struct Fcitx(zbus::blocking::Proxy<'static>);
+pub(super) struct Fcitx(zbus::Proxy<'static>);
 
 impl Fcitx {
+    const BUDGET: std::time::Duration = std::time::Duration::from_millis(150);
+
     pub fn connect() -> zbus::Result<Self> {
+        keyveil_core::host::bus_with_timeout(Self::open(), Self::BUDGET)
+    }
+
+    async fn open() -> zbus::Result<Self> {
         let address = keyveil_core::host::local_bus(zbus::Address::session()?)?;
-        let bus = zbus::blocking::connection::Builder::address(address)?
-            .method_timeout(std::time::Duration::from_millis(150))
-            .build()?;
-        zbus::blocking::Proxy::new_owned(
+        let bus = zbus::connection::Builder::address(address)
+            .method_timeout(Self::BUDGET)
+            .build()
+            .await?;
+        zbus::Proxy::new_owned(
             bus,
             "org.fcitx.Fcitx5",
             "/controller",
             "org.fcitx.Fcitx.Controller1",
         )
+        .await
         .map(Self)
     }
 
     pub fn current(&self) -> Option<InputMethod> {
-        let id: String = self
-            .0
-            .call_with_flags(
-                "CurrentInputMethod",
-                zbus::proxy::MethodFlags::NoAutoStart.into(),
-                &(),
-            )
-            .ok()??;
+        let query = self.0.call_with_flags(
+            "CurrentInputMethod",
+            zbus::proxy::MethodFlags::NO_AUTO_START,
+            &(),
+        );
+        let id: String = keyveil_core::host::bus_with_timeout(query, Self::BUDGET).ok()??;
         InputMethod::from_id(&id)
     }
 }

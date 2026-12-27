@@ -1,4 +1,5 @@
-use std::{future::Future, time::Duration};
+use keyveil_core::host::bus_with_timeout;
+use std::time::Duration;
 
 const BUDGET: Duration = Duration::from_millis(200);
 
@@ -6,7 +7,9 @@ pub(super) fn current(unit: &str) -> Option<String> {
     if !concrete_service(unit) {
         return None;
     }
-    bounded(read(unit), BUDGET).flatten()
+    bus_with_timeout(read(unit), BUDGET)
+        .ok()
+        .filter(|state| known_state(state))
 }
 fn concrete_service(unit: &str) -> bool {
     let Some(base) = unit.strip_suffix(".service") else {
@@ -40,14 +43,12 @@ fn known_state(state: &str) -> bool {
             | "maintenance"
     )
 }
-async fn read(unit: &str) -> Option<String> {
-    let address = keyveil_core::host::local_bus(zbus::Address::system().ok()?).ok()?;
+async fn read(unit: &str) -> zbus::Result<String> {
+    let address = keyveil_core::host::local_bus(zbus::Address::system()?)?;
     let connection = zbus::connection::Builder::address(address)
-        .ok()?
         .method_timeout(BUDGET)
         .build()
-        .await
-        .ok()?;
+        .await?;
     let reply = connection
         .call_method(
             Some("org.freedesktop.systemd1"),
@@ -56,9 +57,8 @@ async fn read(unit: &str) -> Option<String> {
             "GetUnit",
             &(unit,),
         )
-        .await
-        .ok()?;
-    let path: zbus::zvariant::OwnedObjectPath = reply.body().deserialize().ok()?;
+        .await?;
+    let path: zbus::OwnedObjectPath = reply.body().deserialize()?;
     let reply = connection
         .call_method(
             Some("org.freedesktop.systemd1"),
@@ -67,20 +67,9 @@ async fn read(unit: &str) -> Option<String> {
             "Get",
             &("org.freedesktop.systemd1.Unit", "ActiveState"),
         )
-        .await
-        .ok()?;
-    let value: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
-    let state = String::try_from(value).ok()?;
-    known_state(&state).then_some(state)
-}
-fn bounded<F: Future>(future: F, budget: Duration) -> Option<F::Output> {
-    async_io::block_on(futures_lite::future::or(
-        async { Some(future.await) },
-        async {
-            async_io::Timer::after(budget).await;
-            None
-        },
-    ))
+        .await?;
+    let value: zbus::OwnedVariant = reply.body().deserialize()?;
+    String::try_from(value)
 }
 
 #[cfg(test)]
@@ -124,13 +113,11 @@ mod tests {
     #[test]
     fn budget_includes_a_connection_that_never_completes() {
         let started = Instant::now();
-        assert_eq!(
-            bounded(std::future::pending::<()>(), Duration::from_millis(20)),
-            None
-        );
+        let pending = std::future::pending::<zbus::Result<()>>();
+        assert!(bus_with_timeout(pending, Duration::from_millis(20)).is_err());
         assert!(started.elapsed() >= Duration::from_millis(20));
         assert!(started.elapsed() < Duration::from_millis(200));
-        assert_eq!(bounded(std::future::ready(42), BUDGET), Some(42));
+        assert_eq!(bus_with_timeout(async { Ok(42) }, BUDGET).unwrap(), 42);
     }
     #[test]
     fn service_preview_uses_the_configured_local_bus() {

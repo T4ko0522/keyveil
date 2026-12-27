@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
-pub fn users(identities: Vec<(String, HashMap<String, OwnedValue>)>) -> Vec<u32> {
+pub fn users(identities: Vec<(String, HashMap<String, OwnedVariant>)>) -> Vec<u32> {
     let mut users = Vec::new();
     for (kind, fields) in identities {
         if kind == "unix-user"
@@ -23,15 +23,15 @@ mod tests {
         let identities = vec![
             (
                 "unix-user".into(),
-                HashMap::from([("uid".into(), OwnedValue::from(42u32))]),
+                HashMap::from([("uid".into(), OwnedVariant::from(42u32))]),
             ),
             (
                 "unix-user".into(),
-                HashMap::from([("uid".into(), OwnedValue::from(42u32))]),
+                HashMap::from([("uid".into(), OwnedVariant::from(42u32))]),
             ),
             (
                 "unix-group".into(),
-                HashMap::from([("uid".into(), OwnedValue::from(7u32))]),
+                HashMap::from([("uid".into(), OwnedVariant::from(7u32))]),
             ),
             ("unix-user".into(), HashMap::new()),
         ];

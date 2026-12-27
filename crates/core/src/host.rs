@@ -46,6 +46,21 @@ pub fn local_bus(address: zbus::Address) -> zbus::Result<zbus::Address> {
     Err(zbus::Error::Address("local D-Bus socket required".into()))
 }
 
+/// Bound the entire D-Bus operation, including the connection and handshake.
+#[cfg(feature = "zbus")]
+pub fn bus_with_timeout<T>(
+    future: impl Future<Output = zbus::Result<T>>,
+    budget: std::time::Duration,
+) -> zbus::Result<T> {
+    zbus::block_on(async {
+        let runtime = zruntime::SharedRuntime::current()?;
+        runtime
+            .timeout(budget, future)
+            .await
+            .map_err(io::Error::from)?
+    })
+}
+
 /// Selected by the distributor at build time, never from runtime PATH.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Program {
@@ -146,17 +161,33 @@ mod tests {
 
     #[test]
     #[cfg(feature = "zbus")]
+    fn bus_deadline_distinguishes_failed_calls_from_timeout() {
+        use std::time::Duration;
+        let budget = Duration::from_millis(20);
+        let failed = bus_with_timeout(async { Err::<(), _>(zbus::Error::InvalidReply) }, budget);
+        assert!(matches!(failed, Err(zbus::Error::InvalidReply)));
+        let late = bus_with_timeout(std::future::pending::<zbus::Result<()>>(), budget);
+        assert!(
+            matches!(late, Err(zbus::Error::InputOutput(e)) if e.kind() == io::ErrorKind::TimedOut)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "zbus")]
     fn bus_endpoints_must_be_local_and_independent_of_the_working_directory() {
         for address in ["unix:path=/run/example/bus", "unix:abstract=fixture"] {
             assert!(local_bus(address.parse().unwrap()).is_ok());
         }
-        for address in [
-            "unix:path=relative",
-            "tcp:host=localhost,port=1234",
-            "unixexec:path=/bin/false",
-        ] {
+        for address in ["unix:path=relative", "tcp:host=localhost,port=1234"] {
             assert!(local_bus(address.parse().unwrap()).is_err());
         }
+        // zbus can reject disabled transports at parse time.
+        assert!(
+            "unixexec:path=/bin/false"
+                .parse()
+                .and_then(local_bus)
+                .is_err()
+        );
     }
 
     #[test]

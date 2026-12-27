@@ -154,47 +154,45 @@ pub(super) unsafe fn round_trip(lib: &Library) {
         let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
         let counts = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
         let connect = |count| {
-            Builder::address(address.as_str())
-                .unwrap()
-                .serve_at("/test/callback", Callback(count))
-                .unwrap()
-                .build()
-                .unwrap()
+            zbus::block_on(
+                Builder::address(address.as_str())
+                    .serve_at("/test/callback", Callback(count))
+                    .build(),
+            )
+            .unwrap()
         };
         let first = connect(counts[0].clone());
         let next = connect(counts[1].clone());
         let request = |connection: &Connection, method: &str| {
-            connection
-                .call_method(
-                    Some(service.destination.as_str()),
-                    "/org/gnome/keyring/Prompter",
-                    Some("org.gnome.keyring.internal.Prompter"),
-                    method,
-                    &(zbus::zvariant::ObjectPath::try_from("/test/callback").unwrap(),),
-                )
-                .unwrap()
+            zbus::block_on(connection.call_method(
+                Some(service.destination.as_str()),
+                "/org/gnome/keyring/Prompter",
+                Some("org.gnome.keyring.internal.Prompter"),
+                method,
+                &(zbus::ObjectPath::try_from("/test/callback").unwrap(),),
+            ))
+            .unwrap()
         };
         request(&first, "BeginPrompting");
         ready(&counts[0]);
         request(&next, "BeginPrompting");
-        first.close().unwrap();
+        zbus::block_on(first.close()).unwrap();
         ready(&counts[1]);
         // The surviving sender retains its own callback after the other ends.
-        let error = next
-            .call_method(
-                Some(service.destination.as_str()),
-                "/org/gnome/keyring/Prompter",
-                Some("org.gnome.keyring.internal.Prompter"),
-                "PerformPrompt",
-                &(
-                    zbus::zvariant::ObjectPath::try_from("/test/callback").unwrap(),
-                    "password",
-                    std::collections::HashMap::<String, zbus::zvariant::Value<'_>>::new(),
-                    "",
-                ),
-            )
-            .unwrap_err()
-            .to_string();
+        let error = zbus::block_on(next.call_method(
+            Some(service.destination.as_str()),
+            "/org/gnome/keyring/Prompter",
+            Some("org.gnome.keyring.internal.Prompter"),
+            "PerformPrompt",
+            &(
+                zbus::ObjectPath::try_from("/test/callback").unwrap(),
+                "password",
+                std::collections::HashMap::<String, zbus::Variant<'_>>::new(),
+                "",
+            ),
+        ))
+        .unwrap_err()
+        .to_string();
         assert!(
             error.contains("Invalid secret exchange received"),
             "{error}"

@@ -5,10 +5,10 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
 };
-use zbus::{blocking::Proxy, zvariant::OwnedValue};
+use zbus::{OwnedVariant, Proxy};
 
-type Subject = (String, HashMap<String, OwnedValue>);
-type Identity = (String, HashMap<String, OwnedValue>);
+type Subject = (String, HashMap<String, OwnedVariant>);
+type Identity = (String, HashMap<String, OwnedVariant>);
 struct Bus(Child);
 impl Drop for Bus {
     fn drop(&mut self) {
@@ -78,7 +78,10 @@ impl Agent {
                 return Err(AgentError::Cancelled("fixture cancellation".into()));
             }
             // Await through zbus's async executor without blocking cancellation dispatch.
-            async_io::Timer::after(std::time::Duration::from_millis(5)).await;
+            zruntime::SharedRuntime::current()
+                .unwrap()
+                .sleep(std::time::Duration::from_millis(5))
+                .await;
         }
     }
     fn cancel_authentication(&self, cookie: &str) -> Result<(), AgentError> {
@@ -116,64 +119,67 @@ fn private_bus_registration_conflict_and_cookie_cancellation() {
         "private dbus-daemon returned no address"
     );
     let pending = Arc::new(Mutex::new(Pending::default()));
-    let server = zbus::blocking::connection::Builder::address(address)
-        .unwrap()
-        .name("org.freedesktop.PolicyKit1")
-        .unwrap()
-        .serve_at(
-            "/org/freedesktop/PolicyKit1/Authority",
-            Authority::default(),
-        )
-        .unwrap()
-        .build()
-        .unwrap();
-    let client = zbus::blocking::connection::Builder::address(address)
-        .unwrap()
-        .serve_at("/fixture/Agent", Agent(pending.clone()))
-        .unwrap()
-        .build()
-        .unwrap();
-    let authority = Proxy::new(
+    let server = zbus::block_on(
+        zbus::connection::Builder::address(address)
+            .name("org.freedesktop.PolicyKit1")
+            .serve_at(
+                "/org/freedesktop/PolicyKit1/Authority",
+                Authority::default(),
+            )
+            .build(),
+    )
+    .unwrap();
+    let client = zbus::block_on(
+        zbus::connection::Builder::address(address)
+            .serve_at("/fixture/Agent", Agent(pending.clone()))
+            .build(),
+    )
+    .unwrap();
+    let authority = zbus::block_on(Proxy::new(
         &client,
         "org.freedesktop.PolicyKit1",
         "/org/freedesktop/PolicyKit1/Authority",
         "org.freedesktop.PolicyKit1.Authority",
-    )
+    ))
     .unwrap();
     let subject = || {
         (
             "unix-session".to_owned(),
             HashMap::from([(
                 "session-id".to_owned(),
-                OwnedValue::from(zbus::zvariant::Str::from("fixture")),
+                OwnedVariant::from(zbus::Str::from("fixture")),
             )]),
         )
     };
     let path = "/fixture/Agent";
-    authority
-        .call::<_, _, ()>("RegisterAuthenticationAgent", &(subject(), "C", &path))
-        .unwrap();
+    zbus::block_on(
+        authority.call::<_, _, ()>("RegisterAuthenticationAgent", &(subject(), "C", &path)),
+    )
+    .unwrap();
     assert!(
-        authority
-            .call::<_, _, ()>("RegisterAuthenticationAgent", &(subject(), "C", &path))
-            .is_err()
+        zbus::block_on(
+            authority.call::<_, _, ()>("RegisterAuthenticationAgent", &(subject(), "C", &path))
+        )
+        .is_err()
     );
-    authority
-        .call::<_, _, ()>("UnregisterAuthenticationAgent", &(subject(), &path))
-        .unwrap();
-    authority
-        .call::<_, _, ()>("RegisterAuthenticationAgent", &(subject(), "C", &path))
-        .unwrap();
-    let agent = Proxy::new(
+    zbus::block_on(
+        authority.call::<_, _, ()>("UnregisterAuthenticationAgent", &(subject(), &path)),
+    )
+    .unwrap();
+    zbus::block_on(
+        authority.call::<_, _, ()>("RegisterAuthenticationAgent", &(subject(), "C", &path)),
+    )
+    .unwrap();
+    let agent = zbus::block_on(Proxy::new(
         &server,
         client.unique_name().unwrap().as_str(),
         "/fixture/Agent",
         "org.freedesktop.PolicyKit1.AuthenticationAgent",
-    )
+    ))
     .unwrap();
     std::thread::scope(|scope| {
         let begin = scope.spawn(|| {
-            agent.call::<_, _, ()>(
+            zbus::block_on(agent.call::<_, _, ()>(
                 "BeginAuthentication",
                 &(
                     "fixture.action",
@@ -183,7 +189,7 @@ fn private_bus_registration_conflict_and_cookie_cancellation() {
                     "cookie",
                     Vec::<Identity>::new(),
                 ),
-            )
+            ))
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while pending.lock().unwrap().cookie.is_none() {
@@ -191,13 +197,9 @@ fn private_bus_registration_conflict_and_cookie_cancellation() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(
-            agent
-                .call::<_, _, ()>("CancelAuthentication", &("wrong",))
-                .is_err()
+            zbus::block_on(agent.call::<_, _, ()>("CancelAuthentication", &("wrong",))).is_err()
         );
-        agent
-            .call::<_, _, ()>("CancelAuthentication", &("cookie",))
-            .unwrap();
+        zbus::block_on(agent.call::<_, _, ()>("CancelAuthentication", &("cookie",))).unwrap();
         let err = begin.join().unwrap().unwrap_err();
         match err {
             zbus::Error::MethodError(name, _, _) => {
@@ -211,7 +213,7 @@ fn private_bus_registration_conflict_and_cookie_cancellation() {
 struct Login;
 #[zbus::interface(name = "org.freedesktop.login1.Manager")]
 impl Login {
-    fn get_session(&self, id: &str) -> zbus::fdo::Result<zbus::zvariant::ObjectPath<'static>> {
+    fn get_session(&self, id: &str) -> zbus::fdo::Result<zbus::ObjectPath<'static>> {
         if id != "fixture" {
             return Err(zbus::fdo::Error::UnknownObject("session".into()));
         }
@@ -223,7 +225,7 @@ struct LocalSession(u32);
 #[zbus::interface(name = "org.freedesktop.login1.Session")]
 impl LocalSession {
     #[zbus(property)]
-    fn user(&self) -> (u32, zbus::zvariant::ObjectPath<'static>) {
+    fn user(&self) -> (u32, zbus::ObjectPath<'static>) {
         (self.0, "/fixture/user".try_into().unwrap())
     }
     #[zbus(property)]
@@ -292,23 +294,19 @@ fn keyveil_registers_and_exits_on_authority_loss() {
     let address = address.trim();
     assert!(address.starts_with("unix:"));
     let (tx, rx) = std::sync::mpsc::channel();
-    let server = zbus::blocking::connection::Builder::address(address)
-        .unwrap()
-        .name("org.freedesktop.login1")
-        .unwrap()
-        .name("org.freedesktop.PolicyKit1")
-        .unwrap()
-        .serve_at("/org/freedesktop/login1", Login)
-        .unwrap()
-        .serve_at(
-            "/fixture/session",
-            LocalSession(fs::metadata(runtime).unwrap().uid()),
-        )
-        .unwrap()
-        .serve_at("/org/freedesktop/PolicyKit1/Authority", Registration(tx))
-        .unwrap()
-        .build()
-        .unwrap();
+    let server = zbus::block_on(
+        zbus::connection::Builder::address(address)
+            .name("org.freedesktop.login1")
+            .name("org.freedesktop.PolicyKit1")
+            .serve_at("/org/freedesktop/login1", Login)
+            .serve_at(
+                "/fixture/session",
+                LocalSession(fs::metadata(runtime).unwrap().uid()),
+            )
+            .serve_at("/org/freedesktop/PolicyKit1/Authority", Registration(tx))
+            .build(),
+    )
+    .unwrap();
     let mut child = Bus(
         Command::new(std::env::var_os("KEYVEIL_POLKIT_AGENT").unwrap())
             .env_clear()
@@ -325,12 +323,12 @@ fn keyveil_registers_and_exits_on_authority_loss() {
             .unwrap(),
     );
     let (sender, path) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    let proxy = Proxy::new(
+    let proxy = zbus::block_on(Proxy::new(
         &server,
         sender.as_str(),
         path.as_str(),
         "org.freedesktop.PolicyKit1.AuthenticationAgent",
-    )
+    ))
     .unwrap();
     std::thread::scope(|scope| {
         let begin = scope.spawn(|| {
@@ -339,11 +337,11 @@ fn keyveil_registers_and_exits_on_authority_loss() {
                 .map(|uid| {
                     (
                         "unix-user".into(),
-                        HashMap::from([("uid".into(), OwnedValue::from(uid))]),
+                        HashMap::from([("uid".into(), OwnedVariant::from(uid))]),
                     )
                 })
                 .collect();
-            proxy.call::<_, _, ()>(
+            zbus::block_on(proxy.call::<_, _, ()>(
                 "BeginAuthentication",
                 &(
                     "fixture.action",
@@ -353,7 +351,7 @@ fn keyveil_registers_and_exits_on_authority_loss() {
                     "cookie",
                     users,
                 ),
-            )
+            ))
         });
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut stream = loop {
@@ -375,7 +373,7 @@ fn keyveil_registers_and_exits_on_authority_loss() {
         assert!(line.contains(r#""kind":"Interaction""#));
         assert!(!line.contains("fixture") && !line.contains("cookie"));
         stream.write_all(b"\"Queued\"\n").unwrap();
-        server.release_name("org.freedesktop.PolicyKit1").unwrap();
+        zbus::block_on(server.release_name("org.freedesktop.PolicyKit1")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         while child.0.try_wait().unwrap().is_none() {
             if Instant::now() > deadline {

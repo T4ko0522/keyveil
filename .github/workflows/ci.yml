@@ -136,7 +136,7 @@ jobs:
           cargo test --locked -p keyveil-credentials --bin keyveil-gpg --test git_signing
           cargo test --locked -p keyveil-daemon --bin keyveild -- sudo_guard::tests session::tests
           cargo build --locked -p keyveil-cli --bin keyveil -p keyveil-daemon --bin keyveild
-          cargo run --locked --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin session -- target/debug/keyveild target/debug/keyveil
+          cargo run --locked -p keyveil-daemon --example session -- target/debug/keyveild target/debug/keyveil
 
   publish:
     needs: [format, rust, preview, linux]

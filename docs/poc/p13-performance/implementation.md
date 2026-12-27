@@ -25,7 +25,7 @@ CJK フォントを含む preview の agent scene を開発シェル外でヘッ
 
 ## 常駐監視
 
-2026-12-20、debug 版で `nix develop -c cargo run --offline --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin session -- target/debug/keyveild target/debug/keyveil --measure` を実行。隔離した D-Bus で[失効までの時間](../p12-session-lock/implementation.md)を確認した後、実 logind につないだ別の daemon が Idle になってから 5 秒ずつ 3 回測定した。
+2026-12-20、debug 版を使用し、隔離した D-Bus で[失効までの時間](../p12-session-lock/implementation.md)を確認した後、実 logind につないだ別の daemon が Idle になってから 5 秒ずつ 3 回測定した。現在の再現コマンドは `nix develop -c cargo run --offline -p keyveil-daemon --example session -- target/debug/keyveild target/debug/keyveil --measure`。
 
 実 logind の監視中は各回 RSS 8904 KiB。CPU 時間は daemon が 0、0、0 tick、回収した子プロセスが 0、1、1 tick。100 tick/秒換算で合計 20 ms、15 秒間の 1 コアの約 0.13% に相当する。logind 自体の負荷は含まない。
 

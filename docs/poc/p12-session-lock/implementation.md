@@ -4,7 +4,7 @@
 
 [結論と制約](summary.md)
 
-`nix develop -c cargo run --manifest-path poc/Cargo.toml -p keyveil-daemon-poc --bin session -- /絶対パス/keyveild /絶対パス/keyveil` を開発用バイナリで実行した。一時 HOME と PATH の Rust 製 loginctl を利用。実際の daemon がロック・非アクティブで失効し、解除後は再送せず新しい要求だけを受け付けた。終了後に試験プロセスを回収した。PATH を設定する配布用ラッパーはこの検証に使わない。
+開発用バイナリと一時 HOME、PATH の Rust 製 loginctl を利用した。実際の daemon がロック・非アクティブで失効し、解除後は再送せず新しい要求だけを受け付けた。終了後に試験プロセスを回収した。PATH を設定する配布用ラッパーはこの検証に使わない。
 
 同じ session PoC に Rust 製の通知子を追加した。試験ファイルを開いたまま模擬ロックすると標準入力が EOF になり、子の終了と回収を確認した。解除後も通知は再開せず、開き直したときだけ新しい子が起動し、閉じると終了した。実際の画面ロックと Rune の描画はこの検証に含まない。
 
@@ -28,6 +28,8 @@
 いずれも Idle に戻ってから 3 秒間、通知は再表示されなかった。レイヤーとプロセスは照会ごとに約 150 ms 待って観測したため、上記の時間は実際の画面消去に要した時間を示さない。秘密入力や実認証は行っていない。
 
 ## logind の直接照会
+
+現在の再現コマンドは `nix develop -c cargo run --locked -p keyveil-daemon --example session -- target/debug/keyveild target/debug/keyveil`。
 
 `session` PoC の模擬 loginctl を隔離した D-Bus 上の login1 サービスに置き換え、開発版の CLI とデーモンで再実行した。ロック、スリープ、バス切断時の要求失効と新規受付の拒否を確認した。`keyveil doctor --json` でも非アクティブなセッションとデーモンのロックを検出した。今回の変更後は実画面でのロックとサスペンドを試していない。
 

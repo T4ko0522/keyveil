@@ -11,7 +11,7 @@ fn git_https_credential_fill_stops_when_display_is_denied() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("keyveil")).unwrap();
     let socket = UnixListener::bind(dir.path().join("keyveil/daemon.sock")).unwrap();
-    let mut git = Process::new("git")
+    let mut git = Process::new(keyveil_core::host::Program::Git.path())
         .args(["credential", "fill"])
         .current_dir(dir.path())
         .env_clear()

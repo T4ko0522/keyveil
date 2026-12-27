@@ -1,3 +1,4 @@
+mod caller;
 mod desktop;
 
 fn main() -> std::process::ExitCode {

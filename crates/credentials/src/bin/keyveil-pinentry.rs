@@ -1,3 +1,5 @@
+mod caller;
+
 use keyveil_credentials::{
     display::{RuneUi, SigningPanel},
     pinentry::{self, Prompt, Ui},
@@ -8,6 +10,7 @@ use std::{io, os::unix::net::UnixStream, process::ExitCode, sync::Arc};
 
 struct Session {
     ui: RuneUi,
+    caller: Option<caller::Caller>,
     listener: Option<Listener>,
     stream: Option<Arc<UnixStream>>,
     panel: Option<SigningPanel>,
@@ -28,6 +31,7 @@ impl Ui for Session {
         }
     }
     fn input(&mut self, prompt: Prompt) -> Option<SecretString> {
+        self.caller.as_ref()?.validate().ok()?;
         if let Some(stream) = self.listener.take().and_then(Listener::accept) {
             // gpg-agent waits for its direct child to exit before signing. The child
             // inherits the Assuan pipes and owns the panel through SIG_CREATED.
@@ -46,21 +50,45 @@ impl Ui for Session {
         }
         self.reset();
         let Some(stream) = &self.stream else {
-            return self.ui.input(prompt);
+            let pin = self.ui.input(prompt);
+            self.caller.as_ref()?.validate().ok()?;
+            return pin;
         };
         let (pin, panel) = self.ui.signing_input(prompt, stream.clone());
         self.panel = Some(panel);
+        self.caller.as_ref()?.validate().ok()?;
         pin
     }
     fn message(&mut self, prompt: Prompt) -> bool {
+        if self
+            .caller
+            .as_ref()
+            .is_none_or(|caller| caller.validate().is_err())
+        {
+            return false;
+        }
         self.reset();
         self.ui.message(prompt)
     }
     fn confirm(&mut self, prompt: Prompt) -> bool {
+        if self
+            .caller
+            .as_ref()
+            .is_none_or(|caller| caller.validate().is_err())
+        {
+            return false;
+        }
         self.reset();
         self.ui.confirm(prompt)
     }
     fn blocked(&mut self, prompt: Prompt) {
+        if self
+            .caller
+            .as_ref()
+            .is_none_or(|caller| caller.validate().is_err())
+        {
+            return;
+        }
         self.reset();
         self.ui.blocked(prompt);
     }
@@ -75,6 +103,7 @@ fn main() -> ExitCode {
     };
     let mut session = Session {
         ui,
+        caller: caller::Caller::capture(caller::Source::Pinentry).ok(),
         listener: Listener::bind().ok(),
         stream: None,
         panel: None,

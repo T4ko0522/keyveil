@@ -1,3 +1,5 @@
+mod caller;
+
 use keyveil_credentials::{askpass, display::RuneUi, pinentry::Prompt, signing};
 use keyveil_overlay::CredentialOperation;
 use std::{
@@ -102,6 +104,11 @@ fn run() -> Result<(), ()> {
         });
         return Ok(());
     }
+    let caller = if mode.is_none() {
+        Some(caller::Caller::capture(caller::Source::Ssh).map_err(|_| ())?)
+    } else {
+        None
+    };
     let mut ui = RuneUi::load().map_err(|_| ())?;
     let (pid_var, operation) = if env::var_os("KEYVEIL_SSH_SIGN_PID").is_some() {
         ("KEYVEIL_SSH_SIGN_PID", CredentialOperation::SshSign)
@@ -126,6 +133,11 @@ fn run() -> Result<(), ()> {
             }
         }
         let mut response = response_pipe().map_err(|_| ())?;
+        caller
+            .as_ref()
+            .ok_or(())?
+            .validate_response(&response)
+            .map_err(|_| ())?;
         let (secret, panel) = ui.operation_input(
             Prompt {
                 description: prompt,
@@ -135,13 +147,25 @@ fn run() -> Result<(), ()> {
             operation,
             response.try_clone().map_err(|_| ())?,
         );
-        let result = secret
-            .ok_or(())
+        let result = caller
+            .as_ref()
+            .ok_or(())?
+            .validate_response(&response)
+            .map_err(|_| ())
+            .and_then(|_| secret.ok_or(()))
             .and_then(|secret| askpass::respond(secret, &mut response).map_err(|_| ()));
         // Release OpenSSH while the detached panel waits for completion.
         drop(response);
         panel.wait();
         return result;
+    }
+    if let Some(caller) = caller {
+        let secret = ui.askpass_input(askpass::Source::Ssh, &prompt).ok_or(())?;
+        caller.validate().map_err(|_| ())?;
+        let mut response = keyveil_credentials::memory::response_file().map_err(|_| ())?;
+        askpass::respond(secret, &mut response).map_err(|_| ())?;
+        askpass::Ui::response_sent(&mut ui);
+        return Ok(());
     }
     askpass::run(
         mode.as_deref(),

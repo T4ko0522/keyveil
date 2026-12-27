@@ -14,6 +14,8 @@ Rune Runtime で入力欄の Enter、確認ボタン、折りたたみと取消�
 
 ## 認証元との接続
 
+AskPass と Pinentry は秘密の入力前と返却前に、親プロセスの生存、配布時に指定した実行ファイル、応答パイプを照合する。Pinentry は要求パイプも確認する。sudo 用の AskPass では、ホストの実効 UID が 0 の親はその権限を信頼し、実行ファイルと親側の FD の照合を省く。標準の呼び出しには一回限りの認可情報がないため、正規の親プロセス内部で動くコードまでは認証できない。
+
 2026-12-20、隔離した Sway 1.12 と専用の keyveild で検証。一時ディレクトリの gpg-agent に `keyveil-pinentry` を指定し、[未対応コマンドへの応答](https://github.com/T4ko0522/keyveil/issues/21)を修正後、試験データの復号とキャッシュによる再復号、入力中の Esc による取消、確認画面の OK 応答を確認した。
 
 試験プロセスだけで `SSH_ASKPASS` に `keyveil-ssh-askpass` を指定。暗号化した一時鍵を `ssh-keygen -y` で読み込み、Esc では読み込みに失敗した。`ssh-add` で専用エージェントに登録し、AskPass を無効にして `ssh-add -T` の署名・検証に成功した。

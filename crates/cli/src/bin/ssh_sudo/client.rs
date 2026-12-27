@@ -4,7 +4,10 @@ use super::{
     wire,
 };
 use keyveil_core::{Config, japanese};
-use keyveil_daemon::{Client, Command, Event, Kind};
+use keyveil_daemon::{
+    Client, Kind,
+    lease::{LeaseSession, Spec},
+};
 use keyveil_history::{History, Observation, Reason, Record};
 use keyveil_overlay::{CredentialAnswer, OverlayState, Scene, ui};
 use std::{
@@ -18,11 +21,24 @@ use std::{
 const TICK: Duration = Duration::from_millis(35);
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+#[path = "client/runtime.rs"]
+mod runtime;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResultCode {
     Denied,
     Unknown,
     Exited(u8),
+}
+
+impl keyveil_cli::request::Resolution for ResultCode {
+    fn result_view(&self) -> Option<keyveil_cli::request::ResultView> {
+        None
+    }
+
+    fn sudo_end(&self) -> keyveil_cli::request::SudoEnd {
+        keyveil_cli::request::SudoEnd::Release
+    }
 }
 
 impl ResultCode {
@@ -137,6 +153,10 @@ impl Connection {
         writeln!(tx, "{text}")?;
         tx.flush()
     }
+    fn approve(&mut self, text: &str) -> io::Result<()> {
+        let tx = self.child.stdin.as_mut().ok_or(INVALID)?;
+        write_approval(&mut self.sent, tx, text)
+    }
     fn output(&self) -> io::Result<&std::process::ChildStdout> {
         self.child.stdout.as_ref().ok_or_else(|| INVALID.into())
     }
@@ -170,6 +190,16 @@ impl Connection {
     }
 }
 
+fn write_approval(sent: &mut bool, tx: &mut impl Write, text: &str) -> io::Result<()> {
+    if *sent {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // A write may fail after a prefix reached the remote helper.
+    *sent = true;
+    writeln!(tx, "{text}")?;
+    tx.flush()
+}
+
 impl Drop for Connection {
     fn drop(&mut self) {
         // EOF is also a cancellation. Do not reconnect, even if the outcome is lost.
@@ -190,12 +220,13 @@ impl Drop for Connection {
 }
 
 type Snapshot = (bool, bool, u64, Option<keyveil_overlay::LaunchPermit>);
+type Frame = (u64, Instant);
 
 trait MonitorUi {
     fn snapshot(
         &self,
         reply: mpsc::Sender<Snapshot>,
-        presented: mpsc::Sender<u64>,
+        presented: mpsc::Sender<Frame>,
         shown: Option<u64>,
     );
     fn focus(&self);
@@ -206,7 +237,7 @@ impl MonitorUi for ui::Panel {
     fn snapshot(
         &self,
         reply: mpsc::Sender<Snapshot>,
-        presented: mpsc::Sender<u64>,
+        presented: mpsc::Sender<Frame>,
         shown: Option<u64>,
     ) {
         self.update_if(move |s, context| {
@@ -215,12 +246,10 @@ impl MonitorUi for ui::Panel {
             if observe {
                 // Retry discarded frames. A transparent entrance frame or a
                 // previous expansion cannot attest to the current prompt.
+                let mut gate = s.presentation_gate();
                 context.after_presented(move |s: &mut OverlayState, outcome, _| {
-                    if s.presentation_generation() == generation
-                        && ui::input_ready(s)
-                        && matches!(outcome, ui::PresentedOutcome::Presented(Some(_)))
-                    {
-                        let _ = presented.send(generation);
+                    if gate.confirm_frame(s, outcome) {
+                        let _ = presented.send((generation, Instant::now()));
                     }
                 });
             }
@@ -253,17 +282,6 @@ impl MonitorUi for ui::Panel {
     }
 }
 
-fn poll(client: &mut Client, id: &str, panel: &impl MonitorUi) -> io::Result<()> {
-    match client.send(&Command::Poll)? {
-        Event::Granted { id: own } if own == id => Ok(()),
-        Event::Focus { id: own } if own == id => {
-            panel.focus();
-            Ok(())
-        }
-        _ => Err(io::ErrorKind::PermissionDenied.into()),
-    }
-}
-
 fn commit_approval(
     shown: Option<u64>,
     generation: u64,
@@ -273,71 +291,6 @@ fn commit_approval(
     !held && shown == Some(generation) && permit.commit()
 }
 
-fn monitor(
-    panel: &impl MonitorUi,
-    client: &mut Client,
-    id: &str,
-    link: &mut Connection,
-    request: &Request,
-    end: Instant,
-    shutdown: mpsc::Receiver<()>,
-) -> io::Result<ResultCode> {
-    let (tx, frames) = mpsc::channel();
-    let mut shown = None;
-    let mut pending_snapshot = None;
-    while Instant::now() < end && matches!(shutdown.try_recv(), Err(mpsc::TryRecvError::Empty)) {
-        if link.ready()? {
-            return if link.sent {
-                link.result()
-            } else {
-                Ok(ResultCode::Denied)
-            };
-        }
-        poll(client, id, panel)?;
-        // Keep one UI request in flight while servicing the lease and SSH result.
-        let reply = pending_snapshot.get_or_insert_with(|| {
-            let (reply, rx) = mpsc::channel();
-            panel.snapshot(reply, tx.clone(), shown);
-            rx
-        });
-        let (closed, held, generation, permit) = match reply.recv_timeout(TICK) {
-            Ok(snapshot) => {
-                pending_snapshot = None;
-                snapshot
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        };
-        if closed {
-            break;
-        }
-        if !link.sent {
-            for epoch in frames.try_iter() {
-                shown = Some(epoch);
-            }
-            if let Some(permit) = permit {
-                let approve = request.approve(&link.id)?;
-                poll(client, id, panel)?;
-                if link.ready()?
-                    || Instant::now() >= end
-                    || !matches!(shutdown.try_recv(), Err(mpsc::TryRecvError::Empty))
-                    || !commit_approval(shown, generation, held, &permit)
-                {
-                    break;
-                }
-                link.sent = true;
-                link.write(&approve)?;
-                panel.running();
-            }
-        }
-        thread::sleep(TICK);
-    }
-    Ok(if link.sent {
-        ResultCode::Unknown
-    } else {
-        ResultCode::Denied
-    })
-}
 #[cfg(test)]
 #[path = "client/monitoring_tests.rs"]
 mod monitoring_tests;
@@ -391,70 +344,21 @@ pub fn run(request: Request) -> io::Result<ResultCode> {
 fn show(
     request: Request,
     config: Config,
-    mut link: Connection,
-    mut client: Client,
+    link: Connection,
+    client: Client,
     id: String,
     end: Instant,
 ) -> io::Result<ResultCode> {
-    let deadline_ms = (SystemTime::now() + TIMEOUT)
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_millis() as u64;
-    let mut cmd = Command::Request {
-        id: id.clone(),
-        kind: Kind::SshSudo,
-        deadline_ms,
-    };
-    loop {
-        if Instant::now() >= end || link.ready()? {
-            return Ok(ResultCode::Denied);
-        }
-        match client.send(&cmd)? {
-            Event::Granted { id: own } if own == id => break,
-            Event::Queued => {
-                thread::sleep(TICK);
-                cmd = Command::Poll;
-            }
-            _ => return Ok(ResultCode::Denied),
-        }
-    }
+    let lease = LeaseSession::start(client, Spec::new(id, Kind::SshSudo, end, TICK, TICK)?)?;
     let mut state = OverlayState::new(Scene::Confirm);
     state.japanese = japanese();
     state.theme = config.theme;
     state.await_delivery = true;
     state.heading = Some("SSH · AI Sudo".into());
     state.details = request.description(state.japanese);
-    let (done, rx) = mpsc::channel();
-    let (shutdown, disconnected) = mpsc::channel();
-    let result = ui::launch(state, config.overlay, move |panel, app| {
-        thread::spawn(move || {
-            let result = monitor(
-                &panel,
-                &mut client,
-                &id,
-                &mut link,
-                &request,
-                end,
-                disconnected,
-            )
-            .unwrap_or(if link.sent {
-                ResultCode::Unknown
-            } else {
-                ResultCode::Denied
-            });
-            panel.close();
-            app.quit();
-            let _ = client.send(&Command::Release { id });
-            drop(link);
-            let _ = done.send(result);
-        });
-    });
-    drop(shutdown);
-    match rx.recv() {
-        Ok(result) => Ok(result),
-        Err(_) if result.is_err() => Err(io::ErrorKind::NotConnected.into()),
-        Err(_) => Ok(ResultCode::Unknown),
-    }
+    keyveil_cli::request::with_panel(state, config.overlay, move |open, panels| {
+        runtime::monitor(lease, link, &request, end, open, panels)
+    })
 }
 #[cfg(test)]
 mod tests {

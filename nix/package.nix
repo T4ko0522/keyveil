@@ -38,7 +38,11 @@ rustPlatform.buildRustPackage {
     outputHashes."rune-0.0.1" = "sha256-OvxY2V4a93JNwD0XG11O5oH7q+QPMhi4gRH4F5o54is=";
   };
   nativeBuildInputs = [ makeWrapper ];
-  env = programs;
+  env =
+    programs
+    // lib.optionalAttrs (!preview) {
+      KEYVEIL_NOTIFICATION_ICON_URI = "file://${placeholder "out"}/${notificationIcon}";
+    };
   cargoBuildFlags =
     if preview then
       [

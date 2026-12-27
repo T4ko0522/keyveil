@@ -1,4 +1,5 @@
 //! Notification probes on private D-Bus, optionally with an isolated headless compositor.
+//! Set KEYVEIL_TEST_NOTIFICATION_ICON_URI to the expected image-path for packaged daemons.
 #[path = "notifications/openpgp.rs"]
 mod openpgp;
 #[path = "notifications/real.rs"]
@@ -59,14 +60,21 @@ impl Server {
             (
                 "Keyveil",
                 0,
-                "",
+                "keyveil",
                 "Keyveil",
                 "Waiting for a security key touch",
                 0
             )
         );
         assert!(actions.is_empty());
-        assert_eq!(hints.len(), 1);
+        let image_path = env::var("KEYVEIL_TEST_NOTIFICATION_ICON_URI").ok();
+        assert_eq!(hints.len(), if image_path.is_some() { 2 } else { 1 });
+        assert_eq!(
+            hints
+                .get("image-path")
+                .and_then(|v| <&str>::try_from(v).ok()),
+            image_path.as_deref()
+        );
         assert_eq!(
             hints
                 .get("suppress-sound")

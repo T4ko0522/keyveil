@@ -1,5 +1,7 @@
 # Phase 3　常駐処理とタッチ通知
 
+Nix 版のタッチ待ち・抜き忘れ通知に [Keyveil のアイコン](../../assets/keyveil.svg)を指定した。隔離した mako ではアイコン名や SVG の指定だけでは表示されなかったため、同梱の PNG を `image-path` で渡す。NixOS 版と汎用 Linux 版の両方で、タッチ待ち通知にロゴが表示され、待機終了時と設定の再読み込みによる無効化時に消えることを確認した。
+
 専用 D-Bus の模擬 logind と実デーモンで待機ファイルを開閉し、効果音と読み上げを個別に有効化した。`canberra-gtk-play` と `spd-say` ・ espeak-ng の各出力を、隔離 PulseAudio の null sink で確認した。英語の固定文言を使い、各出力でゼロ以外の音声データが得られた。ホストの音声デバイスは使っていない。
 
 [昇格後の切断 #78](https://github.com/T4ko0522/keyveil/issues/78) と [SSH での中断 #81](https://github.com/T4ko0522/keyveil/issues/81) を修正。ローカルと SSH の AI Sudo で表示権が有効な間だけ、次のメッセージを最大 5 秒待つ。対象 19 件で失効・受信途中の停止や SSH へのローカル許可の未発行を確認した。

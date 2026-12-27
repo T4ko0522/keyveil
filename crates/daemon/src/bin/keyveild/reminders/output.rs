@@ -196,16 +196,19 @@ impl NotificationSink for Bus {
     fn notify(&mut self, index: usize) -> Option<u32> {
         let body = message(index, self.japanese);
         let result: zbus::Result<u32> = self.proxy().and_then(|proxy| {
-            let hints = std::collections::HashMap::from([(
+            let mut hints = std::collections::HashMap::from([(
                 "suppress-sound",
                 zbus::zvariant::Value::Bool(true),
             )]);
+            if let Some(uri) = option_env!("KEYVEIL_NOTIFICATION_ICON_URI") {
+                hints.insert("image-path", zbus::zvariant::Value::from(uri));
+            }
             proxy.call(
                 "Notify",
                 &(
                     "Keyveil",
                     0u32,
-                    "",
+                    "keyveil",
                     "Keyveil",
                     body,
                     Vec::<&str>::new(),

@@ -8,6 +8,7 @@ mod export;
 mod history;
 mod mcp;
 pub mod plugin;
+pub mod request;
 mod session;
 mod status;
 mod streams;

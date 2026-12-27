@@ -34,7 +34,7 @@ fn harness_logo(name: &str) -> Option<&'static Icon> {
 fn provider_logo(name: &str) -> Option<&'static Icon> {
     Some(match name.to_ascii_lowercase().as_str() {
         "openai" => logo!(lobe, "openai"),
-        "opencode" => logo!(vendor, "opencode"),
+        "opencode" | "opencode-go" => logo!(vendor, "opencode"),
         "vertex" | "anthropic-google-cloud" => logo!(vendor, "google"),
         "cursor" => logo!(lobe, "cursor"),
         "anthropic" => logo!(lobe, "anthropic"),
@@ -44,7 +44,38 @@ fn provider_logo(name: &str) -> Option<&'static Icon> {
         "openrouter" => logo!(vendor, "openrouter"),
         "azure" => logo!(lobe, "azure"),
         "deepseek" => logo!(lobe, "deepseek"),
+        "kimi" | "moonshot" | "moonshotai" => logo!(lobe, "kimi-color"),
+        "glm" | "zai" | "zhipuai" => logo!(lobe, "zai"),
+        "xiaomi" | "mimo" => logo!(lobe, "xiaomimimo"),
+        "tencent" | "hunyuan" => logo!(lobe, "hunyuan-color"),
+        "meta" => logo!(lobe, "meta-color"),
+        "nvidia" => logo!(lobe, "nvidia-color"),
+        "minimax" => logo!(lobe, "minimax-color"),
+        "qwen" | "alibaba" => logo!(lobe, "qwen-color"),
+        "mistral" => logo!(lobe, "mistral-color"),
+        "xai" => logo!(lobe, "xai"),
         _ => return None,
+    })
+}
+
+fn service_logo(provider: &str, model: &str) -> Option<&'static Icon> {
+    if !provider.eq_ignore_ascii_case("opencode") && !provider.eq_ignore_ascii_case("opencode-go") {
+        return provider_logo(provider);
+    }
+    // The API service remains the source label, even when its model has a known brand.
+    let model = model.to_ascii_lowercase();
+    let family = model.split(['-', ' ']).next().unwrap_or_default();
+    provider_logo(match family {
+        "gpt" | "o3" | "o4" => "openai",
+        "claude" => "anthropic",
+        "gemini" => "google",
+        "grok" => "xai",
+        "hy3" | "hy4" | "hy4.1" => "tencent",
+        "muse" => "meta",
+        "nemotron" => "nvidia",
+        "qwen3" | "qwen3.5" | "qwen3.6" | "qwen3.7" | "qwen3.8" | "qwen4" => "qwen",
+        "deepseek" | "kimi" | "mimo" | "glm" | "minimax" | "mistral" => family,
+        _ => provider,
     })
 }
 
@@ -73,7 +104,12 @@ fn source(
     item
 }
 
-pub(super) fn logos(harness: &SourceLabel, provider: &SourceLabel, font: rune::TextStyle) -> El {
+pub(super) fn logos(
+    harness: &SourceLabel,
+    provider: &SourceLabel,
+    model: &str,
+    font: rune::TextStyle,
+) -> El {
     row()
         .items_center()
         .gap(8.)
@@ -85,7 +121,7 @@ pub(super) fn logos(harness: &SourceLabel, provider: &SourceLabel, font: rune::T
         ))
         .child(source(
             provider,
-            provider_logo(&provider.name),
+            service_logo(&provider.name, model),
             "provider",
             font,
         ))
@@ -94,6 +130,37 @@ pub(super) fn logos(harness: &SourceLabel, provider: &SourceLabel, font: rune::T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_shows_the_model_brand() {
+        for (model, expected) in [
+            ("deepseek-v4.1-flash-free", "deepseek"),
+            ("kimi-k2.5-free", "kimi-color"),
+            ("hy4-flash-free", "hunyuan-color"),
+            ("mimo-v2.6-flash-free", "xiaomimimo"),
+            ("muse-ember-1.1-free", "meta-color"),
+            ("nemotron-3.5-lightning-free", "nvidia-color"),
+            ("nemotron-3.5-super-vl-free", "nvidia-color"),
+            ("big-pickle", "opencode"),
+            ("iceman-free", "opencode"),
+            ("", "opencode"),
+        ] {
+            assert_eq!(
+                service_logo("OpenCode", model).unwrap().name,
+                expected,
+                "{model}"
+            );
+        }
+        assert_eq!(
+            service_logo("opencode-go", "Kimi-K3").unwrap().name,
+            "kimi-color"
+        );
+        assert_eq!(
+            service_logo("openrouter", "kimi-k3").unwrap().name,
+            "openrouter"
+        );
+        assert!(service_logo("?", "kimi-k3").is_none());
+    }
 
     #[test]
     fn pi_and_t3code_have_distinct_marks() {

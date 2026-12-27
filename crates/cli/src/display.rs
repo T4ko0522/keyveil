@@ -49,6 +49,7 @@ pub fn agent(inv: &Invocation, identity: &Identity, cache: bool, theme: Theme) -
         },
     );
     state.heading = Some(format!("{}{}", model.prefix, model.name));
+    state.model_id = identity.model.value.clone();
     state.command = review::command(inv, cache, &mut state.warnings);
     if cache {
         state.scene = Scene::Countdown;

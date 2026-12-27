@@ -278,7 +278,12 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     let leading = if let Some((harness, provider)) = &s.sources
         && !matches!(s.scene, Scene::Success | Scene::Error | Scene::Unknown)
     {
-        brands::logos(harness, provider, body_font)
+        brands::logos(
+            harness,
+            provider,
+            s.model_id.as_deref().unwrap_or_default(),
+            body_font,
+        )
     } else {
         status_icon(s, accent(s), animate)
     };

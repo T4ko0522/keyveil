@@ -199,6 +199,8 @@ pub struct OverlayState {
     pub operation: Option<CredentialOperation>,
     /// Harness and provider display names, including provenance when applicable.
     pub sources: Option<(SourceLabel, SourceLabel)>,
+    /// Model ID before adding localized provenance or status text.
+    pub model_id: Option<String>,
     pub command: String,
     /// Original provider invocation shown while the elevation command is folded.
     pub provider_command: Option<String>,
@@ -438,6 +440,7 @@ impl OverlayState {
             cancel_label: String::new(),
             operation: None,
             sources: None,
+            model_id: None,
             command: String::new(),
             provider_command: None,
             command_open: false,

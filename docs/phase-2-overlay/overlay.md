@@ -71,7 +71,7 @@ Wayland layer-shell の Overlay 層で `ExclusiveZone::Ignore` を指定し、�
 
 nh の承認画面では、長い起動コマンドの中央を省略し、展開すると昇格時のコマンドに切り替える。`--scene nh` で作業場所、Git ブランチ、パッケージ差分と `nh os switch` を確認できる。`--scene nh-version` はバージョン更新とサイズ・経過時間、`--scene nh-flake` は Flake を指定した例、`--scene nh-expanded` は展開した例。いずれも模擬データを使う。
 
-展開時と折りたたみ時はモデル名の左にハーネス、プロバイダーの順でロゴを並べ、名称は表示しない。申告だけを明示する。失敗時はモデル名を残し、その右に失敗ステータスを表示する。未対応・不明は `?` を使う。ロゴには状態色を重ねず、単色の `currentColor` だけを黒背景用の白で描く。
+展開時と折りたたみ時はモデル名の左にハーネス、プロバイダーの順でロゴを並べ、名称は表示しない。接続先が OpenCode の場合は、DeepSeek や Kimi などの対応モデルに限り、右側にモデルのブランドロゴを表示する。接続先の記録は変えない。申告だけを明示する。失敗時はモデル名を残し、その右に失敗ステータスを表示する。未対応・不明は `?` を使う。ロゴには状態色を重ねず、単色の `currentColor` だけを黒背景用の白で描く。
 
 [Gemini CLI](https://geminicli.com/brand-kit/)、[OpenCode](https://opencode.ai/brand)、[OpenRouter](https://openrouter.ai/brand/)、[LM Studio](https://lmstudio.ai/brand) は各社の配布 SVG、[Google](https://commons.wikimedia.org/wiki/File:Google_Favicon_2025.svg) はグラデーション版を使用する。その他は [Lobe Icons](https://github.com/lobehub/lobe-icons) 1.107.0 の SVG と [MIT ライセンス](../../crates/overlay/assets/lobe/LICENSE) を同梱する。
 

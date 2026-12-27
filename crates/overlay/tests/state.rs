@@ -510,6 +510,27 @@ fn source_names_stay_hidden_when_collapsed_and_expanded() {
 
 #[cfg(feature = "rune-ui")]
 #[test]
+fn opencode_shows_harness_then_model_brand() {
+    for (id, brand) in [
+        ("deepseek-v4.1-flash-free", "deepseek"),
+        ("kimi-k2.5-free", "kimi-color"),
+    ] {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.sources = Some(("OpenCode".into(), "opencode".into()));
+        state.model_id = Some(id.into());
+        state.heading = Some(format!("申告 {id}"));
+        state.theme.animation = false;
+        let mut rt =
+            rune::Runtime::new(state, ui::view, ui::OVERLAY_SIZE, rune::Env::new(true, 1.));
+        rt.frame(0.);
+        let (left, _) = rt.find("opencode").unwrap();
+        let (right, _) = rt.find(brand).unwrap();
+        assert!(left < right);
+    }
+}
+
+#[cfg(feature = "rune-ui")]
+#[test]
 fn source_logos_preserve_provenance_and_do_not_guess_the_provider() {
     for (harness, provider, left, right) in [
         ("claude", "Anthropic", "claudecode", "anthropic"),

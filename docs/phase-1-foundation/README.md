@@ -1,5 +1,7 @@
 # Phase 1　プロジェクト基盤
 
+[#73](https://github.com/T4ko0522/keyveil/issues/73) の [main の CI](https://github.com/T4ko0522/keyveil/actions/runs/52050090058/job/160950015800) で Nix の 7 組が成功し、通信断なく配布試験に到達した。Home Manager の隔離試験がループバック設定時の権限エラーで停止したため、CI では Ubuntu の AppArmor プロファイルが対象とする `/usr/bin/bwrap` を指定。ローカルでは Nix 版と Ubuntu 版で同じ試験が成功した。Ubuntu 26.04 ランナーでの完走は未確認。
+
 `poc/` と `docs/poc/` だけの変更では[通常の CI](../../.github/workflows/ci.yml)を起動しない。Kani は手動実行のまま。PoC を除いた作業コピーで配布・モジュール試験 17 件と Debian 12 での AppImage 展開試験が成功した。セッション E2E は並行ビルド中に接続エラーが出たが、一時領域を tmpfs にして通過した。FUSE 起動は未確認。
 
 [nh の再検証](https://github.com/T4ko0522/keyveil/actions/runs/51947315119/job/160611293462)はフォント取得を通過し、フック 2 件の同梱漏れで失敗した。[#98](https://github.com/T4ko0522/keyveil/issues/98#issuecomment-8093519267) の修正で Pi と OpenCode のフックをビルド入力に加え、ローカルで `.#keyveil-plugin-nh` のビルドが成功した。

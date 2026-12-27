@@ -192,7 +192,8 @@ in [ (make true) (make false) ]
     )
     .unwrap();
     fs::write(stage.0.join("keyveil-hm-fixture"), "isolated HM\n").unwrap();
-    let mut isolated = Command::new("bwrap");
+    let bwrap = std::env::var_os("KEYVEIL_TEST_BWRAP").unwrap_or_else(|| "bwrap".into());
+    let mut isolated = Command::new(bwrap);
     isolated.args([
         "--unshare-all",
         "--die-with-parent",

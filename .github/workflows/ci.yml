@@ -100,7 +100,17 @@ jobs:
       - uses: ./.github/actions/setup-nix
         with:
           cache: 'off'
-      - run: nix develop -c cargo test --locked -p keyveil-distribution --test ci_checks --test home_manager --test nixos_module --test distribution -- --ignored
+      # Ubuntu's AppArmor profile for creating user namespaces attaches to /usr/bin/bwrap.
+      - name: Install Ubuntu bubblewrap for the Home Manager activation test
+        run: |
+          if [[ ! -x /usr/bin/bwrap ]]; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y bubblewrap
+          fi
+      - name: Run distribution tests
+        env:
+          KEYVEIL_TEST_BWRAP: /usr/bin/bwrap
+        run: nix develop -c cargo test --locked -p keyveil-distribution --test ci_checks --test home_manager --test nixos_module --test distribution -- --ignored
 
   linux:
     name: Linux without Nix

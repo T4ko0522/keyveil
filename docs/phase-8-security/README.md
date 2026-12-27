@@ -1,5 +1,7 @@
 # Phase 8　セキュリティ強化
 
+[昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) で `7769582` に 7 件の原因が残ることを確認。表示権だけでの起動拒否、承認の一回性、ローカルと SSH の実行対象の制限、作業場所の固定を対象試験で確認した。次に認証連携の正規経路と拒否条件を確認する。
+
 [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html) に対応し、本体と PoC の `zbus` を 6.9.0 に更新。3 つの `Cargo.lock` を `cargo audit` で検査し、脆弱性と警告はともに 0 件。隔離した D-Bus で認証の取り消し、セッションの失効、通知の表示と取り消し、デーモンの再起動要求を確認した。
 
 Kani の[再検証用クレート](../../poc/agent/kani/Cargo.toml)で本体の状態遷移・結果の型・起動判定・検証定義を直接読み、GUI 依存を外した。ローカルで通常の回帰試験 3 件と Clippy に成功し、[GitHub Actions](https://github.com/T4ko0522/keyveil/actions/runs/51947513435) でも起動判定と状態遷移の有界検証が両方成功した。

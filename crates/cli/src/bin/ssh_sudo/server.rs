@@ -50,6 +50,7 @@ impl Target {
         })
     }
     fn verify(&self, r: &Request) -> io::Result<()> {
+        keyveil_core::executable::pin(&r.inv.executable)?;
         let current = Self::capture(r)?;
         if self.file_id != current.file_id || self.directory_id != current.directory_id {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -141,7 +142,7 @@ pub fn serve() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     #[test]
     fn sudo_receives_the_selected_account_and_unexpanded_arguments() {
@@ -189,15 +190,14 @@ mod tests {
     }
 
     #[test]
-    fn replacing_either_object_after_display_denies_launch() {
+    fn user_writable_target_is_rejected_even_without_replacement() {
         let tmp = tempfile::tempdir().unwrap();
         let first = tmp.path().join("one");
-        let next = tmp.path().join("two");
         let link = tmp.path().join("link");
         let work = tmp.path().join("work");
         fs::create_dir(&work).unwrap();
         fs::write(&first, "one").unwrap();
-        fs::write(&next, "two").unwrap();
+        fs::set_permissions(&first, fs::Permissions::from_mode(0o755)).unwrap();
         symlink(&first, &link).unwrap();
         let r = Request::parse(
             &[
@@ -216,11 +216,35 @@ mod tests {
         )
         .unwrap();
         let pinned = Target::capture(&r).unwrap();
-        pinned.verify(&r).unwrap();
-        fs::remove_file(&link).unwrap();
-        symlink(&next, &link).unwrap();
-        assert!(pinned.verify(&r).is_err());
+        assert_eq!(
+            pinned.verify(&r).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn root_managed_executable_is_accepted_but_replaced_cwd_is_rejected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        fs::create_dir(&work).unwrap();
+        let r = Request::parse(
+            &[
+                "--host",
+                "server",
+                "--login",
+                "alice",
+                "--cwd",
+                work.to_str().unwrap(),
+                "--impact",
+                "example",
+                "--",
+                "/bin/sh",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
         let pinned = Target::capture(&r).unwrap();
+        pinned.verify(&r).unwrap();
         fs::rename(&work, tmp.path().join("old")).unwrap();
         fs::create_dir(&work).unwrap();
         assert!(pinned.verify(&r).is_err());

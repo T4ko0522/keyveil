@@ -136,7 +136,17 @@
           };
         in
         {
-          default = package.override { programs = hostPrograms pkgs // nixosPrograms; };
+          default = package.override {
+            programs =
+              hostPrograms pkgs
+              // nixosPrograms
+              // {
+                # Pin the exact optional presenter without pulling nh into every installation.
+                KEYVEIL_NH_PRESENTER = builtins.unsafeDiscardStringContext "${
+                  self.packages.${system}.keyveil-plugin-nh
+                }/bin/.keyveil-nh-wrapped";
+              };
+          };
           linux = package.override { programs = hostPrograms pkgs; };
           appimage = pkgs.callPackage ./nix/appimage.nix { fontPaths = fonts pkgs; };
           preview = package.override { preview = true; };

@@ -1,7 +1,9 @@
 //! Public display-lease protocol. No secret input or execution command is accepted.
 #![cfg_attr(not(test), forbid(unsafe_code))]
 
+mod launch;
 pub mod lease;
+pub use launch::{Launch, Presentation};
 pub mod logind;
 pub mod selection;
 mod status;
@@ -49,6 +51,9 @@ pub enum Kind {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
+    SudoFrame(Option<Presentation>),
+    ApproveSudo(Launch),
+    ClaimSudo(Launch),
     WatchOpenPgp,
     Request {
         id: String,
@@ -97,6 +102,7 @@ pub enum RevocationReason {
 
 #[derive(Debug, Clone)]
 struct Lease {
+    approval: launch::Approval,
     owner: u64,
     id: String,
     kind: Kind,
@@ -126,6 +132,7 @@ impl Manager {
     }
     fn apply(&mut self, owner: u64, command: Command, now: u64) -> Event {
         match command {
+            Command::SudoFrame(frame) => self.frame(owner, frame),
             Command::Focus => {
                 if let Some(lease) = self
                     .active
@@ -138,7 +145,12 @@ impl Manager {
                     Event::Rejected
                 }
             }
-            Command::Status { .. } | Command::Reload | Command::WatchOpenPgp => Event::Rejected,
+            // Only the socket server can authenticate these operations.
+            Command::Status { .. }
+            | Command::Reload
+            | Command::WatchOpenPgp
+            | Command::ApproveSudo(_)
+            | Command::ClaimSudo(_) => Event::Rejected,
             Command::Request {
                 id,
                 kind,
@@ -157,6 +169,7 @@ impl Manager {
                     return Event::Rejected;
                 }
                 let lease = Lease {
+                    approval: launch::Approval::default(),
                     owner,
                     id: id.clone(),
                     kind,
@@ -357,6 +370,14 @@ pub struct Client {
     reader: BufReader<UnixStream>,
 }
 impl Client {
+    pub fn peer_pid(&self) -> io::Result<i32> {
+        Ok(
+            rustix::net::sockopt::socket_peercred(self.reader.get_ref())?
+                .pid
+                .as_raw_nonzero()
+                .get(),
+        )
+    }
     pub fn connect(path: &Path) -> io::Result<Self> {
         let stream = UnixStream::connect(path)?;
         let cred = rustix::net::sockopt::socket_peercred(&stream)?;

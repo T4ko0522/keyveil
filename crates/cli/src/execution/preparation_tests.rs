@@ -69,7 +69,7 @@ fn pending_preparation_can_be_held_and_its_completion_is_collected_once() {
     assert!(execution.poll_prepared().is_none());
     assert!(!execution.launched());
     assert!(!execution.ready(0));
-    assert_eq!(execution.prepare("request", 0), Err(Reason::Unavailable));
+    assert_eq!(execution.prepare("request", 0, 0), Err(Reason::Unavailable));
     execution.hold(0);
     release.send(()).unwrap();
     let limit = Instant::now() + std::time::Duration::from_secs(5);

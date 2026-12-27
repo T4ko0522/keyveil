@@ -1,6 +1,6 @@
 //! Exercise the service up to the actual spawn boundary without invoking sudo.
 //! Use the current peer's real PID, executable, cwd, SID and output descriptors.
-//! Only cmdline and the clock are supplied by the fixture.
+//! The fixture supplies cmdline, clock and the daemon's claim decision.
 use super::*;
 use std::{
     net::Shutdown,
@@ -33,6 +33,14 @@ struct Fixture {
 }
 
 impl Fixture {
+    fn system(verb: &str) -> Self {
+        let mut fixture = Self::new(verb);
+        fixture.argv = fixture
+            .argv
+            .replace(fixture.executable.to_str().unwrap(), "/bin/sh");
+        fixture
+    }
+
     fn new(verb: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let executable = dir.path().join("probe");
@@ -59,6 +67,7 @@ impl Fixture {
         cli.write_all(ID.as_bytes())?;
         cli.write_all(&deadline.to_be_bytes())?;
         cli.write_all(&shown.digest)?;
+        cli.write_all(&3_u64.to_be_bytes())?;
         streams::send(cli)
     }
 
@@ -111,9 +120,20 @@ impl Fixture {
                         _ => self.argv.clone(),
                     })
                 };
-                authorize_launch(&mut service, dir, &key, daemon, read_cmdline, || {
-                    now.load(Ordering::Acquire)
-                })
+                authorize_launch(
+                    &mut service,
+                    dir,
+                    &key,
+                    daemon,
+                    read_cmdline,
+                    || now.load(Ordering::Acquire),
+                    |launch| {
+                        if matches!(change, Change::Unapproved) {
+                            return Err(DENIED.into());
+                        }
+                        check_claim(launch)
+                    },
+                )
                 .map(authorized_command)
             });
             self.send(&mut cli, cache, DEADLINE, ID).unwrap();
@@ -150,10 +170,19 @@ impl Fixture {
     }
 }
 
+fn check_claim(launch: keyveil_daemon::Launch) -> io::Result<()> {
+    assert_eq!(launch.id, ID);
+    assert_eq!(launch.generation, 3);
+    assert_eq!(launch.presenter, std::process::id() as i32);
+    assert_eq!(launch.terminal, std::process::id() as i32);
+    assert_eq!(launch.sid, sid(0)?);
+    Ok(())
+}
+
 fn authorized_command(authorization: Authorization) -> Option<Command> {
     match authorization {
         Authorization::Held(_) => None,
-        Authorization::Launch(command, _) => Some(command),
+        Authorization::Launch(command, _, _) => Some(*command),
     }
 }
 
@@ -163,7 +192,7 @@ pub(crate) fn with_prepared(
     deadline: u64,
     client: impl FnOnce(&mut UnixStream, &str, &Path),
 ) -> io::Result<Option<Command>> {
-    let fixture = Fixture::new("sudo");
+    let fixture = Fixture::system("sudo");
     let dir = fixture.dir.path();
     let daemon = daemon_pid(dir).unwrap();
     let key = scope(cache, ID, daemon, sid(0).unwrap());
@@ -179,6 +208,7 @@ pub(crate) fn with_prepared(
                 daemon,
                 |_| Ok(argv.clone()),
                 crate::now_ms,
+                check_claim,
             )
             .map(authorized_command)
         });
@@ -223,6 +253,7 @@ fn revocation_ends_commit_wait_even_if_the_client_stays_silent() {
 #[derive(Clone, Copy, Debug)]
 enum Change {
     None,
+    Unapproved,
     Arguments,
     Unreadable,
     Retarget,
@@ -236,6 +267,20 @@ enum Change {
     Duplicate,
     Cancel,
     AfterCommit(AfterCommit),
+}
+
+#[test]
+fn a_marker_and_a_matching_request_without_daemon_approval_do_not_authorize_launch() {
+    let fixture = Fixture::system("sudo");
+    assert!(fixture.attempt(false, Change::Unapproved).is_err());
+}
+
+#[test]
+fn an_unchanged_user_controlled_target_is_denied_even_after_approval() {
+    for cache in [false, true] {
+        let fixture = Fixture::new("sudo");
+        assert!(fixture.attempt(cache, Change::None).is_err());
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -282,7 +327,7 @@ fn service_accepts_a_new_connection_after_hold_but_fails_closed_on_disconnect() 
         .into_iter()
         .flat_map(|cache| ["sudo", "mcp-sudo"].map(|verb| (cache, verb)))
     {
-        let fixture = Fixture::new(verb);
+        let fixture = Fixture::system(verb);
         let path = fixture.dir.path().join("requests.sock");
         let listener = UnixListener::bind(&path).unwrap();
         let daemon = daemon_pid(fixture.dir.path()).unwrap();
@@ -299,10 +344,11 @@ fn service_accepts_a_new_connection_after_hold_but_fails_closed_on_disconnect() 
                         daemon,
                         |_| Ok(fixture.argv.clone()),
                         || NOW,
+                        check_claim,
                     )
                     .map(|authorization| match authorization {
                         Authorization::Held(grant) => SessionResult::Held(grant),
-                        Authorization::Launch(_, _) => SessionResult::Finished,
+                        Authorization::Launch(..) => SessionResult::Finished,
                     })
                 });
                 (result, accepted)
@@ -359,10 +405,11 @@ fn held_uncached_service_exits_when_its_original_grant_is_revoked_or_replaced() 
                         daemon,
                         |_| Ok(fixture.argv.clone()),
                         || NOW,
+                        check_claim,
                     )
                     .map(|authorization| match authorization {
                         Authorization::Held(grant) => SessionResult::Held(grant),
-                        Authorization::Launch(_, _) => panic!("held request authorized launch"),
+                        Authorization::Launch(..) => panic!("held request authorized launch"),
                     })
                 });
                 done.send(result.is_err()).unwrap();
@@ -421,7 +468,7 @@ fn revocation_during_final_checks_never_authorizes_or_reuses_a_consumed_permit()
                 AfterCommit::Duplicate,
                 AfterCommit::Cancel,
             ] {
-                let fixture = Fixture::new(verb);
+                let fixture = Fixture::system(verb);
                 assert!(
                     fixture.attempt(cache, Change::AfterCommit(action)).is_err(),
                     "{verb} cache={cache} {action:?} authorized a command"
@@ -454,6 +501,7 @@ fn mismatched_or_expired_requests_never_reach_ready() {
             daemon_pid(dir).unwrap(),
             |_| Ok(f.argv.clone()),
             || NOW,
+            check_claim,
         );
         assert!(result.is_err());
         drop(service);
@@ -559,7 +607,7 @@ fn only_the_verified_arguments_reach_the_test_process_once() {
         .into_iter()
         .flat_map(|cache| ["sudo", "mcp-sudo"].map(|verb| (cache, verb)))
     {
-        let fixture = Fixture::new(verb);
+        let fixture = Fixture::system(verb);
         let inv = parse_invocation(&fixture.argv, env::current_dir().unwrap()).unwrap();
         let identity = keyveil_agent::identify(&[], None, None, None);
         let view = crate::display::agent(&inv, &identity, cache, Default::default());
@@ -579,10 +627,7 @@ fn only_the_verified_arguments_reach_the_test_process_once() {
         assert_eq!(args.next().unwrap(), "-A");
         assert_eq!(args.next().unwrap(), "--");
         let target = args.next().unwrap();
-        assert_eq!(
-            fs::canonicalize(target).unwrap(),
-            env::current_exe().unwrap()
-        );
+        assert_eq!(target, "/bin/sh");
         // Execute only our non-privileged test binary, never the sudo wrapper.
         let output = Command::new(env::current_exe().unwrap())
             .args(args)

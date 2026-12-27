@@ -1,5 +1,5 @@
 //! Bind the literal presentation to the peer recovered by the terminal service.
-//! Only the digest and the deadline cross the private launch socket.
+//! The terminal recovers arguments locally and checks the presentation digest.
 use super::{DENIED, Invocation, Path, fs, io};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -19,6 +19,15 @@ fn pin(path: &Path) -> io::Result<fs::File> {
 }
 
 impl Binding {
+    pub fn into_directory(self) -> fs::File {
+        let [_, directory] = self._pins;
+        directory
+    }
+
+    pub fn verify_target(inv: &Invocation) -> io::Result<()> {
+        keyveil_core::executable::pin(&inv.executable).map(|_| ())
+    }
+
     pub fn capture(inv: &Invocation, id: &str, cache: bool, deadline: u64) -> io::Result<Self> {
         let target = pin(&inv.executable)?;
         let cwd = pin(&inv.cwd)?;
@@ -79,6 +88,24 @@ impl Binding {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn final_launch_requires_a_root_managed_executable() {
+        let invocation = |path: &Path| {
+            Invocation::parse(
+                &["--impact", "test", "--", path.to_str().unwrap()].map(String::from),
+                std::env::current_dir().unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            Binding::verify_target(&invocation(&std::env::current_exe().unwrap()))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        Binding::verify_target(&invocation(Path::new("/bin/sh"))).unwrap();
+    }
 
     #[test]
     fn peer_must_recover_the_displayed_request_including_empty_arguments() {

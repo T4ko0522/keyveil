@@ -86,8 +86,14 @@ fn a_pending_snapshot_cannot_block_completion_or_release_an_unconfirmed_plugin()
                 close: Box::new(move || exited.send(PanelEvent::Exited).unwrap()),
             })
             .unwrap();
+        let mut local = Local::new(
+            "request".into(),
+            u64::MAX,
+            execution,
+            &socket,
+            lease.approver(),
+        );
         let owner = Runtime::new(coordinator, lease, open, panels);
-        let mut local = Local::new("request".into(), u64::MAX, execution, &socket);
         local.grant = Some(tmp.path().join("request.permit"));
         let report = local.run(owner);
         let (_, released) = daemon.join().unwrap();
@@ -157,6 +163,7 @@ fn a_failed_open_withdraws_the_permit_before_release_and_records_unavailability(
         std::env::current_dir().unwrap(),
     )
     .unwrap();
+    let approver = lease.approver();
     let owner = Runtime::new(
         RequestCoordinator::new(Route::Local, deadline),
         lease,
@@ -168,6 +175,7 @@ fn a_failed_open_withdraws_the_permit_before_release_and_records_unavailability(
         wall,
         Execution::new(invocation, false),
         &socket,
+        approver,
     )
     .run(owner);
     ui.join().unwrap();

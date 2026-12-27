@@ -9,6 +9,8 @@ mod control;
 mod idle_tests;
 #[path = "keyveild/openpgp.rs"]
 mod openpgp;
+#[path = "keyveild/presenter.rs"]
+mod presenter;
 #[path = "keyveild/reminders.rs"]
 mod reminders;
 #[path = "keyveild/session.rs"]
@@ -92,6 +94,7 @@ fn serve(
     let started = Instant::now();
     let mut previous = Event::Idle;
     let mut sudo_guard = sudo_guard::SudoGuard::default();
+    let mut presenter = None;
     let mut first = true;
     loop {
         let command = next_command(&mut reader, &previous, owner, &manager, &runtime)?;
@@ -128,18 +131,49 @@ fn serve(
             command,
             Command::Release { .. } | Command::FinishInteraction { .. }
         );
+        let mut admitted = true;
+        if let Command::Request {
+            kind: keyveil_daemon::Kind::AgentSudo,
+            id,
+            deadline_ms,
+        } = &command
+        {
+            admitted = sudo_guard::valid_uuid(id)
+                && *deadline_ms <= now().saturating_add(120_000)
+                && presenter.is_none();
+            if admitted {
+                presenter = presenter::Presenter::capture(&stream).ok();
+                admitted = presenter.is_some();
+            }
+        }
+        if let Command::ApproveSudo(launch) = &command {
+            let cache = lock(&runtime)?.allow_sudo_cache;
+            admitted = presenter
+                .as_ref()
+                .is_some_and(|peer| peer.authorizes(launch, cache));
+        }
         let (event, revocation) = {
             let mut manager = lock(&manager)?;
-            let event = if matches!(command, Command::Request { .. })
-                && !upgrade::accepting_requests(&stream)?
+            let event = if !admitted
+                || (matches!(command, Command::Request { .. })
+                    && !upgrade::accepting_requests(&stream)?)
             {
                 Event::Rejected
+            } else if let Command::ApproveSudo(launch) = &command {
+                manager.approve_sudo(owner, launch.clone(), now())
+            } else if let Command::ClaimSudo(launch) = &command
+                && socket_peercred(&stream)?.pid.as_raw_nonzero().get() == launch.terminal
+            {
+                manager.claim_sudo(launch, now())
             } else {
                 manager.command(owner, command.clone(), now())
             };
             (event, manager.revocation_reason(owner))
         };
         sudo_guard.observe(&command, &event)?;
+        if release && event == Event::Idle {
+            presenter = None;
+        }
         if let Some(diagnostic) = transition_log(&previous, &event, release, revocation) {
             diagnose(
                 lock(&runtime)?.level,
@@ -521,7 +555,7 @@ mod tests {
         assert_eq!(frame, "ended\n");
     }
     #[test]
-    fn socket_roundtrip_and_disconnect_releases_lease() {
+    fn unrelated_client_cannot_acquire_a_local_sudo_lease() {
         let path =
             std::env::temp_dir().join(format!("keyveil-daemon-test-{}.sock", std::process::id()));
         let listener = UnixListener::bind(&path).unwrap();
@@ -538,8 +572,19 @@ mod tests {
         assert_eq!(
             client
                 .send(&Command::Request {
-                    id: "test".into(),
+                    id: keyveil_daemon::new_request_id().unwrap(),
                     kind: Kind::AgentSudo,
+                    deadline_ms: now() + 10000
+                })
+                .unwrap(),
+            Event::Rejected
+        );
+        // Rejection must not leak a lease or disable normal display requests.
+        assert_eq!(
+            client
+                .send(&Command::Request {
+                    id: "test".into(),
+                    kind: Kind::Interaction,
                     deadline_ms: now() + 10000
                 })
                 .unwrap(),

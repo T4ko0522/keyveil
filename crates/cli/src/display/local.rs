@@ -13,7 +13,7 @@ use crate::{
 use keyveil_core::Outcome;
 use keyveil_daemon::{
     Client, Kind,
-    lease::{LeaseSession, Spec},
+    lease::{Approver, LeaseSession, Spec},
 };
 use keyveil_history::Reason;
 use keyveil_overlay::{LaunchPermit, OverlayState, PresentationGate, Scene, ui};
@@ -54,13 +54,14 @@ pub(crate) fn show(
         return Report::interrupted(Reason::Unavailable, true);
     };
     with_panel(state, output, move |open, panels| {
+        let approver = lease.approver();
         let owner = Runtime::new(
             RequestCoordinator::new(Route::Local, deadline),
             lease,
             open,
             panels,
         );
-        Local::new(id, deadline_ms, execution, &socket).run(owner)
+        Local::new(id, deadline_ms, execution, &socket, approver).run(owner)
     })
     .unwrap_or_else(|_| Report::interrupted(Reason::Unavailable, false))
 }
@@ -123,6 +124,7 @@ struct FrameRequest {
 }
 
 struct Local<'a> {
+    approver: Approver,
     socket: &'a std::path::Path,
     grant: Option<std::path::PathBuf>,
     id: String,
@@ -142,9 +144,11 @@ impl<'a> Local<'a> {
         deadline_ms: u64,
         execution: Execution,
         socket: &'a std::path::Path,
+        approver: Approver,
     ) -> Self {
         let (feedback, frames) = mpsc::channel();
         Self {
+            approver,
             socket,
             grant: None,
             id,
@@ -289,22 +293,26 @@ impl<'a> Local<'a> {
                     Some(Event::Bound(result))
                 }
             }
-            Effect::ArmLocal { received_at, .. } => {
+            Effect::ArmLocal {
+                received_at,
+                generation,
+            } => {
                 self.frame = None;
                 self.countdown = None;
                 self.execution
                     .presented(received_at, self.origin)
+                    .and_then(|()| self.execution.record_frame(&self.approver, generation))
                     .err()
                     .map(Event::ExecutionFailed)
             }
             Effect::PauseLocal => {
                 self.execution.hold(self.elapsed());
                 self.permit = None;
-                None
+                (!self.approver.frame(None)).then_some(Event::ExecutionFailed(Reason::LeaseLost))
             }
             Effect::PrepareLocal(a) => self
                 .execution
-                .prepare(&self.id, self.elapsed())
+                .prepare(&self.id, self.elapsed(), a.generation)
                 .err()
                 .map(|reason| Event::Prepared(a, Err(reason))),
             Effect::SuspendLocal(a) => Some(Event::Suspended(a, self.execution.suspend())),
@@ -321,7 +329,12 @@ impl<'a> Local<'a> {
                 };
                 Some(Event::CommitDecided(a, decision))
             }
-            Effect::StartCommitted(_) => self.execution.launch().err().map(Event::ExecutionFailed),
+            Effect::StartCommitted(a) => self
+                .execution
+                .approve(&self.approver, &self.id, a.generation)
+                .and_then(|()| self.execution.launch())
+                .err()
+                .map(Event::ExecutionFailed),
             Effect::Interrupt(reason) => {
                 let report = self.execution.stop(reason);
                 Some(self.settled(report))

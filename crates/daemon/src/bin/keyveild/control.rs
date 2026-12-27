@@ -3,6 +3,7 @@ use keyveil_core::Notifications;
 
 #[derive(Default)]
 pub(super) struct Runtime {
+    pub allow_sudo_cache: bool,
     pub level: Level,
     path: Option<PathBuf>,
     watch: Option<WaitingFile>,
@@ -94,6 +95,7 @@ impl Runtime {
             self.relay = OpenPgpRelay::default();
         }
         self.level = config.logging.level;
+        self.allow_sudo_cache = config.agent_sudo.use_auth_cache;
         self.notifications = config.notifications;
         Ok(())
     }

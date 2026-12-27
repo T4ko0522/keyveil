@@ -1,4 +1,7 @@
-use keyveil_daemon::{Client, Command, Event, Kind};
+use keyveil_daemon::{
+    Client, Kind,
+    lease::{CheckId, End, EndResult, Event, LeaseSession, Operation, Spec},
+};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
     os::fd::AsFd,
@@ -13,27 +16,63 @@ use std::{
 };
 
 const POLL: Duration = Duration::from_millis(35);
+// The caller observes the response pipe every 15 ms. Check its withdrawal
+// between daemon heartbeats so cancellation can finish before the next Poll.
+const SOURCE_CHECK: Duration = Duration::from_millis(10);
+const VALIDATION_TIMEOUT: Duration = Duration::from_secs(1);
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+struct Validation {
+    transfer: bool,
+    expires: Instant,
+    completed: mpsc::Sender<()>,
+}
 
 #[derive(Default)]
 pub(super) struct LeaseSignals {
     pub revoked: AtomicBool,
     focus: AtomicBool,
-    transfer: std::sync::Mutex<Option<(bool, mpsc::Sender<()>)>>,
+    validating: std::sync::Mutex<()>,
+    transfer: std::sync::Mutex<Option<Validation>>,
 }
 impl LeaseSignals {
     pub fn continue_notification(&self) -> bool {
         self.validate(true)
     }
     pub fn validate(&self, transfer: bool) -> bool {
+        self.validate_until(transfer, Instant::now() + VALIDATION_TIMEOUT)
+    }
+    fn validate_until(&self, transfer: bool, expires: Instant) -> bool {
+        let _validation = match self.validating.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                self.revoked.store(true, Ordering::Release);
+                return false;
+            }
+        };
+        if self.revoked.load(Ordering::Acquire) {
+            return false;
+        }
         let (tx, rx) = mpsc::channel();
         let Ok(mut pending) = self.transfer.lock() else {
             self.revoked.store(true, Ordering::Release);
             return false;
         };
-        *pending = Some((transfer, tx));
+        *pending = Some(Validation {
+            transfer,
+            expires,
+            completed: tx,
+        });
         drop(pending);
-        rx.recv_timeout(Duration::from_secs(1)).is_ok() && !self.revoked.load(Ordering::Acquire)
+        if rx
+            .recv_timeout(expires.saturating_duration_since(Instant::now()))
+            .is_err()
+        {
+            self.revoked.store(true, Ordering::Release);
+            return false;
+        }
+        !self.revoked.load(Ordering::Acquire)
     }
     pub fn take_focus(&self) -> bool {
         self.focus.swap(false, Ordering::AcqRel)
@@ -120,40 +159,55 @@ fn with_lease<T>(
     fn disconnected(response: &Option<impl Fn() -> bool>) -> bool {
         response.as_ref().is_some_and(|check| check())
     }
+    if disconnected(&response) {
+        return None;
+    }
     let deadline = Instant::now().checked_add(timeout)?;
-    let end = SystemTime::now()
-        .checked_add(timeout)?
-        .duration_since(UNIX_EPOCH)
-        .ok()?;
-    let deadline_ms = u64::try_from(end.as_millis()).ok()?;
+    let deadline_ms = u64::try_from(
+        SystemTime::now()
+            .checked_add(timeout)?
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_millis(),
+    )
+    .ok()?;
     let id = format!(
         "{}-{}-{}",
         std::process::id(),
         deadline_ms,
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     );
-    let mut client = Client::connect(path).ok()?;
+    let spec = Spec::new(id, kind, deadline, POLL, POLL).ok()?;
+    let client = Client::connect(path).ok()?;
+    if Instant::now() >= deadline || disconnected(&response) {
+        return None;
+    }
+    let mut session = LeaseSession::start(client, spec).ok()?;
     let revoked = Arc::new(LeaseSignals::default());
-    let mut request = Command::Request {
-        id: id.clone(),
-        kind,
-        deadline_ms,
-    };
     loop {
         if Instant::now() >= deadline || disconnected(&response) {
+            session.end(End::Disconnect);
             return None;
         }
-        match client.send(&request).ok()? {
-            Event::Granted { id: owner }
-                if owner == id && Instant::now() < deadline && !disconnected(&response) =>
-            {
-                break;
+        match session.next_event(POLL) {
+            Some(Event::Granted) => {
+                if session.is_active() && Instant::now() < deadline && !disconnected(&response) {
+                    break;
+                }
+                session.end(End::Disconnect);
+                return None;
             }
-            Event::Queued => {
-                thread::sleep(POLL);
-                request = Command::Poll;
+            Some(Event::Queued) => {
+                if disconnected(&response) || session.poll_queued().is_err() {
+                    session.end(End::Disconnect);
+                    return None;
+                }
             }
-            _ => return None,
+            None => (),
+            _ => {
+                session.end(End::Disconnect);
+                return None;
+            }
         }
     }
 
@@ -161,48 +215,81 @@ fn with_lease<T>(
     let answer = thread::scope(|scope| {
         let (stop, stopped) = mpsc::channel::<()>();
         let flag = revoked.clone();
-        let client = &mut client;
-        let owner = &id;
+        let session = &mut session;
         let response = &mut response;
         scope.spawn(move || {
-            while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(POLL) {
-                if Instant::now() >= deadline || disconnected(response) {
+            let mut pending = None;
+            let mut check = 0;
+            while matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                if flag.revoked.load(Ordering::Acquire)
+                    || Instant::now() >= deadline
+                    || disconnected(response)
+                    || !session.is_active()
+                {
                     flag.revoked.store(true, Ordering::Release);
                     break;
                 }
-                let transfer = match flag.transfer.lock() {
-                    Ok(mut pending) => pending.take(),
-                    Err(_) => {
-                        flag.revoked.store(true, Ordering::Release);
-                        break;
+                if pending.is_none() {
+                    let transfer = match flag.transfer.lock() {
+                        Ok(mut pending) => pending.take(),
+                        Err(_) => {
+                            flag.revoked.store(true, Ordering::Release);
+                            break;
+                        }
+                    };
+                    if let Some(validation) = transfer {
+                        if Instant::now() >= validation.expires {
+                            flag.revoked.store(true, Ordering::Release);
+                            break;
+                        }
+                        check += 1;
+                        let id = CheckId(check);
+                        let operation = if validation.transfer {
+                            Operation::ContinueNotification(id)
+                        } else {
+                            Operation::Check(id)
+                        };
+                        if session.submit(operation).is_err() {
+                            flag.revoked.store(true, Ordering::Release);
+                            break;
+                        }
+                        pending = Some((id, validation));
                     }
-                };
-                let command = if matches!(transfer, Some((true, _))) {
-                    Command::ContinueNotification { id: owner.clone() }
-                } else {
-                    Command::Poll
-                };
-                let focused = match client.send(&command) {
-                    Ok(Event::Granted { id }) if id == *owner => false,
-                    Ok(Event::Focus { id }) if id == *owner => true,
+                }
+                match session.next_event(SOURCE_CHECK) {
+                    Some(Event::Focus) => flag.focus.store(true, Ordering::Release),
+                    Some(event @ (Event::Checked(_) | Event::Continued(_))) => {
+                        let (received, continued) = match event {
+                            Event::Checked(id) => (id, false),
+                            Event::Continued(id) => (id, true),
+                            _ => unreachable!(),
+                        };
+                        let Some((expected, validation)) = pending.take() else {
+                            flag.revoked.store(true, Ordering::Release);
+                            break;
+                        };
+                        if received != expected
+                            || continued != validation.transfer
+                            || flag.revoked.load(Ordering::Acquire)
+                            || Instant::now() >= validation.expires
+                            || Instant::now() >= deadline
+                            || disconnected(response)
+                            || !session.is_active()
+                        {
+                            flag.revoked.store(true, Ordering::Release);
+                            break;
+                        }
+                        // OpenSSH waits for EOF before the completion notification.
+                        if validation.transfer {
+                            drop(response.take());
+                        }
+                        let _ = validation.completed.send(());
+                    }
+                    None => (),
                     _ => {
                         flag.revoked.store(true, Ordering::Release);
                         break;
                     }
-                };
-                if focused {
-                    flag.focus.store(true, Ordering::Release);
-                }
-                if let Some((finish, sender)) = transfer {
-                    if Instant::now() >= deadline || disconnected(response) {
-                        flag.revoked.store(true, Ordering::Release);
-                        break;
-                    }
-                    // OpenSSH waits for EOF before the completion notification.
-                    if finish {
-                        drop(response.take());
-                    }
-                    let _ = sender.send(());
                 }
             }
         });
@@ -214,13 +301,16 @@ fn with_lease<T>(
         || revoked.revoked.load(Ordering::Acquire)
         || Instant::now() >= deadline
         || disconnected(&response)
+        || !session.is_active()
     {
         drop(answer);
-        let _ = client.send(&Command::Release { id });
+        session.end(End::Release);
         return None;
     }
-    match client.send(&Command::FinishInteraction { id }) {
-        Ok(Event::Idle) if Instant::now() < deadline && !disconnected(&response) => answer,
+    match session.end(End::FinishInteraction) {
+        EndResult::InteractionAccepted if Instant::now() < deadline && !disconnected(&response) => {
+            answer
+        }
         _ => None,
     }
 }
@@ -228,10 +318,271 @@ fn with_lease<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keyveil_daemon::{Command, Event};
     use std::{
-        io::{BufReader, Write},
+        io::{BufReader, Read, Write},
         os::unix::net::UnixListener,
     };
+    #[test]
+    fn disconnected_source_never_starts_a_daemon_request() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let result = interact(&path, Duration::from_millis(100), writer, |_| {
+            panic!("disconnected authentication source must not open a dialog")
+        });
+        assert_eq!(result, None::<()>);
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+    }
+
+    #[test]
+    fn concurrent_confirmation_is_rejected_without_replacing_the_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (poll_started, observed_poll) = mpsc::channel();
+        let (resume, resumed) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut incoming = BufReader::new(socket.try_clone().unwrap());
+            let mut owner = None;
+            let mut poll_started = Some(poll_started);
+            loop {
+                let command: Command =
+                    serde_json::from_slice(&keyveil_daemon::read_frame(&mut incoming).unwrap())
+                        .unwrap();
+                let ending = matches!(command, Command::Release { .. });
+                let event = match command {
+                    Command::Request { id, .. } => {
+                        owner = Some(id.clone());
+                        Event::Granted { id }
+                    }
+                    Command::Poll => {
+                        if let Some(started) = poll_started.take() {
+                            started.send(()).unwrap();
+                            resumed.recv_timeout(Duration::from_secs(3)).unwrap();
+                        }
+                        Event::Granted {
+                            id: owner.clone().unwrap(),
+                        }
+                    }
+                    Command::ContinueNotification { id } => Event::Granted { id },
+                    Command::Release { id } => {
+                        assert_eq!(Some(id), owner);
+                        Event::Idle
+                    }
+                    _ => panic!("unexpected lease command"),
+                };
+                serde_json::to_writer(&mut socket, &event).unwrap();
+                socket.write_all(b"\n").unwrap();
+                if ending {
+                    break;
+                }
+            }
+        });
+        let mut confirmations = None;
+        agent(
+            &path,
+            || false,
+            |signals| {
+                thread::scope(|scope| {
+                    let first_signals = signals.clone();
+                    let first = scope.spawn(move || first_signals.validate(false));
+                    observed_poll.recv_timeout(Duration::from_secs(3)).unwrap();
+                    let second = signals.continue_notification();
+                    resume.send(()).unwrap();
+                    confirmations = Some((first.join().unwrap(), second));
+                });
+                None::<()>
+            },
+        );
+        server.join().unwrap();
+        assert_eq!(confirmations, Some((true, false)));
+    }
+
+    #[test]
+    fn timed_out_transfer_never_releases_the_response_fd_on_a_late_grant() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        let (resume, resumed) = mpsc::channel();
+        let (replied, observed_reply) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut incoming = BufReader::new(socket.try_clone().unwrap());
+            let mut owner = None;
+            loop {
+                let command: Command =
+                    serde_json::from_slice(&keyveil_daemon::read_frame(&mut incoming).unwrap())
+                        .unwrap();
+                let ending = matches!(command, Command::Release { .. });
+                let transferred = matches!(command, Command::ContinueNotification { .. });
+                let event = match command {
+                    Command::Request { id, .. } => {
+                        owner = Some(id.clone());
+                        Event::Granted { id }
+                    }
+                    Command::Poll => Event::Granted {
+                        id: owner.clone().unwrap(),
+                    },
+                    Command::ContinueNotification { id } => {
+                        resumed.recv_timeout(Duration::from_secs(3)).unwrap();
+                        Event::Granted { id }
+                    }
+                    Command::Release { id } => {
+                        assert_eq!(Some(id), owner);
+                        Event::Idle
+                    }
+                    _ => panic!("unexpected lease command"),
+                };
+                serde_json::to_writer(&mut socket, &event).unwrap();
+                socket.write_all(b"\n").unwrap();
+                if transferred {
+                    replied.send(()).unwrap();
+                }
+                if ending {
+                    break;
+                }
+            }
+        });
+        let mut outcome = None;
+        interact(&path, Duration::from_secs(3), writer, |signals| {
+            // Expire the local validation first, while the one-second socket
+            // exchange still has time to receive the deliberately late grant.
+            let accepted =
+                signals.validate_until(true, Instant::now() + Duration::from_millis(400));
+            let revoked_after_timeout = signals.revoked.load(Ordering::Acquire);
+            resume.send(()).unwrap();
+            observed_reply.recv_timeout(Duration::from_secs(3)).unwrap();
+            let rechecked = signals.validate(false);
+            let mut fds = [PollFd::new(&reader, PollFlags::IN)];
+            let hangup = poll(&mut fds, Some(&Timespec::default())).unwrap();
+            outcome = Some((accepted, revoked_after_timeout, rechecked, hangup));
+            None::<()>
+        });
+        server.join().unwrap();
+        assert_eq!(outcome, Some((false, true, false, 0)));
+    }
+
+    #[test]
+    fn reader_disconnect_while_queued_never_opens_the_dialog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        let worker = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut incoming = BufReader::new(socket.try_clone().unwrap());
+            let request: Command =
+                serde_json::from_slice(&keyveil_daemon::read_frame(&mut incoming).unwrap())
+                    .unwrap();
+            assert!(matches!(
+                request,
+                Command::Request {
+                    kind: Kind::Interaction,
+                    ..
+                }
+            ));
+            drop(reader);
+            serde_json::to_writer(&mut socket, &Event::Queued).unwrap();
+            socket.write_all(b"\n").unwrap();
+            assert_eq!(
+                keyveil_daemon::read_frame(&mut incoming)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::UnexpectedEof
+            );
+        });
+        let result = interact(&path, Duration::from_secs(3), writer, |_| {
+            panic!("disconnected authentication source must not open a dialog")
+        });
+        assert_eq!(result, None::<()>);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn notification_transfer_releases_response_fd_and_keeps_checks_until_release() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        let worker = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut incoming = BufReader::new(socket.try_clone().unwrap());
+            let mut owner = None;
+            let mut transferred = false;
+            let mut checked_after_transfer = false;
+            loop {
+                let command: Command =
+                    serde_json::from_slice(&keyveil_daemon::read_frame(&mut incoming).unwrap())
+                        .unwrap();
+                let ending = matches!(command, Command::Release { .. });
+                let event = match command {
+                    Command::Request {
+                        id,
+                        kind: Kind::Interaction,
+                        ..
+                    } => {
+                        assert!(owner.is_none());
+                        owner = Some(id.clone());
+                        Event::Granted { id }
+                    }
+                    Command::Poll => {
+                        checked_after_transfer |= transferred;
+                        Event::Granted {
+                            id: owner.clone().unwrap(),
+                        }
+                    }
+                    Command::ContinueNotification { id } => {
+                        assert_eq!(Some(&id), owner.as_ref());
+                        assert!(!transferred);
+                        transferred = true;
+                        Event::Granted { id }
+                    }
+                    Command::Release { id } => {
+                        assert_eq!(Some(id), owner);
+                        assert!(transferred && checked_after_transfer);
+                        Event::Idle
+                    }
+                    _ => panic!("unexpected notification lease command"),
+                };
+                serde_json::to_writer(&mut socket, &event).unwrap();
+                socket.write_all(b"\n").unwrap();
+                if ending {
+                    break;
+                }
+            }
+        });
+        let result = interact(&path, Duration::from_secs(3), writer, |signals| {
+            assert!(signals.continue_notification());
+            let mut fds = [PollFd::new(&reader, PollFlags::IN)];
+            assert_eq!(poll(&mut fds, Some(&Timespec::default())).unwrap(), 1);
+            assert_eq!((&reader).read(&mut [0]).unwrap(), 0);
+            drop(reader);
+            assert!(signals.validate(false));
+            assert!(!signals.revoked.load(Ordering::Acquire));
+            None::<()>
+        });
+        assert!(result.is_none());
+        worker.join().unwrap();
+    }
+
     #[test]
     fn poisoned_transfer_revokes_the_display_lease() {
         let signals = LeaseSignals::default();

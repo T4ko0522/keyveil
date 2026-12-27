@@ -140,6 +140,7 @@ pub enum PasswordFeedback {
 #[derive(Debug)]
 pub struct OverlayState {
     permit: Option<LaunchPermit>,
+    presentation_owner: u64,
     #[cfg(feature = "rune-ui")]
     keyboard: ui::keyboard::State,
     #[cfg(feature = "rune-ui")]
@@ -295,6 +296,9 @@ impl OverlayState {
     pub fn presentation_generation(&self) -> u64 {
         self.presentation
     }
+    pub fn presentation_gate(&self) -> PresentationGate {
+        PresentationGate::new(self.presentation_owner, self.presentation)
+    }
     fn invalidate_presentation(&mut self) {
         self.presentation = self.presentation.wrapping_add(1);
         if let Some(permit) = self.permit.take() {
@@ -374,8 +378,11 @@ impl OverlayState {
     }
 
     pub fn new(scene: Scene) -> Self {
+        // The state can move between Rune surfaces while callbacks are in flight.
+        static OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
             permit: None,
+            presentation_owner: OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             scene,
             #[cfg(feature = "rune-ui")]
             keyboard: Default::default(),
@@ -607,11 +614,26 @@ impl PresentationGate {
         self.active = false;
     }
     pub fn confirm(&mut self, request: u64, generation: u64, timestamp: Option<u64>) -> bool {
-        if self.active
-            && self.request == request
-            && self.generation == generation
-            && timestamp.is_some()
-        {
+        self.accept(request, generation, timestamp.is_some())
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub fn confirm_frame(&mut self, state: &OverlayState, outcome: ui::PresentedOutcome) -> bool {
+        let visible = match state.scene {
+            Scene::Agent | Scene::Countdown => ui::command_visible(state),
+            Scene::Confirm => ui::input_ready(state),
+            _ => false,
+        };
+        visible
+            && self.accept(
+                state.presentation_owner,
+                state.presentation,
+                outcome.presented_at().is_some(),
+            )
+    }
+
+    fn accept(&mut self, request: u64, generation: u64, timestamped: bool) -> bool {
+        if self.active && self.request == request && self.generation == generation && timestamped {
             self.active = false;
             true
         } else {

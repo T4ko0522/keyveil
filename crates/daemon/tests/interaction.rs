@@ -1,6 +1,53 @@
 use keyveil_daemon::{Command, Event, Kind, Manager};
 
 #[test]
+fn promotion_announces_the_grant_before_delivering_focus_once() {
+    let mut manager = Manager::default();
+    let request = |id: &str| Command::Request {
+        id: id.into(),
+        kind: Kind::Interaction,
+        deadline_ms: 100,
+    };
+    manager.command(1, request("first"), 1);
+    assert_eq!(manager.command(2, request("next"), 2), Event::Queued);
+    manager.disconnect(1);
+    assert_eq!(manager.command(3, Command::Focus, 3), Event::Focused);
+    let id = String::from("next");
+    assert_eq!(
+        manager.command(2, Command::Poll, 4),
+        Event::Granted { id: id.clone() }
+    );
+    assert_eq!(
+        manager.command(2, Command::Poll, 5),
+        Event::Focus { id: id.clone() }
+    );
+    assert_eq!(manager.command(2, Command::Poll, 6), Event::Granted { id });
+}
+
+#[test]
+fn cancelling_a_queued_owner_cannot_transfer_the_grant_to_it() {
+    let mut manager = Manager::default();
+    for owner in 1..=3 {
+        manager.command(
+            owner,
+            Command::Request {
+                id: owner.to_string(),
+                kind: Kind::SshSudo,
+                deadline_ms: 100,
+            },
+            1,
+        );
+    }
+    manager.disconnect(2);
+    manager.disconnect(1);
+    assert_eq!(manager.command(2, Command::Poll, 2), Event::Idle);
+    assert_eq!(
+        manager.command(3, Command::Poll, 3),
+        Event::Granted { id: "3".into() }
+    );
+}
+
+#[test]
 fn touch_wait_can_replace_progress_only_after_input_and_release() {
     let mut manager = Manager::default();
     let request = |id: &str, kind| Command::Request {

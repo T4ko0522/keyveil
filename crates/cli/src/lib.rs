@@ -8,6 +8,7 @@ mod export;
 mod history;
 mod mcp;
 pub mod plugin;
+pub mod request;
 mod session;
 mod status;
 mod streams;
@@ -231,12 +232,7 @@ fn run_request(
         execution::Execution::new(inv, cache)
     };
     execution.control = control.clone();
-    let report = display::show(
-        id,
-        state,
-        config.overlay,
-        display::Request::Sudo(Box::new(execution)),
-    );
+    let report = display::show(id, state, config.overlay, execution);
     row.timestamp = now_ms() / 1000;
     row.event = Observation::Finished {
         result: report.result,

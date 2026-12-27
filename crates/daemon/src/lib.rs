@@ -1,6 +1,7 @@
 //! Public display-lease protocol. No secret input or execution command is accepted.
 #![cfg_attr(not(test), forbid(unsafe_code))]
 
+pub mod lease;
 pub mod logind;
 pub mod selection;
 mod status;
@@ -321,8 +322,16 @@ impl Manager {
 
 pub const MAX_FRAME: usize = 8192;
 pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
+    read_frame_checked(reader, |_| Ok(()))
+}
+
+fn read_frame_checked<R: BufRead>(
+    reader: &mut R,
+    mut before_read: impl FnMut(&R) -> io::Result<()>,
+) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     loop {
+        before_read(reader)?;
         let buf = reader.fill_buf()?;
         if buf.is_empty() {
             return Err(io::ErrorKind::UnexpectedEof.into());
@@ -361,9 +370,17 @@ impl Client {
         })
     }
     pub fn send(&mut self, command: &Command) -> io::Result<Event> {
+        self.send_checked(command, |_| Ok(()))
+    }
+    fn send_checked(
+        &mut self,
+        command: &Command,
+        before_read: impl FnMut(&BufReader<UnixStream>) -> io::Result<()>,
+    ) -> io::Result<Event> {
         serde_json::to_writer(self.reader.get_mut(), command)?;
         self.reader.get_mut().write_all(b"\n")?;
-        Ok(serde_json::from_slice(&read_frame(&mut self.reader)?)?)
+        let frame = read_frame_checked(&mut self.reader, before_read)?;
+        Ok(serde_json::from_slice(&frame)?)
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]

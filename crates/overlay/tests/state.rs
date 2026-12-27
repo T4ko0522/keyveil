@@ -52,6 +52,30 @@ fn presentation_rejects_old_missing_or_cancelled_frame() {
     gate.revoke();
     assert!(!gate.confirm(8, 1, Some(3)));
 }
+
+#[cfg(feature = "rune-ui")]
+#[test]
+fn presentation_acknowledges_only_the_same_visible_overlay_once() {
+    let prompt = || {
+        let mut state = OverlayState::new(Scene::Agent);
+        state.command = "/bin/true".into();
+        state.theme.animation = false;
+        state
+    };
+    let mut state = prompt();
+    let mut gate = state.presentation_gate();
+    let frame = ui::PresentedOutcome::Presented(Some(std::time::Instant::now()));
+    assert!(!gate.confirm_frame(&prompt(), frame));
+    assert!(!gate.confirm_frame(&state, ui::PresentedOutcome::Presented(None)));
+    assert!(gate.confirm_frame(&state, frame));
+    assert!(!gate.confirm_frame(&state, frame));
+    let mut old = state.presentation_gate();
+    state.event(Event::ToggleCollapse);
+    assert!(!old.confirm_frame(&state, frame));
+    state.event(Event::ToggleCollapse);
+    assert!(!old.confirm_frame(&state, frame));
+    assert!(state.presentation_gate().confirm_frame(&state, frame));
+}
 #[cfg(feature = "rune-ui")]
 #[test]
 fn secret_is_erased_on_collapse_and_close() {

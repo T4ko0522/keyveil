@@ -64,6 +64,14 @@ pub(super) fn endpoint(url: &str) -> Option<Service> {
         "openrouter.ai" => Some("openrouter"),
         "api.openai.com" | "chatgpt.com" => Some("openai"),
         "api.deepseek.com" => Some("deepseek"),
+        "api.moonshot.ai" | "api.moonshot.cn" | "api.kimi.ai" | "api.kimi.com" => {
+            Some("moonshotai")
+        }
+        "api.z.ai" => Some("zai"),
+        "api.xiaomimimo.com" => Some("xiaomi"),
+        "api.minimax.io" | "api.minimax.cn" => Some("minimax"),
+        "integrate.api.nvidia.com" => Some("nvidia"),
+        "dashscope.aliyuncs.com" | "dashscope-intl.aliyuncs.com" => Some("alibaba"),
         "opencode.ai" => Some("opencode"),
         "api.x.ai" => Some("xai"),
         "api.groq.com" => Some("groq"),

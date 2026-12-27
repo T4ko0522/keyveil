@@ -186,9 +186,22 @@ fn v2_explicit_model_and_per_model_route_override() {
 }
 
 #[test]
-fn standalone_run_keeps_deepseek_model_separate_from_the_api_service() {
+fn standalone_run_keeps_model_separate_from_the_api_service() {
     let root = tempfile::tempdir().unwrap();
     for (route, service, model) in [
+        (
+            "opencode/mimo-v2.6-flash-free",
+            "opencode",
+            "mimo-v2.6-flash-free",
+        ),
+        ("moonshotai/kimi-k3", "moonshotai", "kimi-k3"),
+        ("opencode/kimi-k2.5-free", "opencode", "kimi-k2.5-free"),
+        ("opencode-go/kimi-k3.2-flash", "opencode", "kimi-k3.2-flash"),
+        (
+            "kimi-code-plan-global/kimi-for-coding",
+            "moonshotai",
+            "kimi-for-coding",
+        ),
         (
             "opencode/deepseek-v4.1-flash-free",
             "opencode",

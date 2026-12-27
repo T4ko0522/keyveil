@@ -236,7 +236,23 @@ fn apply_selection(id: &mut Identity, provider: &str, model: &str, config: &Valu
     let builtin = match provider {
         "openai" | "anthropic" | "google" | "openrouter" | "azure" | "deepseek" | "ollama"
         | "lmstudio" | "opencode" | "github-copilot" | "xai" | "groq" | "mistral" | "cerebras"
-        | "togetherai" | "vercel-ai-gateway" => Some(provider),
+        | "togetherai" | "vercel-ai-gateway" | "moonshotai" | "zai" | "xiaomi" | "minimax"
+        | "nvidia" | "alibaba" => Some(provider),
+        "moonshotai-cn" | "kimi-code-plan-global" | "kimi-code-plan-cn" => Some("moonshotai"),
+        "zai-coding-plan" | "zhipuai" | "zhipuai-coding-plan" => Some("zai"),
+        "xiaomi-token-plan-sgp" | "xiaomi-token-plan-ams" | "xiaomi-token-plan-cn" => {
+            Some("xiaomi")
+        }
+        "minimax-cn" | "minimax-coding-plan" | "minimax-cn-coding-plan" => Some("minimax"),
+        "alibaba-cn"
+        | "alibaba-coding-plan"
+        | "alibaba-coding-plan-cn"
+        | "alibaba-token-plan"
+        | "alibaba-token-plan-cn" => Some("alibaba"),
+        "tencent-tokenhub"
+        | "tencent-coding-plan"
+        | "tencent-token-plan"
+        | "tencent-token-plan-intl" => Some("tencent"),
         "opencode-go" => Some("opencode"),
         "amazon-bedrock" => Some("bedrock"),
         "google-vertex" => Some("vertex"),
@@ -266,9 +282,11 @@ fn apply_selection(id: &mut Identity, provider: &str, model: &str, config: &Valu
         None => model,
     };
     let public = match model.split_once('/') {
-        Some(("anthropic" | "openai" | "google" | "deepseek", sub)) if provider == "openrouter" => {
-            sub
-        }
+        Some((
+            "anthropic" | "openai" | "google" | "deepseek" | "moonshotai" | "z-ai" | "xiaomi"
+            | "minimax" | "qwen" | "tencent" | "meta" | "nvidia" | "x-ai" | "mistralai",
+            sub,
+        )) if provider == "openrouter" => sub,
         _ => model,
     };
     if public_model("opencode", public) {

@@ -1,42 +1,20 @@
 //! One owner serializes presentation, startup, completion and cancellation.
 mod lifecycle;
+mod preparation;
+#[cfg(test)]
+mod preparation_tests;
 use crate::sudo::Sudo;
 use keyveil_agent::{ExecutionState, Invocation, LaunchGate};
 use keyveil_core::Outcome;
 use keyveil_history::Reason;
+#[cfg(test)]
 use keyveil_overlay::{OverlayState, Scene};
 pub use lifecycle::Report;
 use lifecycle::commit_launch;
+use preparation::{Preparation, Startup};
 #[cfg(test)]
 use std::process::ExitStatus;
 use std::time::Instant;
-
-impl Report {
-    pub fn display(self, state: &mut OverlayState) {
-        state.scene = match self.result {
-            Outcome::Success => Scene::Success,
-            Outcome::Unknown => Scene::Unknown,
-            _ => Scene::Error,
-        };
-        state.collapsed = self.result == Outcome::Success;
-        if let Some(code) = self.code {
-            let label = if state.japanese {
-                "終了コード"
-            } else {
-                "Exit code"
-            };
-            state.details = format!("{label} {code}\n{}", state.details);
-            if self.reason == Some(Reason::AuthenticationRejected) {
-                let message = if state.japanese {
-                    "認証拒否"
-                } else {
-                    "Authentication rejected"
-                };
-                state.details.insert_str(0, &format!("{message} · "));
-            }
-        }
-    }
-}
 
 pub struct Execution {
     invocation: Invocation,
@@ -44,7 +22,8 @@ pub struct Execution {
     may_delegate: bool,
     gate: LaunchGate,
     pub(crate) control: Option<std::sync::Arc<std::os::unix::net::UnixStream>>,
-    binding: Option<crate::session::Binding>,
+    binding: Option<std::sync::Arc<crate::session::Binding>>,
+    startup: Startup,
     child: Option<Sudo>,
     origin: Option<Instant>,
 }
@@ -57,15 +36,15 @@ impl Execution {
             gate: LaunchGate::new(cache),
             control: None,
             binding: None,
+            startup: Startup::Idle,
             child: None,
             origin: None,
         }
     }
     pub fn plugin(invocation: Invocation) -> Self {
-        Self {
-            may_delegate: true,
-            ..Self::new(invocation, false)
-        }
+        let mut execution = Self::new(invocation, false);
+        execution.may_delegate = true;
+        execution
     }
     pub fn withdrawn(&self) -> bool {
         self.control.as_deref().is_some_and(crate::mcp::withdrawn)
@@ -76,7 +55,7 @@ impl Execution {
         }
         let binding = crate::session::Binding::capture(&self.invocation, id, self.cache, deadline)?;
         binding.verify_peer(std::process::id() as i32)?;
-        self.binding = Some(binding);
+        self.binding = Some(std::sync::Arc::new(binding));
         Ok(())
     }
     fn stop_confirmed(&self, launched: bool, local_stopped: bool) -> bool {
@@ -94,7 +73,7 @@ impl Execution {
         Ok(())
     }
     pub fn countdown(&self) -> Option<u8> {
-        if !self.cache || self.child.is_some() {
+        if !self.cache || self.child.is_some() || !matches!(self.startup, Startup::Idle) {
             return None;
         }
         let ms = self.origin?.elapsed().as_millis() as u64;
@@ -106,66 +85,106 @@ impl Execution {
     pub fn launched(&self) -> bool {
         self.child.is_some()
     }
+    #[cfg(test)]
     pub fn needs_presentation(&self) -> bool {
         self.gate.needs_presentation()
     }
     pub fn running(&self) -> bool {
         self.gate.execution() == ExecutionState::Running
     }
-    pub fn poll(
+    pub fn ready(&self, elapsed: u64) -> bool {
+        self.gate.ready(elapsed) && matches!(self.startup, Startup::Idle) && self.child.is_none()
+    }
+    pub fn prepare(&mut self, id: &str, elapsed: u64) -> Result<(), Reason> {
+        if !self.ready(elapsed) {
+            return Err(Reason::Unavailable);
+        }
+        let binding = self.binding.as_ref().ok_or(Reason::Unavailable)?;
+        if crate::now_ms() >= binding.deadline {
+            return Err(Reason::Deadline);
+        }
+        if self.withdrawn() {
+            return Err(Reason::User);
+        }
+        binding
+            .matches(&self.invocation, id, self.cache, binding.deadline)
+            .map_err(|_| Reason::Unavailable)?;
+        let (invocation, cache, id, binding) = (
+            self.invocation.clone(),
+            self.cache,
+            id.to_owned(),
+            std::sync::Arc::clone(binding),
+        );
+        self.startup = Startup::Preparing(Preparation::start(move || {
+            Sudo::prepare(&invocation, cache, &id, &binding).map_err(|_| Reason::Unavailable)
+        })?);
+        Ok(())
+    }
+    pub fn poll_prepared(&mut self) -> Option<Result<(), Reason>> {
+        let Startup::Preparing(preparation) = &self.startup else {
+            return None;
+        };
+        if !preparation.finished() {
+            return None;
+        }
+        let Startup::Preparing(mut preparation) =
+            std::mem::replace(&mut self.startup, Startup::Idle)
+        else {
+            unreachable!()
+        };
+        Some(preparation.take().map(|child| {
+            self.startup = Startup::Prepared(child);
+        }))
+    }
+    pub fn suspend(&mut self) -> Result<(), Reason> {
+        if !matches!(self.startup, Startup::Prepared(_)) {
+            return Err(Reason::Unavailable);
+        }
+        let Startup::Prepared(child) = std::mem::replace(&mut self.startup, Startup::Idle) else {
+            unreachable!()
+        };
+        child.hold().map_err(|_| Reason::Unavailable)
+    }
+    pub fn commit(
         &mut self,
-        id: &str,
         elapsed: u64,
-        expanded: bool,
         permit: &keyveil_overlay::LaunchPermit,
-        check_lease: impl FnOnce() -> Result<(), Reason>,
-    ) -> Result<Option<Report>, Reason> {
-        if !expanded {
-            self.hold(elapsed);
+    ) -> Result<bool, Reason> {
+        if !matches!(self.startup, Startup::Prepared(_)) {
+            return Err(Reason::Unavailable);
         }
-        if self.gate.ready(elapsed) {
-            let binding = self.binding.as_ref().ok_or(Reason::Unavailable)?;
-            if crate::now_ms() >= binding.deadline {
-                return Err(Reason::Deadline);
-            }
-            binding
-                .matches(&self.invocation, id, self.cache, binding.deadline)
-                .map_err(|_| Reason::Unavailable)?;
-            let child = Sudo::prepare(&self.invocation, self.cache, id, binding)
-                .map_err(|_| Reason::Unavailable)?;
-            // Preparation can outlive the grant checked before the UI reply.
-            if let Err(reason) = check_lease() {
-                child.abandon();
-                return Err(reason);
-            }
-            if self.withdrawn() {
-                child.abandon();
-                return Err(Reason::User);
-            }
-            match commit_launch(
-                &mut self.gate,
-                elapsed,
-                crate::now_ms(),
-                binding.deadline,
-                || permit.commit(),
-            ) {
-                Ok(true) => (),
-                Ok(false) => {
-                    child.hold().map_err(|_| Reason::Unavailable)?;
-                    return Ok(None);
-                }
-                Err(reason) => {
-                    child.abandon();
-                    return Err(reason);
-                }
-            }
-            // Retain the service even if the spawn acknowledgement is lost.
-            self.child
-                .insert(child)
-                .launch()
-                .map_err(|_| Reason::SessionLost)?;
+        if self.withdrawn() {
+            return Err(Reason::User);
         }
-        self.poll_child()
+        let binding = self.binding.as_ref().ok_or(Reason::Unavailable)?;
+        let committed = commit_launch(
+            &mut self.gate,
+            elapsed,
+            crate::now_ms(),
+            binding.deadline,
+            || permit.commit(),
+        )?;
+        if committed {
+            let Startup::Prepared(child) = std::mem::replace(&mut self.startup, Startup::Idle)
+            else {
+                unreachable!()
+            };
+            self.startup = Startup::Committed(child);
+        }
+        Ok(committed)
+    }
+    pub fn launch(&mut self) -> Result<(), Reason> {
+        if !matches!(self.startup, Startup::Committed(_)) || self.child.is_some() {
+            return Err(Reason::Unavailable);
+        }
+        let Startup::Committed(child) = std::mem::replace(&mut self.startup, Startup::Idle) else {
+            unreachable!()
+        };
+        // Keep ownership even if the acknowledgement is missing after sending L.
+        self.child
+            .insert(child)
+            .launch()
+            .map_err(|_| Reason::SessionLost)
     }
     pub fn poll_child(&mut self) -> Result<Option<Report>, Reason> {
         let Some(child) = self.child.as_mut() else {
@@ -216,6 +235,7 @@ impl Execution {
                 || !matches!(reason, Reason::User | Reason::Deadline)
         });
         self.gate.cancel();
+        self.abandon_preparation();
         let local_stopped = self.child.as_mut().is_none_or(Sudo::cancel);
         let confirmed = self.stop_confirmed(self.launched(), local_stopped);
         if self.child.is_some() {
@@ -228,10 +248,24 @@ impl Execution {
         }
         report
     }
+    fn abandon_preparation(&mut self) {
+        match std::mem::replace(&mut self.startup, Startup::Idle) {
+            Startup::Prepared(child) | Startup::Committed(child) => child.abandon(),
+            // Preparation's Drop joins and abandons a late successful result.
+            Startup::Preparing(preparation) => drop(preparation),
+            Startup::Idle => (),
+        }
+    }
+}
+impl Drop for Execution {
+    fn drop(&mut self) {
+        self.abandon_preparation();
+    }
 }
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::request::Resolution;
     use std::os::unix::process::ExitStatusExt;
 
     fn launch_requested(
@@ -485,7 +519,7 @@ pub(crate) mod tests {
         assert_eq!(report.result, Outcome::Failed);
         let mut state = OverlayState::new(Scene::Agent);
         state.japanese = true;
-        report.display(&mut state);
+        report.result_view().unwrap().display(&mut state);
         assert!(state.details.contains("認証拒否"));
     }
 
@@ -506,7 +540,7 @@ pub(crate) mod tests {
         let mut state = OverlayState::new(Scene::Running);
         state.japanese = true;
         state.details = "構成を適用".into();
-        report.display(&mut state);
+        report.result_view().unwrap().display(&mut state);
         assert_eq!(state.scene, Scene::Success);
         assert!(state.collapsed);
         assert!(!state.closed);
@@ -636,28 +670,21 @@ mod presentation_tests {
     }
 
     #[test]
-    fn polling_without_presentation_never_attempts_startup() {
+    fn preparation_without_presentation_never_attempts_startup() {
         for cache in [false, true] {
             let mut execution = execution(cache);
             let mut state = OverlayState::new(Scene::Agent);
             let permit = state.launch_permit();
             for elapsed in [0, 500, 5000, 120_000] {
-                assert!(
-                    execution
-                        .poll(
-                            "presentation-fixture",
-                            elapsed,
-                            true,
-                            &permit,
-                            || unreachable!()
-                        )
-                        .unwrap()
-                        .is_none()
+                assert!(!execution.ready(elapsed));
+                assert_eq!(
+                    execution.prepare("presentation-fixture", elapsed),
+                    Err(Reason::Unavailable)
                 );
                 assert!(!execution.launched());
                 assert!(execution.needs_presentation());
             }
-            // Polling did not consume the permit or prepare a sudo child.
+            // Rejected preparation did not consume the permit or create a child.
             assert!(permit.commit());
         }
     }
@@ -671,35 +698,22 @@ mod presentation_tests {
             execution.presented(origin, origin).unwrap();
             // Even at the ready boundary, the visibility check must win.
             let permit = state.launch_permit();
-            assert!(
-                execution
-                    .poll(
-                        "presentation-fixture",
-                        if cache { 3000 } else { 0 },
-                        false,
-                        &permit,
-                        || unreachable!()
-                    )
-                    .unwrap()
-                    .is_none()
+            let elapsed = if cache { 3000 } else { 0 };
+            execution.hold(elapsed);
+            assert!(!execution.ready(elapsed));
+            assert_eq!(
+                execution.prepare("presentation-fixture", elapsed),
+                Err(Reason::Unavailable)
             );
             assert!(!execution.launched());
             assert!(execution.needs_presentation());
-            assert!(permit.commit());
             // Time passing and becoming expanded cannot replace the missing notification.
-            let permit = state.launch_permit();
-            assert!(
-                execution
-                    .poll(
-                        "presentation-fixture",
-                        60_000,
-                        true,
-                        &permit,
-                        || unreachable!()
-                    )
-                    .unwrap()
-                    .is_none()
+            assert!(!execution.ready(60_000));
+            assert_eq!(
+                execution.prepare("presentation-fixture", 60_000),
+                Err(Reason::Unavailable)
             );
+            assert!(permit.commit());
             assert!(!execution.launched());
             assert!(execution.needs_presentation());
             execution

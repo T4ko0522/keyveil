@@ -353,6 +353,50 @@ fn authentication_rejection_does_not_claim_execution_started() {
 }
 
 #[test]
+fn successful_sudo_keeps_the_display_until_the_completion_animation_finishes() {
+    use keyveil_overlay::{OverlayState, Scene, ui};
+    let now = Instant::now();
+    let mut request = committed(now);
+    let result = report(keyveil_core::Outcome::Success);
+    request.step(now, Event::Settled(result));
+    let shown = now + Duration::from_secs(1);
+    let mut state = OverlayState::new(Scene::Running);
+    state.theme.animation = true;
+    state.tick(10.);
+    let effects = request.step(shown, Event::Tick);
+    let [Effect::Ui(UiEffect::ShowResult(view))] = effects.as_slice() else {
+        panic!("expected a visible result")
+    };
+    view.display(&mut state);
+    for time in [20., 20.5, 21.27, 21.49] {
+        state.tick(time);
+        assert!(!ui::finished(&state));
+        assert!(request.step(shown, Event::Tick).is_empty());
+        assert!(request.result().is_none());
+    }
+    state.tick(21.5);
+    assert!(ui::finished(&state));
+    assert_eq!(
+        request.step(shown, Event::Ui(UiEvent::Dismissed)),
+        [Effect::Ui(UiEffect::Close)]
+    );
+    assert!(
+        request
+            .step(shown, Event::Lease(Lease::Lost(Loss::Revoked)))
+            .is_empty()
+    );
+    assert_eq!(
+        request.step(shown, Event::Ui(UiEvent::Exited)),
+        [Effect::EndLease(SudoEnd::Release)]
+    );
+    request.step(shown, Event::LeaseEnded(lease::EndResult::Unconfirmed));
+    let completed = request.result().unwrap();
+    assert_eq!(completed.result, keyveil_core::Outcome::Success);
+    assert_eq!(completed.code, Some(0));
+    assert_eq!(completed.reason, None);
+}
+
+#[test]
 fn closing_a_completed_request_keeps_its_result_while_animating() {
     let now = Instant::now();
     let mut request = committed(now);

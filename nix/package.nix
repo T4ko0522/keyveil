@@ -10,9 +10,13 @@
   polkit,
   glib,
   gcr_4,
+  librsvg,
   systemd,
   preview ? false,
 }:
+let
+  notificationIcon = "share/icons/hicolor/128x128/apps/keyveil.png";
+in
 rustPlatform.buildRustPackage {
   pname = if preview then "keyveil-preview" else "keyveil";
   version = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version;
@@ -96,6 +100,10 @@ rustPlatform.buildRustPackage {
     sed -i "s|keyveil claude-hook|$out/bin/keyveil claude-hook|g" "$out/share/keyveil/integrations/claude/settings.json"
     install -Dm644 integrations/opencode/keyveil.js "$out/share/keyveil/integrations/opencode/keyveil.js"
     install -Dm644 skills/keyveil-sudo/SKILL.md "$out/share/keyveil/skills/keyveil-sudo/SKILL.md"
+    install -Dm644 ${../assets/keyveil.svg} "$out/share/icons/hicolor/scalable/apps/keyveil.svg"
+    # Notification servers may lack both the Nix icon search path and an SVG loader.
+    mkdir -p "$(dirname "$out/${notificationIcon}")"
+    ${lib.getExe' librsvg "rsvg-convert"} --width 128 --height 128 ${../assets/keyveil.svg} -o "$out/${notificationIcon}"
     install -Dm644 systemd/keyveild.service "$out/lib/systemd/user/keyveild.service"
     sed -i \
       -e "s|^ExecStart=keyveild$|ExecStart=$out/bin/keyveild|" \

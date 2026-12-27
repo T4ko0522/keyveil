@@ -8,7 +8,7 @@ use std::{
 
 #[test]
 #[ignore = "requires Nix, a built keyveild, and systemd-analyze --user"]
-fn packaged_unit_uses_its_own_daemon() {
+fn package_installs_desktop_integration_files() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -45,6 +45,16 @@ fn packaged_unit_uses_its_own_daemon() {
             .unwrap()
             .success()
     );
+    let icon = root.join("share/icons/hicolor/scalable/apps/keyveil.svg");
+    assert_eq!(
+        fs::read(icon).expect("missing Keyveil application icon"),
+        include_bytes!("../../../assets/keyveil.svg")
+    );
+    let png = fs::read(root.join("share/icons/hicolor/128x128/apps/keyveil.png"))
+        .expect("missing Keyveil notification icon");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"));
+    assert_eq!(&png[16..20], &128u32.to_be_bytes(), "PNG width");
+    assert_eq!(&png[20..24], &128u32.to_be_bytes(), "PNG height");
     let hooks = fs::read(root.join("share/keyveil/integrations/claude/settings.json")).unwrap();
     let settings: serde_json::Value = serde_json::from_slice(&hooks).unwrap();
     for event in ["SessionStart", "PostModelSwitch", "SessionEnd"] {

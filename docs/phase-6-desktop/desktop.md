@@ -28,7 +28,6 @@
 | `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。AI Sudo は対象外 |
 | `sudoAlias` | `sudoAskpass` と併用すると、ローカルの Wayland 対話シェルで `sudo` を `sudo -A` にする |
 | `polkitAgent` | グラフィカルセッションで `keyveil-polkit-agent` を起動する。既存のエージェントと登録が競合すると起動に失敗する |
-| `systemdPasswordAgent` | `keyveil-systemd-agent --user` を起動し、同じユーザーの systemd パスワード要求に応答する |
 | `systemdPasswordAgentSystemWide` | `keyveil-systemd-agent --system` を起動し、管理者が許可したユーザーからシステム全体の要求に応答する |
 | `installSkill` | Keyveil のデータディレクトリに AI Sudo の Skill を配置する |
 | `plugins.ssh.enable` | [対話ログイン用の ssh](../../plugin/ssh/README.md) を優先し、入力から接続完了まで表示する |
@@ -55,7 +54,7 @@ services.keyveil.settings = {
 
 ### systemd Password Agent
 
-ユーザー向けは `$XDG_RUNTIME_DIR/systemd/ask-password`、システム向けは `/run/systemd/ask-password` を監視する。両方を有効化できる。要求と応答先の所有者、要求元の生存を確認するが、同じ UID のアプリ同士は識別できない。見出しで対象を確認し、心当たりのない要求には入力しない。
+`/run/systemd/ask-password` のシステム要求だけを扱う。ユーザー向けの要求は発行元を認証できないため、`--user` は受け付けない。以前の Home Manager 設定に `services.keyveil.systemdPasswordAgent` がある場合は削除する。
 
 入力は既定でマスクし、`Echo=yes` なら表示する。`Silent=yes` が優先され、入力文字数や表示ボタンも出さない。Keyveil は応答をキャッシュしない。
 

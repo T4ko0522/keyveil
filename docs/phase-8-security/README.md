@@ -1,6 +1,6 @@
 # Phase 8　セキュリティ強化
 
-[昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) で `7769582` に 7 件の原因が残ることを確認。昇格と[認証元の照合](../phase-5-credentials/credentials.md#認証元との接続)に続き、Keyring の内部 UI の直接起動拒否と専用バスでの GCR 連携を確認した。次に systemd の受付範囲と配布設定を確認する。
+[昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) で `7769582` に残っていた 7 件に対策を実装。実行対象の制限、Keyring の内部 UI の分離、[systemd のユーザー要求停止](../phase-6-desktop/desktop.md#systemd-password-agent)を確認した。[AI Sudo の起動承認](security.md#起動照合)と [AskPass ・ Pinentry の認証元照合](../phase-5-credentials/credentials.md#認証元との接続)は正規プロセスへの信頼が残る。対象試験と Clippy は成功。実機での昇格と秘密入力は未検証。
 
 [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html) に対応し、本体と PoC の `zbus` を 6.9.0 に更新。3 つの `Cargo.lock` を `cargo audit` で検査し、脆弱性と警告はともに 0 件。隔離した D-Bus で認証の取り消し、セッションの失効、通知の表示と取り消し、デーモンの再起動要求を確認した。
 

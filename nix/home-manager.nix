@@ -34,6 +34,12 @@ let
   };
 in
 {
+  imports = [
+    (lib.mkRemovedOptionModule [ "services" "keyveil" "systemdPasswordAgent" ] ''
+      The user-scoped password agent was removed because requests cannot authenticate their issuer.
+      Remove this option from your configuration.
+    '')
+  ];
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil";
     settings = lib.mkOption {
@@ -54,7 +60,6 @@ in
     sudoAlias = lib.mkEnableOption "a local interactive Wayland sudo -A alias with Keyveil sudoAskpass";
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
     gnomeKeyring = lib.mkEnableOption "Keyveil GNOME Keyring system prompter (GCR 4)";
-    systemdPasswordAgent = lib.mkEnableOption "Keyveil systemd user password agent";
     systemdPasswordAgentSystemWide = lib.mkEnableOption "Keyveil for system-wide systemd password requests";
     plugins.ssh = {
       enable = lib.mkEnableOption "Keyveil wrapper for the ssh command";
@@ -145,7 +150,6 @@ in
         Install.WantedBy = [ "graphical-session.target" ];
       };
       keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");
-      keyveil-systemd-agent = lib.mkIf cfg.systemdPasswordAgent (agent "systemd" " --user");
       keyveil-systemd-agent-system = lib.mkIf cfg.systemdPasswordAgentSystemWide (
         agent "systemd" " --system"
       );

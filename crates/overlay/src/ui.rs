@@ -925,7 +925,6 @@ pub fn launch(
         let mut app = rune::App::new(spec).windowless();
         let target = output_target(output.as_deref(), displays);
         let overlay = Panel::new(&mut app, state, target.clone());
-        wayland::install(&mut app);
         app = app.on_displays(outputs::watch(
             overlay.clone(),
             target,
@@ -1002,7 +1001,7 @@ pub fn notice_visible(s: &OverlayState) -> bool {
 pub fn input_ready(s: &OverlayState) -> bool {
     matches!(s.scene, Scene::Secret | Scene::Confirm)
         && s.mapped
-        && s.on_demand_keys
+        && s.keys_enabled
         && !s.closed
         && !s.held()
         && (!s.theme.animation || s.last_tick >= ENTER)
@@ -1091,7 +1090,7 @@ mod tests {
         for scene in [Scene::Secret, Scene::Confirm, Scene::Information] {
             let mut state = OverlayState::new(scene);
             state.theme.animation = true;
-            state.on_demand_keys = true;
+            state.keys_enabled = true;
             state.mapped = true;
             state.tick(ENTER - 0.001);
             assert!(!input_ready(&state));
@@ -1100,9 +1099,9 @@ mod tests {
             assert!(!input_ready(&state));
             state.mapped = true;
             assert_eq!(input_ready(&state), scene != Scene::Information);
-            state.on_demand_keys = false;
+            state.keys_enabled = false;
             assert!(!input_ready(&state));
-            state.on_demand_keys = true;
+            state.keys_enabled = true;
             state.hidden = true;
             assert!(!input_ready(&state));
         }

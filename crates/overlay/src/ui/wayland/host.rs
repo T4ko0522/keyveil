@@ -1,14 +1,16 @@
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::{Arc, Weak},
+    sync::{Arc, Weak, atomic::Ordering},
     time::Instant,
 };
 
-use rune::{Display, DisplayEvent, FontSmoothing, PrewarmEffects, ShaderSpec, WheelCurve};
+use rune::{
+    Display, DisplayEvent, FontSmoothing, KeyPolicy, PrewarmEffects, ShaderSpec, WheelCurve,
+};
 use rune_host::{
     ClockChangeKind,
-    overlay::{OverlayHost, PendingOverlay},
+    overlay::{KeyRequest, OverlayHost, PendingOverlay},
     render::{Gpu, loss_latch::GpuLossLatch},
     window::{AnyHost, WakeEvent, WakeGate},
 };
@@ -55,7 +57,6 @@ impl AnyHost for Layer {
     delegate! { mut {
         fn new_events(&mut self, el: &ActiveEventLoop, cause: StartCause);
         fn resumed(&mut self, el: &ActiveEventLoop);
-        fn user_event(&mut self, el: &ActiveEventLoop, event: WakeEvent);
         fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent);
         fn pointer_motion(&mut self, dx: f64, dy: f64);
         fn turn_ends(&mut self, el: &ActiveEventLoop, now: Instant);
@@ -82,6 +83,24 @@ impl AnyHost for Layer {
         fn wants_display_watch(&self) -> bool;
         fn wants_active_space_watch(&self) -> bool;
         }
+    }
+    fn user_event(&mut self, el: &ActiveEventLoop, event: WakeEvent) {
+        // Rune snapshots key requests before running queued state updates. Choose
+        // the mode for this Take on the existing layer, leaving the initial map
+        // policy and Rune's focus, presentation and watchdog handling intact.
+        let core = &mut self.host.core;
+        if matches!(event, WakeEvent::App(_))
+            && core.options.keys == KeyPolicy::OnDemand
+            && core.shared.requests.lock().unwrap().keys == Some(KeyRequest::Take)
+            && let Some(layer) = core.active_layer_mut()
+        {
+            layer.options.keys = if self.exclusive.load(Ordering::Relaxed) {
+                KeyPolicy::Exclusive
+            } else {
+                KeyPolicy::OnDemand
+            };
+        }
+        self.host.user_event(el, event);
     }
     fn wake_deadline(&self) -> Option<Instant> {
         self.deadline()

@@ -183,7 +183,7 @@ pub struct OverlayState {
     #[cfg(feature = "rune-ui")]
     mapped: bool,
     #[cfg(feature = "rune-ui")]
-    on_demand_keys: bool,
+    keys_enabled: bool,
     #[cfg(feature = "rune-ui")]
     hyprland_secret: bool,
     #[cfg(feature = "rune-ui")]
@@ -478,7 +478,7 @@ impl OverlayState {
             #[cfg(feature = "rune-ui")]
             mapped: false,
             #[cfg(feature = "rune-ui")]
-            on_demand_keys: false,
+            keys_enabled: false,
             #[cfg(feature = "rune-ui")]
             hyprland_secret: false,
             #[cfg(feature = "rune-ui")]

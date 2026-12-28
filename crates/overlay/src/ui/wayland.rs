@@ -7,7 +7,7 @@ use super::OverlayState;
 use paint::Paint;
 use rune_host::{
     overlay::{
-        Backing, Live, OverlayHost, PendingOverlay,
+        Backing, Live, OverlayHost,
         after_presented::StagedFrameWait,
         frame,
         layer_configure::{self, Effect, Event},
@@ -18,32 +18,27 @@ use rune_host::{
 use rune_window::event_loop::ActiveEventLoop;
 use std::{
     cell::LazyCell,
-    rc::Rc,
+    sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
-pub(super) fn install(app: &mut rune::App<OverlayState>) {
-    // A key-policy change remaps the layer. Reopening the Vulkan loader
-    // between unmap and remap can lose a pointer enter on the new layer.
-    let instance = Rc::new(LazyCell::<rune_gpu::Instance>::default());
-    app.overlays = std::mem::take(&mut app.overlays)
-        .into_iter()
-        .map(|pending| {
-            Box::new(Layer {
-                paint: None,
-                host: pending.into_overlay_host(),
-                instance: instance.clone(),
-                blocked: None,
-            }) as Box<dyn PendingOverlay>
-        })
-        .collect();
+pub(super) fn install(app: &mut rune::App<OverlayState>, exclusive: Arc<AtomicBool>) {
+    let pending = app.overlays.pop().expect("newly registered panel");
+    app.overlays.push(Box::new(Layer {
+        paint: None,
+        host: pending.into_overlay_host(),
+        instance: LazyCell::default(),
+        blocked: None,
+        exclusive,
+    }));
 }
 
 struct Layer {
     paint: Option<Paint>,
     host: OverlayHost,
-    instance: Rc<LazyCell<rune_gpu::Instance>>,
+    instance: LazyCell<rune_gpu::Instance>,
     blocked: Option<Instant>,
+    exclusive: Arc<AtomicBool>,
 }
 
 impl Layer {

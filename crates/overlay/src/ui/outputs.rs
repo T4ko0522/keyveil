@@ -42,7 +42,7 @@ pub(super) fn watch(
                 handle.set_display(next);
                 // Output removal hides the layer. Retargeting alone does not restore it.
                 if !state.hidden {
-                    handle.remap(state);
+                    handle.show();
                 }
             }
             false

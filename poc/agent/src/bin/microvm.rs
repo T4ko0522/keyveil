@@ -1,6 +1,8 @@
 //! Guest entry points for the disposable microvm.nix machine.
 #[path = "microvm/cases.rs"]
 mod cases;
+#[path = "microvm/display.rs"]
+mod display;
 #[path = "microvm/polkit.rs"]
 mod polkit;
 #[path = "microvm/samples.rs"]
@@ -51,6 +53,14 @@ fn main() -> ExitCode {
     };
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [mode] if mode == "display-driver" && euid == "1100" => {
+            display::driver();
+            ExitCode::SUCCESS
+        }
+        [mode] if mode == "display-check" && euid == "1301" => {
+            display::check();
+            ExitCode::SUCCESS
+        }
         [mode] if mode == "local" && euid == "1100" => local("cases"),
         [mode] if mode == "local-sudo" && euid == "1100" => local("sudo-cases"),
         [mode] if mode == "local-approval" && euid == "1100" => local("approval"),

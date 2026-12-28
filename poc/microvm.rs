@@ -15,7 +15,7 @@ pub fn stage(probe: &str, names: &[&str]) -> tempfile::TempDir {
     {
         let result = Command::new("strip")
             .arg("-o")
-            .arg(inputs.path().join(name))
+            .arg(inputs.path().join(Path::new(name).file_name().unwrap()))
             .arg(source)
             .status()
             .unwrap();

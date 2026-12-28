@@ -1,4 +1,6 @@
 //! Bounded, read-only login-session status from the system bus.
+mod display;
+pub use display::DisplaySession;
 use keyveil_core::host::bus_with_timeout;
 use std::time::Duration;
 const BUDGET: Duration = Duration::from_millis(500);

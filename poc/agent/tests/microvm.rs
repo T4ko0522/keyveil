@@ -68,6 +68,32 @@ fn complete(serial: &str) -> bool {
 }
 
 #[test]
+#[ignore = "requires KVM and the Rune presentation example in target/debug/examples"]
+fn dedicated_display_in_disposable_guest() {
+    let inputs = microvm::stage(env!("CARGO_BIN_EXE_microvm"), &["examples/presentation"]);
+    let serial = microvm::run(
+        "./poc/agent/vm/display.nix",
+        &[
+            "--argstr".as_ref(),
+            "probeDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    for marker in [
+        "P18_DRIVER",
+        "P18_SERVICE",
+        "P18_WRONG_PEER",
+        "P18_CONNECTED",
+        "P18_PRESENTED",
+        "P18_REVOKED",
+        "P18_DONE",
+    ] {
+        assert!(microvm::has_marker(&serial, marker), "missing {marker}");
+        println!("{marker}");
+    }
+}
+
+#[test]
 #[ignore = "builds and boots the isolated x86_64-linux microvm.nix guest using KVM"]
 fn cli_mcp_and_ssh_in_disposable_guest() {
     let serial = microvm::run("./poc/agent/vm/default.nix", &[]);

@@ -73,8 +73,12 @@ fn managed_pinentry_in_disposable_guest() {
 }
 
 fn suite(name: &str, programs: &[&str], markers: &[&str]) {
-    let mut names = vec!["keyveil", "keyveild", "keyveil-credential-broker"];
-    names.extend_from_slice(programs);
+    let packaged = std::env::var("KEYVEIL_TEST_PACKAGED").as_deref() == Ok("1");
+    let mut names = Vec::new();
+    if !packaged {
+        names.extend(["keyveil", "keyveild", "keyveil-credential-broker"]);
+        names.extend_from_slice(programs);
+    }
     let inputs = microvm::stage(env!("CARGO_BIN_EXE_managed"), &names);
     let serial = microvm::run(
         "./poc/agent/vm/managed.nix",
@@ -85,6 +89,9 @@ fn suite(name: &str, programs: &[&str], markers: &[&str]) {
             "--argstr".as_ref(),
             "suite".as_ref(),
             name.as_ref(),
+            "--arg".as_ref(),
+            "packaged".as_ref(),
+            if packaged { "true" } else { "false" }.as_ref(),
         ],
     );
     verify(&serial, markers);
@@ -156,4 +163,30 @@ fn managed_git_in_disposable_guest() {
             "GIT_FETCHED",
         ],
     );
+}
+
+#[test]
+#[ignore = "requires KVM, NixOS and the release package, optionally KEYVEIL_TEST_IMAGE"]
+fn distribution_switch_and_rollback_in_disposable_guest() {
+    let inputs = microvm::stage(env!("CARGO_BIN_EXE_managed"), &[]);
+    let image = std::env::var_os("KEYVEIL_TEST_IMAGE");
+    if let Some(ref path) = image {
+        std::fs::copy(path, inputs.path().join("Keyveil.AppImage")).unwrap();
+    }
+    let serial = microvm::run(
+        "./poc/agent/vm/distribution.nix",
+        &[
+            "--argstr".as_ref(),
+            "probeDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    verify(
+        &serial,
+        &["DIST_BASE", "DIST_ENABLED", "DIST_AGENTS", "DIST_RESTORED"],
+    );
+    if image.is_some() {
+        verify(&serial, &["DIST_FUSE"]);
+    }
+    verify(&serial, &["DIST_OK"]);
 }

@@ -40,7 +40,13 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 ## 検証範囲
 
-[ADR 0004](../adr/0004-broker-trust-boundary.md) の配布回帰では、Debian 12 のネイティブ版と AppImage の展開実行で、認可先 5 件の不在、起動・応答の拒否、設定の出力と復元を[共通の Rust 試験](../../crates/distribution/tests/support/standalone.rs)で確認した。以下には認可移行前の検証も含む。
+[ADR 0004](../adr/0004-broker-trust-boundary.md) の配布回帰では、Debian 12 で作成した x86_64 のリリース用バイナリと AppImage を Debian 12、Ubuntu 24.04.5、Fedora 45、Arch Linux の隔離環境で検証した。ネットワークとホストのサービスを切り離し、5 経路の認可先の不在、起動・応答の拒否、設定の出力と復元を[共通の Rust 試験](../../crates/distribution/tests/support/standalone.rs)で確認した。AppImage は SHA-256 を照合し、展開実行で固定リンクの追加と撤去も確認した。
+
+Nix の `.#default` と `.#linux` でも同じ拒否・復元試験に成功した。[NixOS の隔離 VM](../../poc/agent/src/bin/managed/distribution.rs)で、パッケージだけの構成から 5 経路を有効化し、対象ユーザー専用のソケットと表示先不在時の拒否を確認した。元の構成へ戻すと公開・内部ソケットと接続先設定がなくなり、GPG と SSH の agent が停止した。sudo の PAM 設定は変わらず、鍵の保管先に置いたテストファイルも残った。FUSE を有効にした同じ VM で AppImage を通常起動できた。
+
+同じ NixOS パッケージで [nh の構成切り替え](../poc/p05-sudo-lifecycle/implementation.md#nh-による構成の切り替え)と [Pinentry、SSH、sudo、Git HTTPS の正規操作・拒否](../../poc/agent/tests/managed.rs)も再検証した。秘密入力と PAM はゲスト内の試験用データで、カードのタッチは模擬した。
+
+以下には認可移行前の検証も含む。
 
 | 対象 | 確認した範囲 |
 | --- | --- |
@@ -52,6 +58,16 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | Sway | 隔離した Sway 1.12 で [SSH AskPass のフォーカス・失効・クリップボード](../poc/p10-secret-input/implementation.md#実-cli-からのフォーカス要求と失効)を検証 |
 | Hyprland | [KWin 上の仮想セッション](../poc/p15-compatibility/summary.md)で出力切替、全画面、入力、SSH AskPass の再クリックを検証。実機未確認 |
 | logind | [隔離 D-Bus での失効・拒否](../poc/p12-session-lock/implementation.md#logind-の直接照会)を確認 |
+
+### 認可移行の再検証
+
+KVM を使える x86_64 Linux で次の試験を実行する。ホストのサービスとネットワークは共有しない。AppImage の通常起動も調べる場合は、`KEYVEIL_TEST_IMAGE` に検証済みの AppImage の絶対パスを指定する。
+
+```sh
+nix develop --command cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test managed distribution_switch_and_rollback_in_disposable_guest -- --ignored
+```
+
+`KEYVEIL_TEST_PACKAGED` を `1` にすると、同じクレートの `--test managed` の Pinentry ・ sudo ・ SSH ・ Git と `--test microvm` の `nh_switch_in_disposable_guest` でも、NixOS の配布パッケージを使用する。
 
 ## 機能ごとに残る依存
 

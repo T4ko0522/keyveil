@@ -1,4 +1,6 @@
 //! Offline broker probes. No operation is enabled outside this guest.
+#[path = "managed/distribution.rs"]
+mod distribution;
 #[path = "managed/git.rs"]
 mod git;
 #[path = "microvm/secrets/input.rs"]
@@ -44,6 +46,7 @@ fn main() -> ExitCode {
         ("1303", Some("seed-ssh")) => ssh::seed(),
         ("1100", Some("ssh")) => ssh::test(),
         ("1100", Some("ssh-payload")) => println!("SSH_AUTHENTICATED"),
+        ("0", Some("distribution")) => distribution::test(),
         ("0", Some("pam")) => return sudo::pam(),
         ("0", Some("sudo-payload")) => sudo::payload(),
         ("1100", Some("sudo")) => sudo::test(),

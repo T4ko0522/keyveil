@@ -1,12 +1,17 @@
 {
   project ? builtins.getFlake ("git+file://" + toString ../../..),
   probeDir,
+  packaged ? false,
 }:
 let
   inherit (project.inputs) nixpkgs;
   system = "x86_64-linux";
   shell = project.devShells.${system}.default;
-  keyveil = import ./nh-programs.nix { inherit project; };
+  keyveil =
+    if packaged then
+      project.packages.${system}.default
+    else
+      import ./nh-programs.nix { inherit project; };
   plugin = project.packages.${system}.keyveil-plugin-nh;
   # The boot generation carries the destination as a real store reference.
   # Neither generation shares a writable mount or network with the host.
@@ -86,7 +91,8 @@ let
                 waylandSocket = "/run/keyveil-compositor/selected";
               };
             };
-            systemd.services."keyveil-sudo@".environment = display;
+            systemd.services."keyveil-sudo@".environment =
+              if packaged then { inherit (display) VK_DRIVER_FILES; } else display;
             security.sudo-rs.enable = false;
             security.sudo = {
               enable = true;

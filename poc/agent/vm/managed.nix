@@ -2,6 +2,7 @@
   project ? builtins.getFlake ("git+file://" + toString ../../..),
   probeDir,
   suite ? "openpgp",
+  packaged ? false,
 }:
 let
   inherit (project.inputs) nixpkgs;
@@ -25,6 +26,7 @@ let
             LD_LIBRARY_PATH = shell.LD_LIBRARY_PATH + ":" + lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ];
             VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json";
           };
+          brokerDisplay = if packaged then { inherit (display) VK_DRIVER_FILES; } else display;
           root = "/opt/keyveil-programs/bin";
           probe = "${root}/microvm";
           names = [
@@ -51,13 +53,17 @@ let
             "keyveil-sudo-askpass"
             "keyveil-sudo-source"
           ];
-          sources = map (n: "/run/keyveil-tests/${n}") ([ "microvm" ] ++ names);
-          package = pkgs.linkFarm "keyveil-guest-programs" (
-            map (n: {
-              name = "bin/${n}";
-              path = "${root}/${n}";
-            }) names
-          );
+          sources = map (n: "/run/keyveil-tests/${n}") ([ "microvm" ] ++ lib.optionals (!packaged) names);
+          package =
+            if packaged then
+              project.packages.${system}.default
+            else
+              pkgs.linkFarm "keyveil-guest-programs" (
+                map (n: {
+                  name = "bin/${n}";
+                  path = "${root}/${n}";
+                }) names
+              );
           logs = {
             StandardOutput = "journal+console";
             StandardError = "journal+console";
@@ -152,7 +158,7 @@ let
               DisableForwarding = true;
             };
           };
-          systemd.services."keyveil-ssh@" = lib.mkIf ssh { environment = display; };
+          systemd.services."keyveil-ssh@" = lib.mkIf ssh { environment = brokerDisplay; };
           systemd.services.keyveil-managed-ssh = lib.mkIf ssh {
             after = [
               "keyveil-managed-install.service"
@@ -200,10 +206,10 @@ let
             "d ${root} 0755 root root -"
           ]
           ++ lib.optional gpg "d /run/keyveil-sample 0755 keyveil-gpg keyveil-gpg -";
-          systemd.services."keyveil-git@" = lib.mkIf git { environment = display; };
-          systemd.services."keyveil-sudo-input@" = lib.mkIf sudo { environment = display; };
-          systemd.services."keyveil-gpg@" = lib.mkIf gpg { environment = display; };
-          systemd.services.keyveil-gpg-agent = lib.mkIf gpg { environment = display; };
+          systemd.services."keyveil-git@" = lib.mkIf git { environment = brokerDisplay; };
+          systemd.services."keyveil-sudo-input@" = lib.mkIf sudo { environment = brokerDisplay; };
+          systemd.services."keyveil-gpg@" = lib.mkIf gpg { environment = brokerDisplay; };
+          systemd.services.keyveil-gpg-agent = lib.mkIf gpg { environment = brokerDisplay; };
           systemd.services.keyveil-managed-install.serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;

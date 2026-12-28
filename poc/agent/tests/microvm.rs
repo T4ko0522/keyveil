@@ -70,10 +70,14 @@ fn complete(serial: &str) -> bool {
 #[test]
 #[ignore = "boots two NixOS generations in one disposable guest using KVM"]
 fn nh_switch_in_disposable_guest() {
+    let packaged = std::env::var("KEYVEIL_TEST_PACKAGED").as_deref() == Ok("1");
     let inputs = microvm::stage(env!("CARGO_BIN_EXE_microvm"), &[]);
     let serial = microvm::run(
         "./poc/agent/vm/nh.nix",
         &[
+            "--arg".as_ref(),
+            "packaged".as_ref(),
+            if packaged { "true" } else { "false" }.as_ref(),
             "--argstr".as_ref(),
             "probeDir".as_ref(),
             inputs.path().as_os_str(),

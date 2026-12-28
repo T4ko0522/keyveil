@@ -1,4 +1,4 @@
-name: Rust and Nix
+name: CI
 on:
   push:
     paths-ignore: ['poc/**', 'docs/poc/**']

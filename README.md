@@ -30,8 +30,6 @@ nix run github:T4ko0522/keyveil#preview -- --overlay agent
 
 ## インストール
 
-Keyveil 経由で AI Sudo、通常の `sudo -A`、OpenPGP、SSH、Git HTTPS を使うには、[NixOS の認可サービス](prompts/distribution/nixos.md#認可サービスの設定)が必要です。Home Manager や AppImage だけでは、これらの操作は拒否されます。
-
 ### NixOS と Home Manager
 
 以下は Home Manager を単独で使う場合の例です。NixOS に組み込んでいる場合は、[組み込み構成の手順](prompts/distribution/nixos.md#keyveil-の導入)を参照してください。
@@ -81,7 +79,7 @@ modules = [
 - [Cargo から導入する](docs/phase-6-desktop/desktop.md#home-manager-を使わない場合)
 - [AppImage を使う](prompts/distribution/appimage.md)（対象 CPU 向けの配布物とチェックサムが必要です）
 
-ローカルの [AI Sudo](docs/phase-4-agent-sudo/agent-sudo.md#現行の起動条件) では、CLI と実行対象を root が管理する必要があります。一般ユーザーが展開した AppImage では、この条件を満たせません。
+AppImage の通常起動では認可サービスは導入されません。`keyveil services plan keyveil.json` で変更内容を確認し、[管理者による導入手順](prompts/distribution/appimage.md#認可サービスの設定)に従ってください。[AI Sudo](docs/phase-4-agent-sudo/agent-sudo.md#現行の起動条件) には、導入時に `/opt/keyveil/bin` に配置される root 管理の `keyveil` と `keyveild` を使います。
 
 ### AI エージェントに導入を任せる
 

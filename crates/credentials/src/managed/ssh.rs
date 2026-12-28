@@ -29,14 +29,14 @@ pub enum Operation {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub keys: Vec<String>,
     pub destinations: BTreeMap<String, Destination>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Destination {
     pub host: String,

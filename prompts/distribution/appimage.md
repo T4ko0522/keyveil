@@ -27,6 +27,68 @@ ln -s Keyveil.AppImage keyveild
 
 `~/.local/bin` が対象セッションの PATH にあることを確認してください。`keyveil export systemd` の出力を確認してから[ユーザーサービスを有効化](../../docs/phase-6-desktop/desktop.md#home-manager-を使わない場合)してください。常駐サービスは権限昇格を禁止したまま一時展開して起動します。展開先に実行権限と空き容量が必要です。
 
-AppImage は認可サービスを設置しません。単独導入では `keyveil integrations` で [5 つの認可先](../../docs/phase-6-desktop/desktop.md#診断)が `unavailable` になります。既存の Pinentry、AskPass、署名、SSH、Git の URL 設定を維持してください。認可を必要とするクライアントのリンクを作成しても、サービスがなければ操作は拒否されます。
+ここまでの手順では認可サービスは導入されません。常駐と通知だけを使う場合は既存の認証設定を維持してください。
 
-復旧時は今回追加したユーザーサービスを停止し、以前の unit と実行ファイルを戻して `systemctl --user daemon-reload` を実行します。元の有効状態を復元して、今回作成したリンクと配布物だけを削除してください。
+## 認可サービスの設定
+
+対象は systemd が PID 1 で動作し、固定 UID を持つ 1 ユーザーがローカルでログインする環境です。コンポジターは対象ユーザーの権限でシステムサービスの `MainPID` として動作し、logind でセッションが有効かつ未ロックである必要があります。ユーザーサービスやログインシェルから起動したコンポジターだけでは使えません。
+
+`/usr/bin` に `systemd-sysusers`、`systemd-tmpfiles`、`systemctl`、`getent` と選んだ機能のコマンドがあることを確認してください。AI Sudo 以外の認可サービスには `systemd-socket-proxyd` も必要です。
+
+次の例を `keyveil.json` に保存します。`uid`、`compositor_unit`、`wayland_socket` を実環境に合わせ、`ai_sudo`、`sudo`（通常の `sudo -A`）、`openpgp`、`ssh`、`git` から使う項目だけを 1 つ以上残してください。SSH の接続先と鍵名、Git の HTTPS URL とシステムの CA 証明書のパスも確認し、秘密鍵やトークンは記載しないでください。
+
+```json
+{
+  "uid": 1000,
+  "compositor_unit": "desktop-compositor.service",
+  "wayland_socket": "/run/desktop-compositor/wayland-0",
+  "ai_sudo": true,
+  "sudo": true,
+  "openpgp": true,
+  "ssh": {
+    "keys": ["main"],
+    "destinations": {
+      "work": { "host": "ssh.example.org", "port": 22, "user": "alice", "identity": "main" }
+    }
+  },
+  "git": {
+    "repositories": ["https://git.example.org/team/project.git"],
+    "ca_file": "/etc/ssl/certs/ca-certificates.crt"
+  }
+}
+```
+
+一般ユーザーで `keyveil services plan keyveil.json` を実行し、配置先と専用アカウントを確認してください。システムへの変更はありません。導入時に既存ファイルや管理外の同名アカウントと競合すると処理を中止します。
+
+承認後、管理者が同じ版の AppImage と設定を root 管理下に配置します。以下は新規導入例です。配置した AppImage の SHA-256 が信頼できる配布元の値と一致し、設定内容が承認済みのものと一致することを管理者が再確認してください。
+
+```sh
+sudo install -o root -g root -m 0500 "$HOME/.local/bin/Keyveil.AppImage" /root/Keyveil.AppImage &&
+sudo install -o root -g root -m 0400 keyveil.json /root/keyveil.json &&
+sudo sha256sum /root/Keyveil.AppImage &&
+sudo cat /root/keyveil.json
+```
+
+確認後、設定を絶対パスで指定します。
+
+```sh
+sudo env APPIMAGE_EXTRACT_AND_RUN=1 /root/Keyveil.AppImage services install /root/keyveil.json
+```
+
+AI Sudo を選んだ場合は対象ユーザーで `/opt/keyveil/bin/keyveil export systemd` を実行します。出力の `ExecStart` と `ExecReload` がどちらも `/opt/keyveil/bin/keyveild` を使うことを確認し、先ほどのユーザー unit をこの出力に切り替えてください。`systemctl --user daemon-reload` と `systemctl --user restart keyveild.service` を実行します。AI Sudo は CLI と常駐プロセスの両方が同じ root 管理の場所にあることを確認します。
+
+コンポジターの起動時に、選択した専用ユーザーだけに Wayland ソケットへの接続と親ディレクトリの通過を ACL で許可してください。AI Sudo は `keyveil-sudo`、通常の sudo は `keyveil-sudo-input`、ほかは `keyveil-gpg`、`keyveil-ssh`、`keyveil-git` です。ランタイムディレクトリ全体は公開しないでください。
+
+[OpenPGP](../../docs/phase-5-credentials/credentials.md#認証元との接続) と [SSH](../../docs/phase-5-credentials/credentials.md#ssh-の応答先) の鍵は専用の保管先に別途用意します。既存の鍵の移行や認証先の切り替えは自動では行いません。対象ユーザーで `keyveil integrations` を実行し、利用する[認可先](../../docs/phase-6-desktop/desktop.md#診断)が `socket` になってから[個別連携](../authentication.md#導入後の切り替え)を設定してください。ソケットだけでは表示・認証を確認できません。
+
+## 更新と削除
+
+進行中の処理を終了し、先に変更した認証先を戻します。対象ユーザーで `systemctl --user stop keyveild.service` を実行し、認可サービスを導入した場合は管理者が導入時の版で次を実行します。導入ファイルが変更されている場合は削除を中止するため、差分を確認してください。専用アカウントとその識別情報、鍵は残ります。OpenPGP と SSH の鍵保管先は別のデスクトップ UID に引き継げません。
+
+```sh
+sudo env APPIMAGE_EXTRACT_AND_RUN=1 /root/Keyveil.AppImage services uninstall
+```
+
+不要になった専用ユーザーの ACL は取り消してください。更新時は管理元を確認し、今回配置した AppImage をユーザー側とシステム側で同じ新版に入れ替え、既存のリンクは確認して再利用します。設定の変更も削除後に再導入します。認可サービスとユーザー unit を新しい構成に合わせ、`systemctl --user daemon-reload` と `systemctl --user start keyveild.service` を実行して再診断してください。
+
+撤去時は以前の unit と実行ファイルを戻して `systemctl --user daemon-reload` を実行します。元の有効状態を復元して、今回作成したリンクと配布物だけを削除してください。

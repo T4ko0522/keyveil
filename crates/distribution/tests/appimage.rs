@@ -5,6 +5,57 @@ use std::{fs, os::unix::fs::symlink, path::PathBuf, process::Command};
 
 #[test]
 #[ignore = "requires KEYVEIL_TEST_IMAGE and a standard Linux host"]
+fn appimage_dispatches_services_plan_without_installing() {
+    let image = fs::canonicalize(std::env::var_os("KEYVEIL_TEST_IMAGE").unwrap()).unwrap();
+    let dir = std::env::temp_dir().join(format!("keyveil-plan-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let config = dir.join("service configuration.json");
+    fs::write(
+        &config,
+        r#"{
+            "uid": 1000,
+            "compositor_unit": "desktop.service",
+            "wayland_socket": "/run/desktop/wayland-0",
+            "ai_sudo": true, "sudo": true, "openpgp": true,
+            "ssh": {"keys": ["main"], "destinations": {}},
+            "git": {
+                "repositories": ["https://example.org/a.git"],
+                "ca_file": "/etc/ssl/certs/ca-certificates.crt"
+            }
+        }"#,
+    )
+    .unwrap();
+    let out = Command::new(image)
+        .args(["services", "plan"])
+        .arg(&config)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &dir)
+        .env("APPIMAGE_EXTRACT_AND_RUN", "1")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let plan = String::from_utf8(out.stdout).unwrap();
+    for file in [
+        "/opt/keyveil/bin/keyveild",
+        "/opt/keyveil/bin/keyveil-sudo-askpass",
+        "/opt/keyveil/bin/keyveil-credential-broker",
+        "/opt/keyveil/bin/keyveil-sudo-source",
+        "/opt/keyveil/bin/keyveil-git-publish",
+        "/etc/systemd/system/keyveil-sudo.socket",
+        "/etc/systemd/system/keyveil-sudo-input.socket",
+        "/etc/systemd/system/keyveil-gpg.socket",
+        "/etc/systemd/system/keyveil-ssh.socket",
+        "/etc/systemd/system/keyveil-git.socket",
+    ] {
+        assert!(plan.contains(file), "missing {file} in {plan}");
+    }
+}
+
+#[test]
+#[ignore = "requires KEYVEIL_TEST_IMAGE and a standard Linux host"]
 fn appimage_dispatches_helpers_and_exports_stable_paths() {
     let image = PathBuf::from(std::env::var_os("KEYVEIL_TEST_IMAGE").unwrap());
     let dir = std::env::temp_dir().join(format!("keyveil-image-{}", std::process::id()));
@@ -106,6 +157,52 @@ fn appimage_starts_with_fuse() {
         .unwrap();
     fs::remove_dir_all(dir).unwrap();
     assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn app_run_routes_services_only_from_the_main_entry_point() {
+    let repo = option_env!("CARGO_MANIFEST_DIR")
+        .map(|dir| PathBuf::from(dir).join("../.."))
+        .unwrap_or_else(|| std::env::current_dir().unwrap());
+    let dir = std::env::temp_dir().join(format!("keyveil-services-{}", std::process::id()));
+    fs::create_dir_all(dir.join("usr/bin")).unwrap();
+    symlink(
+        std::env::current_exe().unwrap(),
+        dir.join("usr/bin/keyveil-services"),
+    )
+    .unwrap();
+    let run = |name: &str| {
+        Command::new("/bin/sh")
+            .arg(repo.join("packaging/appimage/AppRun"))
+            .env_clear()
+            .env("APPDIR", &dir)
+            .env("APPIMAGE", dir.join("Keyveil.AppImage"))
+            .env("ARGV0", dir.join(name))
+            .args(["services", "--list"])
+            .output()
+            .unwrap()
+    };
+    let expected = Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .output()
+        .unwrap();
+    for name in ["Keyveil.AppImage", "keyveil"] {
+        let out = run(name);
+        assert!(out.status.success(), "{out:?}");
+        // If AppRun forwarded the subcommand, libtest would filter by "services".
+        assert_eq!(out.stdout, expected.stdout);
+    }
+    for name in [
+        "keyveild",
+        "keyveil-sudo-askpass",
+        "git-remote-keyveil",
+        "keyveil-credential-broker",
+        "keyveil-git-publish",
+        "keyveil-sudo-source",
+    ] {
+        assert!(!run(name).status.success(), "{name} selected the installer");
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

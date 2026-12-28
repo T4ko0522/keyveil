@@ -7,5 +7,17 @@ repository.workspace = true
 homepage.workspace = true
 publish = false
 
-[dev-dependencies]
+[[bin]]
+name = "keyveil-services"
+path = "src/main.rs"
+
+[dependencies]
+keyveil-core = { path = "../core" }
+keyveil-credentials = { path = "../credentials" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

@@ -30,7 +30,7 @@ KDE Plasma（KWin）、COSMIC、River、Wayfire、Labwc、GNOME（Mutter）な�
 
 [認証の準備と連携](prompts/authentication.md)を読み、一般の sudo、AI Sudo、GPG、Git 署名、Git HTTPS、SSH のうち必要なものと、YubiKey を使う場面を確認してください。一般の sudo では、通常の `sudo` でのタッチ待ち表示と `sudo -A` でのパスワード入力を個別に選べます。希望が不明な場合はまとめて尋ねてください。セキュリティキーは任意です。
 
-AI Sudo、`sudo -A`、OpenPGP、SSH、Git HTTPS を選んだ場合は、[システム側の導入条件](prompts/distribution/nixos.md#認可サービスの設定)を確認してください。一般 Linux と AppImage の単独導入ではこれらの認証先は切り替えず、利用できる常駐・通知などの準備を進めてください。
+AI Sudo、`sudo -A`、OpenPGP、SSH、Git HTTPS を選んだ場合は、[NixOS モジュール](prompts/distribution/nixos.md#認可サービスの設定)または [AppImage](prompts/distribution/appimage.md#認可サービスの設定) から導入する認可サービスの条件を確認してください。システム側に導入できない場合は既存の認証先を維持し、常駐・通知などの準備を進めてください。
 
 ## 3. Keyveil なしで事前準備する
 
@@ -47,6 +47,8 @@ OS 別、コンポジター別、認証別の手順から事前準備だけを�
 OS 別の配布物と起動方法を確認してください。未提供なら事前準備の結果と再開に必要なものを報告し、ここで止めてください。別の配布方式に切り替えないでください。
 
 表示とセッションの前提が揃ったら、既存の常駐処理との競合を確認し、変更案の承認後に OS 別の手順で本体を導入してください。コンポジター別の起動設定を確認し、`systemctl --user is-active keyveild.service` と `keyveil doctor` で常駐、セッション、layer shell、コンポジターを確認してください。失敗したら認証先を切り替えないでください。
+
+選んだ機能に認可サービスが必要なら、手順 2 のリンク先に従い、管理者の承認後に導入してください。AppImage を配置しただけでは認可サービスは起動しません。
 
 ## 5. 連携して検証する
 

@@ -7,6 +7,13 @@ case "$name" in
     age-plugin-yubikey) plugin=age ;;
     pkcs11-tool|yubico-piv-tool) plugin=pkcs11 ;;
     keyveild|keyveil-gpg|keyveil-ssh-keygen|keyveil-pinentry|keyveil-ssh|keyveil-ssh-add|git-remote-keyveil|keyveil-ssh-askpass|keyveil-git-askpass|keyveil-sudo-askpass|keyveil-polkit-agent|keyveil-systemd-agent) ;;
+    keyveil|"${APPIMAGE##*/}")
+        name=keyveil
+        if [ "${1-}" = services ]; then
+            name=keyveil-services
+            shift
+        fi
+        ;;
     *) name=keyveil ;;
 esac
 export KEYVEIL_APPIMAGE="$APPIMAGE"

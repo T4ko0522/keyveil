@@ -27,18 +27,20 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | 配布 | 導入条件と切り戻し |
 | --- | --- |
 | NixOS | [システム側で対象の認可サービスを設定](../../prompts/distribution/nixos.md#認可サービスの設定)し、Home Manager で利用するクライアントを選ぶ。戻すときは処理を終了し、ユーザー設定を先に戻してからシステム側の許可を撤回する |
-| 一般 Linux | [ユーザーサービス](../phase-6-desktop/desktop.md#home-manager-を使わない場合)を個別に導入できる。認可サービスは自動設置されない。既存の認証先は維持し、撤去時は以前の unit を復元してユーザーマネージャーを再読み込みする |
-| AppImage | [チェックサムと固定リンク](../../prompts/distribution/appimage.md)を確認する。専用 UID やシステムの認可サービスは設置しない。旧版に戻すときは今回のサービスを止めてリンクと unit を復元する |
+| 一般 Linux のユーザーサービス | [常駐処理](../phase-6-desktop/desktop.md#home-manager-を使わない場合)だけでは認可サービスは導入されない。撤去時は以前の unit を復元してユーザーマネージャーを再読み込みする |
+| 一般 Linux の AppImage | [認可サービスの設定](../../prompts/distribution/appimage.md#認可サービスの設定)に従い、`services plan` で対象を確認し、管理者が `services install` で導入する。更新・撤去時は連携を戻して `services uninstall` を実行する。専用アカウントと鍵は残る |
 
 [診断](../phase-6-desktop/desktop.md#診断)で対象の認可先を確認する。認可サービスや信頼できる表示先がない場合、AI Sudo、通常の sudo の AskPass、管理下の OpenPGP、SSH、Git HTTPS は拒否する。既存の端末入力やデスクトップの agent はそのまま使える。
 
 ### AppImage の作成
 
-標準の Linux 環境で `cargo build --locked --release --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials` を実行し、同じ CPU 向けの環境で `nix run .#appimage -- target/release` に渡す。Nix 用の実行ファイルは使えない。作業ディレクトリに AppImage と SHA-256 ファイルを出力する。
+標準の Linux 環境で `cargo build --locked --release --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials -p keyveil-distribution` を実行し、同じ CPU 向けの環境で `nix run .#appimage -- target/release` に渡す。Nix 用の実行ファイルは使えない。作業ディレクトリに AppImage と SHA-256 ファイルを出力する。
 
 [配布用ワークフロー](../../.github/workflows/appimage.yml)は手動実行または `v*` タグで Debian 12 上の x86_64 版をビルドし、展開実行を検証し、FUSE を利用できるランナーでは通常起動も試して成果物を保存する。公開は別途行う。[導入と復旧](../../prompts/distribution/appimage.md)を参照。
 
 ## 検証範囲
+
+AppImage の `services plan` は Debian 12、Ubuntu 24.04、Fedora、Arch Linux のコンテナで確認した。Debian 12（systemd 252）の [隔離 VM 試験](../../crates/distribution/tests/services_guest.rs)では、AI Sudo 単独、`sudo -A` 単独、全 5 経路で導入と撤去を確認した。途中失敗時の復旧と再導入に成功し、表示先不在での OpenPGP 操作、別 UID への鍵保管先の引き継ぎ、変更済みの設定の削除は拒否した。いずれも x86_64 版の展開実行で、実セッションでの認証成功は未確認。
 
 [ADR 0004](../adr/0004-broker-trust-boundary.md) の配布回帰では、Debian 12 で作成した x86_64 のリリース用バイナリと AppImage を Debian 12、Ubuntu 24.04.5、Fedora 45、Arch Linux の隔離環境で検証した。ネットワークとホストのサービスを切り離し、5 経路の認可先の不在、起動・応答の拒否、設定の出力と復元を[共通の Rust 試験](../../crates/distribution/tests/support/standalone.rs)で確認した。AppImage は SHA-256 を照合し、展開実行で固定リンクの追加と撤去も確認した。
 

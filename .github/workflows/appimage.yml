@@ -26,7 +26,7 @@ jobs:
             apt-get update
             apt-get install -y --no-install-recommends libpcsclite-dev gengetopt check cmake libtool autoconf automake patchelf zlib1g-dev libssl-dev pkg-config
             bash packaging/appimage/plugins.sh
-            cargo build --locked --release -j 2 --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials
+            cargo build --locked --release -j 2 --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials -p keyveil-distribution
           '
       - name: Package and test the AppImage
         run: |

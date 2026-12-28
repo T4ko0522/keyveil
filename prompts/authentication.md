@@ -32,16 +32,20 @@ Git 署名には Git も必要です。対象リポジトリで `git config --sh
 
 ## 導入後の切り替え
 
-進行中の処理を終了し、[システム側の設定](distribution/nixos.md#認可サービスの設定)と `keyveil integrations` の結果を照合してください。利用する認可先が `unavailable` の場合は、既存の認証設定を維持してください。AppImage 単独では利用できません。
+進行中の処理を終了し、[NixOS](distribution/nixos.md#認可サービスの設定) または [AppImage](distribution/appimage.md#認可サービスの設定) で導入した認可サービスと `keyveil integrations` の結果を照合してください。利用する認可先が `unavailable` の場合は、既存の認証設定を維持してください。
 
-| 機能 | 対象のソケット | [Home Manager](../docs/phase-6-desktop/desktop.md#home-manager-の個別設定) と利用方法 |
-| --- | --- | --- |
-| AI Sudo | `sudo.ai.broker` | `sudoBroker` はシステム側で設定。導入確認のために管理操作は実行しない |
-| 通常の sudo | `sudo.broker` | `sudoAskpass` を有効にして `sudo -A` を使う |
-| GPG 署名・復号 | `gpg.broker` | `pinentry` で GnuPG を導入し、`keyveil-gpg` で専用の鍵を使う |
-| Git 署名 | `gpg.broker` または `ssh.broker` | `gitSigning` を有効にし、選択した方式に合わせて管理対象の OpenPGP 鍵または登録した SSH 鍵名を指定する |
-| Git HTTPS | `git.broker` | 個別には `keyveil::https://` を指定。[全 HTTPS URL を切り替える](../docs/phase-6-desktop/desktop.md#git-https-の認証先)場合だけ `gitAskpass` を使う |
-| SSH | `ssh.broker` | `sshAskpass` で [登録した別名と鍵名](../docs/phase-5-credentials/credentials.md#ssh-の応答先)用の `ssh` と `ssh-add` を設定する |
+AppImage では `~/.local/bin` の同じ版の `Keyveil.AppImage` に、使うクライアント名でシンボリックリンクを追加します。AI Sudo と通常の sudo には、認可サービスと一緒に配置した次表の実行ファイルを使います。
+
+| 機能 | 対象のソケット | [Home Manager](../docs/phase-6-desktop/desktop.md#home-manager-の個別設定) | AppImage |
+| --- | --- | --- | --- |
+| AI Sudo | `sudo.ai.broker` | システム側で `sudoBroker` を設定 | `/opt/keyveil/bin/keyveil sudo` を使用。ユーザーが展開した CLI は使用不可 |
+| 通常の sudo | `sudo.broker` | `sudoAskpass` | `SUDO_ASKPASS=/opt/keyveil/bin/keyveil-sudo-askpass` をエクスポート |
+| GPG 署名・復号 | `gpg.broker` | `pinentry` で GnuPG を導入 | `keyveil-gpg` |
+| Git 署名 | `gpg.broker` または `ssh.broker` | `gitSigning` | `keyveil-gpg` と `keyveil-ssh-keygen` を用意し、[`keyveil export git-signing`](../docs/phase-6-desktop/desktop.md#home-manager-を使わない場合) の出力を確認して適用 |
+| Git HTTPS | `git.broker` | [全 HTTPS URL を切り替える](../docs/phase-6-desktop/desktop.md#git-https-の認証先)場合だけ `gitAskpass` | `git-remote-keyveil` |
+| SSH | `ssh.broker` | `sshAskpass` | `keyveil-ssh`、`keyveil-ssh-add` |
+
+導入確認のために AI Sudo で管理操作は実行しないでください。署名には管理対象の OpenPGP 鍵または登録した SSH 鍵名を指定してください。SSH の接続には[登録した別名](../docs/phase-5-credentials/credentials.md#ssh-の応答先)を使い、Git HTTPS を個別に切り替えるには登録済み URL に `keyveil::` を付けてください。
 
 以前にデスクトップの `pinentry-program`、`SSH_ASKPASS`、`GIT_ASKPASS` に Keyveil のヘルパーを直接設定した場合は、切り替え前の値を復元してください。Pinentry を戻した場合は `gpgconf --reload gpg-agent` で再読込し、端末と対象アプリを開き直してください。
 

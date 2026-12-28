@@ -16,7 +16,7 @@ pub struct Operation {
     pub direction: Direction,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub repositories: Vec<String>,

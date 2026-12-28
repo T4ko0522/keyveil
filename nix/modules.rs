@@ -20,6 +20,12 @@ fn nixos_leaves_startup_to_the_user() {
 
 #[cfg(nixos)]
 #[test]
+fn ai_sudo_exposes_only_the_selected_users_listener() {
+    assert_eq!(env!("AI_SUDO"), "true");
+}
+
+#[cfg(nixos)]
+#[test]
 fn protected_gpg_separates_the_public_listener_from_the_private_agent() {
     assert_eq!(env!("GPG"), "true");
 }

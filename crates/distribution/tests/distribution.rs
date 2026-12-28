@@ -6,27 +6,46 @@ use std::{path::Path, process::Command};
 fn flake_includes_every_credential_entry_point() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new("nix")
-        .current_dir(repo)
+        .current_dir(&repo)
         .args([
             "eval",
             "--offline",
             "--impure",
-            "--json",
+            "--raw",
             "--expr",
-            r#"
-            let src = (builtins.getFlake ("git+file://" + toString ./.)).outPath;
-            in builtins.map (p: builtins.pathExists (src + "/crates/credentials/src/bin/" + p))
-              [ "keyveil-gpg.rs" "keyveil-ssh-keygen.rs" "keyveil-pinentry.rs" "keyveil-ssh.rs" "keyveil-ssh-askpass.rs"
-                "keyveil-git-askpass.rs" "keyveil-sudo-askpass.rs" "desktop/mod.rs"
-                "keyveil-polkit-agent.rs" "keyveil-systemd-agent.rs" "caller/mod.rs"
-                "keyveil-keyring.rs" "keyring/spawner.rs" ]
-        "#,
+            r#"(builtins.getFlake ("git+file://" + toString ./.)).outPath"#,
         ])
         .output()
         .unwrap();
     assert!(output.status.success(), "nix eval failed");
-    let present: Vec<bool> = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(present, [true; 13]);
+    let snapshot = String::from_utf8(output.stdout).unwrap();
+    let bin = Path::new("crates/credentials/src/bin");
+    let packaged = Path::new(&snapshot).join(bin);
+    for name in [
+        "keyveil-credential-broker",
+        "keyveil-sudo-source",
+        "keyveil-git-publish",
+        "keyveil-ssh-add",
+        "git-remote-keyveil",
+    ] {
+        assert!(packaged.join(format!("{name}.rs")).is_file(), "{name}");
+    }
+    let mut dirs = vec![repo.join(bin)];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let relative = path.strip_prefix(&repo).unwrap();
+                assert!(
+                    Path::new(&snapshot).join(relative).is_file(),
+                    "missing {}",
+                    relative.display()
+                );
+            }
+        }
+    }
 }
 
 #[test]

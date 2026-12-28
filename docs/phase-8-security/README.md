@@ -6,7 +6,9 @@ Pinentry を専用 UID の管理下へ移した。[P19 の統合試験](../poc/p
 
 [通常の sudo](../phase-6-desktop/desktop.md#sudo-の応答先)は隔離 VM で正規入力、キャッシュと失効、取消、ロックによる拒否を確認した。[SSH](../phase-5-credentials/credentials.md#ssh-の応答先) は専用 agent での接続・鍵登録・ Git 署名を確認した。認証前の取消、未登録の接続先、未確認のホスト鍵、ロック・切断時の鍵登録を拒否した。
 
-[Git HTTPS](../phase-6-desktop/desktop.md#git-https-の認証先) で登録先との照合、取得・送信と上流での拒否を検証した。操作ごとに実行ディレクトリを分け、前の処理の終了直後に次の要求が失敗する問題を解消した。次は配布と復旧手順を検証する。
+[Git HTTPS](../phase-6-desktop/desktop.md#git-https-の認証先) で登録先との照合、取得・送信と上流での拒否を検証した。操作ごとに実行ディレクトリを分け、前の処理の終了直後に次の要求が失敗する問題を解消した。
+
+第 6 段階を検証中。Debian 12 のネイティブ版と AppImage の展開実行で 5 経路の拒否と設定の復元を確認した。次は隔離した NixOS でサービスの導入と切り戻しを検証する。
 
 [昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) では実行対象の制限、Keyring の内部 UI の分離、[systemd のユーザー要求停止](../phase-6-desktop/desktop.md#systemd-password-agent)を確認した。削除済みのユーザー用設定を参照していたモジュール試験を修正し、システム要求への応答が明示的な設定に限られることを再確認した。実機での昇格と秘密入力は未検証。
 

@@ -28,6 +28,12 @@ let
             isNormalUser = true;
             uid = 1100;
           };
+          services.keyveil.sudoBroker = {
+            enable = true;
+            user = "fixture";
+            compositorUnit = "keyveil-compositor.service";
+            waylandSocket = "/run/keyveil-compositor/selected";
+          };
           services.keyveil.credentialBroker = {
             user = "fixture";
             compositorUnit = "keyveil-compositor.service";
@@ -100,6 +106,12 @@ in
       && os.systemd.sockets.keyveil-ssh.socketConfig.SocketUser == "fixture"
       && os.systemd.sockets.keyveil-ssh.socketConfig.SocketMode == "0600"
       && (builtins.fromJSON os.environment.etc."keyveil/ssh.json".text).destinations.work.port == 22;
+    AI_SUDO =
+      os.systemd.services."keyveil-sudo@".serviceConfig.User == "keyveil-sudo"
+      && os.systemd.services."keyveil-sudo@".serviceConfig.CapabilityBoundingSet == ""
+      && os.systemd.sockets.keyveil-sudo.listenStreams == [ "/run/keyveil-sudo-1100.sock" ]
+      && os.systemd.sockets.keyveil-sudo.socketConfig.SocketUser == "fixture"
+      && os.systemd.sockets.keyveil-sudo.socketConfig.SocketMode == "0600";
     SUDO_INPUT =
       os.systemd.services."keyveil-sudo-input@".serviceConfig.CapabilityBoundingSet == ""
       && os.systemd.sockets.keyveil-sudo-source.socketConfig.SocketUser == "keyveil-sudo-input"

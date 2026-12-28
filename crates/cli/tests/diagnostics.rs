@@ -25,6 +25,10 @@ fn doctor_is_read_only_and_never_prints_configuration_or_prompts() {
     assert_eq!(report["wayland.layer_shell"], "unavailable");
     assert_eq!(report["ssh.askpass"], "unavailable");
     assert_eq!(report["sudo.askpass"], "unset");
+    assert!(matches!(
+        report["sudo.ai.broker"].as_str(),
+        Some("socket" | "unavailable")
+    ));
     assert!(report["pam.u2f"].is_string());
     assert!(!report.to_string().contains("private-marker"));
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);

@@ -63,6 +63,7 @@ fn integrations() -> Report {
     checks.insert("git.broker", credentials::broker("git"));
     checks.insert("gpg.pinentry", credentials::pinentry());
     checks.insert("gpg.broker", credentials::broker("gpg"));
+    checks.insert("sudo.ai.broker", credentials::broker("sudo"));
     checks.insert("sudo.broker", credentials::broker("sudo-input"));
     checks.insert("ssh.broker", credentials::broker("ssh"));
     checks.insert(

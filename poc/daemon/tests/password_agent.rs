@@ -5,7 +5,12 @@ use std::process::Command;
 fn system_password_replies_require_separate_admin_and_desktop_opt_in() {
     let output = Command::new("nix")
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .args(["eval", "--json", "--impure", "--expr", r#"
+        .args([
+            "eval",
+            "--json",
+            "--impure",
+            "--expr",
+            r#"
 let
  project = builtins.getFlake ("git+file://" + toString ./.);
  system = builtins.currentSystem;
@@ -25,7 +30,7 @@ let
    inherit pkgs;
    modules = [ project.homeManagerModules.default {
      home = { username = "tester"; homeDirectory = "/home/tester"; stateVersion = "26.05"; };
-     services.keyveil = { inherit enable; systemdPasswordAgent = true; systemdPasswordAgentSystemWide = wide; };
+     services.keyveil = { inherit enable; systemdPasswordAgentSystemWide = wide; };
    } ];
  }).config; in builtins.mapAttrs (_: v: v.Service.ExecStart)
    (pkgs.lib.filterAttrs (name: _: pkgs.lib.hasPrefix "keyveil-" name) c.systemd.user.services);
@@ -35,10 +40,13 @@ in {
  empty = os true [];
  enabled = os true [ "alice" ];
  off = home false true;
- user = home true false;
- both = home true true;
+ localOnly = home true false;
+ systemWide = home true true;
 }
-"#]).output().unwrap();
+"#,
+        ])
+        .output()
+        .unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -62,14 +70,10 @@ in {
     assert_eq!(os["socket"]["Accept"], true);
     assert_eq!(os["command"], format!("{agent} --reply"));
     assert_eq!(v["off"], serde_json::json!({}));
+    assert_eq!(v["localOnly"], serde_json::json!({}));
     assert_eq!(
-        v["user"],
-        serde_json::json!({"keyveil-systemd-agent": [format!("{agent} --user")]})
-    );
-    assert_eq!(
-        v["both"],
+        v["systemWide"],
         serde_json::json!({
-            "keyveil-systemd-agent": [format!("{agent} --user")],
             "keyveil-systemd-agent-system": [format!("{agent} --system")]
         })
     );

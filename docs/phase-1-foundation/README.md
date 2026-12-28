@@ -1,5 +1,7 @@
 # Phase 1　プロジェクト基盤
 
+[README](../../README.md) に画面例と環境別の導入手順を掲載。認可サービスの要件と SSH の接続先登録を反映し、画像を含む内部リンクを確認した。Home Manager モジュールの検査が通過。隔離 Sway でプレビューを表示できたが、[入力領域の幅の検査 #105](https://github.com/T4ko0522/keyveil/issues/105) で失敗した。
+
 [#73](https://github.com/T4ko0522/keyveil/issues/73) の [main の CI](https://github.com/T4ko0522/keyveil/actions/runs/52050090058/job/160950015800) で Nix の 7 組が成功し、通信断なく配布試験に到達した。Home Manager の隔離試験がループバック設定時の権限エラーで停止したため、CI では Ubuntu の AppArmor プロファイルが対象とする `/usr/bin/bwrap` を指定。ローカルでは Nix 版と Ubuntu 版で同じ試験が成功した。Ubuntu 26.04 ランナーでの完走は未確認。
 
 `poc/` と `docs/poc/` だけの変更では[通常の CI](../../.github/workflows/ci.yml)を起動しない。Kani は手動実行のまま。PoC を除いた作業コピーで配布・モジュール試験 17 件と Debian 12 での AppImage 展開試験が成功した。セッション E2E は並行ビルド中に接続エラーが出たが、一時領域を tmpfs にして通過した。FUSE 起動は未確認。

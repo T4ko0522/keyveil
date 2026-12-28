@@ -1,6 +1,6 @@
 # Phase 2　Rune UI
 
-OpenCode 経由の主要モデルに[ブランドロゴ](overlay.md)を追加。識別試験 9 件と DeepSeek ・ Kimi の描画試験が成功。実機では変更版を直接起動し、OpenCode からの昇格要求 2 件で `deepseek-v4.1-flash-free` の自動識別を確認。1 件は拒否、1 件は `id -u` が `0` を返した。認証画面のロゴは目視未確認。
+OpenCode 経由の主要モデルに[ブランドロゴ](overlay.md)を追加。識別試験 9 件と DeepSeek ・ Kimi の描画試験が成功。実機では変更版を直接起動し、OpenCode からの昇格要求 2 件で `deepseek-v4.1-flash-free` の自動識別を確認。1 件は拒否、1 件は `id -u` が `0` を返した。別途、Niri 実機で `7769582` の CLI を使い、[認証画面](../../assets/opencode-deepseek.png)に OpenCode と DeepSeek のロゴが並ぶことを確認した。
 
 [#50](https://github.com/T4ko0522/keyveil/issues/50) の[影の描画負荷](../poc/p13-performance/implementation.md#パネルの影の描画負荷)を軽減。360 Hz の標準幅で開閉中の CPU 使用率が下がり、初回提示と提示間隔を維持した。描画・開閉の試験 15 件が成功した。
 

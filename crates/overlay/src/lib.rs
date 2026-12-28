@@ -62,13 +62,14 @@ impl From<&str> for SourceLabel {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GitContext {
     pub repository: String,
     pub branch: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PlanTone {
     Plain,
     Source,
@@ -79,7 +80,8 @@ pub enum PlanTone {
     Muted,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProviderSummary {
     pub note: String,
     /// Added and removed bytes, in that order.
@@ -87,7 +89,8 @@ pub struct ProviderSummary {
     pub elapsed: Option<std::time::Duration>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewPlan {
     pub summary: String,
     pub provider: Option<ProviderSummary>,

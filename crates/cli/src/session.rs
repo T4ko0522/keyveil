@@ -1,10 +1,12 @@
 //! A user service owns the controlling terminal. Only sudo owns authentication timestamps.
+mod approval;
 mod binding;
 #[cfg(test)]
 pub(crate) mod boundary;
 mod grant;
 use crate::{streams, terminal};
-pub(crate) use binding::Binding;
+pub(crate) use approval::{broker_uid, deliver};
+pub(crate) use binding::{Binding, PinFacts};
 use keyveil_agent::Invocation;
 use rustix::{net::sockopt::socket_peercred, process::getuid};
 use std::{
@@ -421,6 +423,13 @@ fn execute(
     daemon: i32,
     pids: &Path,
 ) -> io::Result<SessionResult> {
+    let display_uid = broker_uid()?;
+    if display_uid == getuid().as_raw() {
+        return Err(DENIED.into());
+    }
+    // Bind before the client can observe R and nominate this terminal PID.
+    let listener = approval::Listener::bind()?;
+    let mut display = None;
     let authorization = authorize_launch(
         &mut socket,
         dir,
@@ -428,15 +437,32 @@ fn execute(
         daemon,
         |pid| fs::read_to_string(format!("/proc/{pid}/cmdline")),
         crate::now_ms,
-        |launch| claim_approval(dir, daemon, launch),
+        |launch| {
+            let connection = listener.receive(display_uid, &launch)?;
+            let deadline = launch.deadline_ms;
+            claim_approval(dir, daemon, launch)?;
+            display = Some((connection, deadline));
+            Ok(())
+        },
     )?;
     let (mut command, grant, directory) = match authorization {
         Authorization::Held(grant) => return Ok(SessionResult::Held(grant)),
         Authorization::Launch(command, grant, directory) => (command, grant, directory),
     };
+    let (mut display, deadline) = display.ok_or(DENIED)?;
+    if crate::now_ms() >= deadline || !approval::active(&mut display) {
+        return Err(DENIED.into());
+    }
     let start = Instant::now();
     let mut child = spawn_in_directory(&mut command, &directory)?;
-    let status = wait_for_sudo(&mut socket, &grant, &mut child, start)?;
+    let status = wait_for_sudo(
+        &mut socket,
+        &grant,
+        &mut child,
+        start,
+        &mut display,
+        deadline,
+    )?;
     let me = std::process::id().to_string();
     if fs::read_to_string(pids)?.trim() != me {
         return Err(DENIED.into());
@@ -450,6 +476,8 @@ fn wait_for_sudo(
     grant: &grant::Grant,
     child: &mut std::process::Child,
     start: Instant,
+    display: &mut UnixStream,
+    deadline: u64,
 ) -> io::Result<std::process::ExitStatus> {
     // Ask our unreaped child to stop immediately. Service teardown can lag
     // behind revocation and still has to clean up the full cgroup.
@@ -462,7 +490,11 @@ fn wait_for_sudo(
         .and_then(|()| socket.write_all(&child.id().to_ne_bytes()))
         .inspect_err(|_| stop())?;
     loop {
-        if !grant.active(socket) || start.elapsed() >= LIMIT {
+        if !grant.active(socket)
+            || !approval::active(display)
+            || crate::now_ms() >= deadline
+            || start.elapsed() >= LIMIT
+        {
             stop();
             return Err(DENIED.into());
         }

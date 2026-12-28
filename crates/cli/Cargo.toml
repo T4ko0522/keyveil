@@ -18,6 +18,7 @@ keyveil-history={path="../history"}
 keyveil-daemon={path="../daemon"}
 keyveil-overlay={path="../overlay",features=["rune-ui"]}
 serde_json="1"
+serde={version="1",features=["derive"]}
 sha2="0.10"
 libc="0.2"
 rustix={version="1",features=["net","process","pty","fs","event"]}

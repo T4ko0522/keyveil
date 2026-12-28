@@ -11,6 +11,7 @@ let
   shell = project.devShells.${system}.default;
   testSecrets = credentialDir != null && !testSudoOnly && !testApproval && !testProduct;
   testSSH = !testSecrets && !testSudoOnly;
+  testBroker = !testSecrets && !testApproval && !testProduct;
   sshService = if testApproval || testProduct then "sshd.service" else "keyveil-ssh-observe.service";
   # Copy only the selected executables, never the checkout or a home directory.
   binary =
@@ -78,14 +79,32 @@ let
                 chmod 0555 "$out/bin/"*
               '';
           probe = "${programs}/bin/keyveil-vm-probe";
+          swayConfig = pkgs.writeText "keyveil-sway.conf" ''
+            xwayland disable
+            output * mode 1280x720
+          '';
         in
         {
+          imports = lib.optional testBroker (
+            import ../../../nix/sudo-broker.nix {
+              inherit lib;
+              package = programs;
+              user = "fixture";
+              uid = 1100;
+              compositorUnit = "keyveil-compositor.service";
+              waylandSocket = "/run/keyveil-compositor/selected";
+            }
+          );
           networking.hostName = "keyveil-test";
           environment.etc."keyveil-microvm-test".text = "keyveil-test-v1\n";
+          environment.etc."keyveil-sudo-display" = lib.mkIf testBroker {
+            text = "keyveil-compositor.service\n";
+          };
           environment.systemPackages = [
             programs
             pkgs.sway-unwrapped
           ]
+          ++ lib.optional testBroker pkgs.acl
           ++ (
             if testSecrets || testApproval || testProduct then
               [
@@ -175,6 +194,37 @@ let
               LimitCORE = 0;
             };
           };
+          systemd.services."keyveil-sudo@" = lib.mkIf testBroker {
+            environment = {
+              inherit (shell) KEYVEIL_FONT KEYVEIL_CODE_FONT LD_LIBRARY_PATH;
+              VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json";
+            };
+          };
+          systemd.services.keyveil-compositor = lib.mkIf testBroker {
+            wantedBy = [ "multi-user.target" ];
+            after = [
+              "systemd-user-sessions.service"
+              "systemd-logind.service"
+            ];
+            requires = [ "systemd-logind.service" ];
+            environment = {
+              XDG_RUNTIME_DIR = "/run/user/1100";
+              XDG_SESSION_TYPE = "wayland";
+              WLR_BACKENDS = "headless";
+              WLR_HEADLESS_OUTPUTS = "1";
+              WLR_RENDERER = "pixman";
+            };
+            serviceConfig = {
+              User = "fixture";
+              PAMName = "login";
+              RuntimeDirectory = "keyveil-compositor";
+              RuntimeDirectoryMode = "0700";
+              ExecStart = "${pkgs.coreutils}/bin/env XDG_RUNTIME_DIR=/run/keyveil-compositor ${pkgs.sway-unwrapped}/bin/sway -c ${swayConfig}";
+              StandardOutput = "journal+console";
+              StandardError = "journal+console";
+              LimitCORE = 0;
+            };
+          };
           systemd.services.keyveil-local = {
             path = lib.optional testSecrets pkgs.libxkbcommon;
             wantedBy = [ "multi-user.target" ];
@@ -184,11 +234,13 @@ let
               "systemd-logind.service"
               "polkit.service"
             ]
-            ++ lib.optional testSSH sshService;
+            ++ lib.optional testSSH sshService
+            ++ lib.optional testBroker "keyveil-compositor.service";
             requires = [
               "systemd-logind.service"
               "polkit.service"
-            ];
+            ]
+            ++ lib.optional testBroker "keyveil-compositor.service";
             environment = {
               inherit (shell) KEYVEIL_FONT KEYVEIL_CODE_FONT;
               LD_LIBRARY_PATH =

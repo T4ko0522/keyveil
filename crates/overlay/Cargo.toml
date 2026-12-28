@@ -12,6 +12,7 @@ default = []
 rune-ui = ["dep:rune", "dep:rune-kit-core", "dep:rune-host", "dep:rune-gpu", "dep:rune-window", "dep:zbus", "keyveil-core/zbus"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 rune-host = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", optional = true, default-features = false }
 rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", optional = true, default-features = false }
 rune-window = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", optional = true, default-features = false }

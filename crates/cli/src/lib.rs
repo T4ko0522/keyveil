@@ -49,6 +49,13 @@ fn run() -> io::Result<u8> {
         .map(|s| s.into_string().map_err(|_| io::ErrorKind::InvalidInput))
         .collect::<Result<Vec<_>, _>>()?;
     let (cmd, rest) = args.split_first().ok_or(io::ErrorKind::InvalidInput)?;
+    match (cmd.as_str(), rest) {
+        ("sudo-broker", [uid, unit, path]) => {
+            return display::server::start(uid, unit, path).map(|_| 0);
+        }
+        ("sudo-display", [uid, unit]) => return display::server::serve(uid, unit).map(|_| 0),
+        _ => (),
+    }
     if cmd == "comparison-server" && rest.len() == 2 {
         comparison::serve()?;
         return Ok(0);
@@ -232,7 +239,7 @@ fn run_request(
         execution::Execution::new(inv, cache)
     };
     execution.control = control.clone();
-    let report = display::show(id, state, config.overlay, execution);
+    let report = display::show(id, state, row.identity.clone(), execution);
     row.timestamp = now_ms() / 1000;
     row.event = Observation::Finished {
         result: report.result,

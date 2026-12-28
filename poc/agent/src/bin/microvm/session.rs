@@ -1,4 +1,6 @@
 //! Shared disposable-guest boundary and compositor session.
+#[path = "session/broker.rs"]
+pub(crate) mod broker;
 use std::{
     env, fs,
     os::unix::fs::FileTypeExt,
@@ -85,7 +87,7 @@ fn ready<T>(name: &str, process: &mut Process, mut check: impl FnMut() -> Option
 
 pub(crate) struct Session {
     _daemon: Process,
-    _sway: Process,
+    _sway: Option<Process>,
     pub(crate) display: PathBuf,
     ipc: PathBuf,
 }
@@ -98,30 +100,36 @@ impl Session {
         fs::create_dir_all(WORK).unwrap();
         fs::create_dir_all("/home/fixture/.config/keyveil").unwrap();
         fs::write("/home/fixture/.config/keyveil/config.toml", config).unwrap();
-        let config = runtime.join("sway-config");
-        fs::write(&config, "xwayland disable\noutput * mode 1280x720\n").unwrap();
-        let mut sway = Process(
-            Command::new(format!("{SW}/sway"))
-                .env("WLR_BACKENDS", "headless")
-                .env("WLR_HEADLESS_OUTPUTS", "1")
-                .env("WLR_RENDERER", "pixman")
-                .arg("-c")
-                .arg(config)
-                .spawn()
-                .unwrap(),
-        );
-        let socket = |prefix: &str| {
-            fs::read_dir(&runtime)
-                .unwrap()
-                .flatten()
-                .find(|e| {
-                    e.file_name().to_string_lossy().starts_with(prefix)
-                        && e.file_type().is_ok_and(|t| t.is_socket())
-                })
-                .map(|e| e.path())
+        let (sway, display, ipc) = if Path::new("/etc/keyveil-sudo-display").exists() {
+            let (display, ipc) = broker::system_display();
+            (None, display, ipc)
+        } else {
+            let config = runtime.join("sway-config");
+            fs::write(&config, "xwayland disable\noutput * mode 1280x720\n").unwrap();
+            let mut sway = Process(
+                Command::new(format!("{SW}/sway"))
+                    .env("WLR_BACKENDS", "headless")
+                    .env("WLR_HEADLESS_OUTPUTS", "1")
+                    .env("WLR_RENDERER", "pixman")
+                    .arg("-c")
+                    .arg(config)
+                    .spawn()
+                    .unwrap(),
+            );
+            let socket = |prefix: &str| {
+                fs::read_dir(&runtime)
+                    .unwrap()
+                    .flatten()
+                    .find(|e| {
+                        e.file_name().to_string_lossy().starts_with(prefix)
+                            && e.file_type().is_ok_and(|t| t.is_socket())
+                    })
+                    .map(|e| e.path())
+            };
+            let display = ready("Wayland", &mut sway, || socket("wayland-"));
+            let ipc = ready("Sway", &mut sway, || socket("sway-ipc."));
+            (Some(sway), display, ipc)
         };
-        let display = ready("Wayland", &mut sway, || socket("wayland-"));
-        let ipc = ready("Sway", &mut sway, || socket("sway-ipc."));
         let command = |program: &Path| {
             let mut cmd = Command::new(program);
             cmd.env("WAYLAND_DISPLAY", &display)

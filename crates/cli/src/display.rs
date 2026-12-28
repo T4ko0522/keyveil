@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod lease;
 mod local;
+pub(crate) use local::broker::server;
 pub(crate) use local::show;
 #[cfg(test)]
 mod regression;

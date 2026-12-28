@@ -4,6 +4,47 @@ use super::{DENIED, Invocation, Path, fs, io};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PinFacts {
+    file_dev: u64,
+    file_ino: u64,
+    file_ctime: i64,
+    file_ctime_nsec: i64,
+    file_len: u64,
+    dir_dev: u64,
+    dir_ino: u64,
+}
+
+impl PinFacts {
+    pub fn digest(
+        &self,
+        inv: &Invocation,
+        id: &str,
+        cache: bool,
+        deadline: u64,
+    ) -> io::Result<[u8; 32]> {
+        let mut hash = Sha256::new();
+        serde_json::to_writer(
+            &mut hash,
+            &(
+                id,
+                cache,
+                deadline,
+                inv,
+                self.file_dev,
+                self.file_ino,
+                self.file_ctime,
+                self.file_ctime_nsec,
+                self.file_len,
+                self.dir_dev,
+                self.dir_ino,
+            ),
+        )?;
+        Ok(hash.finalize().into())
+    }
+}
+
 pub(crate) struct Binding {
     pub deadline: u64,
     pub digest: [u8; 32],
@@ -19,6 +60,19 @@ fn pin(path: &Path) -> io::Result<fs::File> {
 }
 
 impl Binding {
+    pub fn facts(&self) -> io::Result<PinFacts> {
+        let file = self._pins[0].metadata()?;
+        let dir = self._pins[1].metadata()?;
+        Ok(PinFacts {
+            file_dev: file.dev(),
+            file_ino: file.ino(),
+            file_ctime: file.ctime(),
+            file_ctime_nsec: file.ctime_nsec(),
+            file_len: file.len(),
+            dir_dev: dir.dev(),
+            dir_ino: dir.ino(),
+        })
+    }
     pub fn into_directory(self) -> fs::File {
         let [_, directory] = self._pins;
         directory
@@ -36,29 +90,13 @@ impl Binding {
         if !file.is_file() || !dir.is_dir() {
             return Err(DENIED.into());
         }
-        // serde encodes boundaries (including empty arguments) and rejects non-UTF-8 paths.
-        let mut hash = Sha256::new();
-        serde_json::to_writer(
-            &mut hash,
-            &(
-                id,
-                cache,
-                deadline,
-                inv,
-                file.dev(),
-                file.ino(),
-                file.ctime(),
-                file.ctime_nsec(),
-                file.len(),
-                dir.dev(),
-                dir.ino(),
-            ),
-        )?;
-        Ok(Self {
+        let mut binding = Self {
             deadline,
-            digest: hash.finalize().into(),
+            digest: [0; 32],
             _pins: [target, cwd],
-        })
+        };
+        binding.digest = binding.facts()?.digest(inv, id, cache, deadline)?;
+        Ok(binding)
     }
 
     pub fn matches(
@@ -88,6 +126,28 @@ impl Binding {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn serialized_pin_facts_reproduce_only_the_reviewed_invocation() {
+        let inv = Invocation::parse(
+            &["--impact", "test", "--", "/bin/sh", "", "a\nb"].map(String::from),
+            std::env::current_dir().unwrap(),
+        )
+        .unwrap();
+        let binding = Binding::capture(&inv, "id", true, 42).unwrap();
+        let facts: PinFacts =
+            serde_json::from_slice(&serde_json::to_vec(&binding.facts().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(facts.digest(&inv, "id", true, 42).unwrap(), binding.digest);
+        let mut changed = inv.clone();
+        changed.arguments.remove(0);
+        assert_ne!(
+            facts.digest(&changed, "id", true, 42).unwrap(),
+            binding.digest
+        );
+        assert_ne!(facts.digest(&inv, "id", false, 42).unwrap(), binding.digest);
+        assert_ne!(facts.digest(&inv, "id", true, 43).unwrap(), binding.digest);
+    }
 
     #[test]
     fn final_launch_requires_a_root_managed_executable() {

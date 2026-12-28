@@ -136,6 +136,13 @@ fn sudo_requests_in_disposable_guest() {
         microvm::has_marker(&serial, "KEYVEIL_VM_LOCAL_SUCCESS"),
         "missing sudo completion marker"
     );
+    for marker in [
+        "KEYVEIL_VM_HELD_WITHDRAWN",
+        "KEYVEIL_VM_DISPLAY_REJECTED",
+        "KEYVEIL_VM_LOCK_REVOKED",
+    ] {
+        assert!(microvm::has_marker(&serial, marker), "missing {marker}");
+    }
     assert!(
         microvm::has_marker(&serial, "KEYVEIL_VM_SELECTION_SUCCESS"),
         "missing real sudo selection check"

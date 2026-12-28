@@ -11,6 +11,24 @@ in
 {
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil system-wide package availability";
+    sudoBroker = {
+      enable = lib.mkEnableOption "Keyveil protected AI sudo display";
+      user = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "Desktop user with a statically assigned UID for AI sudo requests.";
+      };
+      compositorUnit = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "Trusted system service whose MainPID owns the user's Wayland compositor.";
+      };
+      waylandSocket = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "Absolute Wayland socket path accessible to the keyveil-sudo user.";
+      };
+    };
     systemdPasswordAgent.users = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -23,39 +41,51 @@ in
       description = "Keyveil package. Per-user startup and authentication integrations are configured with the Home Manager module.";
     };
   };
-  config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ cfg.package ];
-    users.groups.keyveil-password = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
-      members = cfg.systemdPasswordAgent.users;
-    };
-    systemd.sockets.keyveil-systemd-agent = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
-      wantedBy = [ "sockets.target" ];
-      listenStreams = [ "/run/keyveil-systemd-agent.sock" ];
-      socketConfig = {
-        Accept = true;
-        SocketGroup = "keyveil-password";
-        SocketMode = "0660";
-        RemoveOnStop = true;
-        MaxConnections = 8;
-      };
-    };
-    systemd.services."keyveil-systemd-agent@" = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
-      description = "Keyveil reply to one systemd password request";
-      unitConfig.CollectMode = "inactive-or-failed";
-      serviceConfig = {
-        ExecStart = "${lib.getExe' cfg.package "keyveil-systemd-agent"} --reply";
-        StandardInput = "socket";
-        StandardOutput = "null";
-        StandardError = "journal";
-        RuntimeMaxSec = 130;
-        LimitCORE = 0;
-        NoNewPrivileges = true;
-        CapabilityBoundingSet = "";
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        PrivateDevices = true;
-        RestrictAddressFamilies = "AF_UNIX";
-      };
-    };
-  };
+  config = lib.mkIf cfg.enable (
+    lib.mkMerge [
+      {
+        environment.systemPackages = [ cfg.package ];
+        users.groups.keyveil-password = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
+          members = cfg.systemdPasswordAgent.users;
+        };
+        systemd.sockets.keyveil-systemd-agent = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
+          wantedBy = [ "sockets.target" ];
+          listenStreams = [ "/run/keyveil-systemd-agent.sock" ];
+          socketConfig = {
+            Accept = true;
+            SocketGroup = "keyveil-password";
+            SocketMode = "0660";
+            RemoveOnStop = true;
+            MaxConnections = 8;
+          };
+        };
+        systemd.services."keyveil-systemd-agent@" = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
+          description = "Keyveil reply to one systemd password request";
+          unitConfig.CollectMode = "inactive-or-failed";
+          serviceConfig = {
+            ExecStart = "${lib.getExe' cfg.package "keyveil-systemd-agent"} --reply";
+            StandardInput = "socket";
+            StandardOutput = "null";
+            StandardError = "journal";
+            RuntimeMaxSec = 130;
+            LimitCORE = 0;
+            NoNewPrivileges = true;
+            CapabilityBoundingSet = "";
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            PrivateDevices = true;
+            RestrictAddressFamilies = "AF_UNIX";
+          };
+        };
+      }
+      (lib.mkIf cfg.sudoBroker.enable (
+        import ./sudo-broker.nix {
+          inherit lib;
+          package = cfg.package;
+          inherit (cfg.sudoBroker) user compositorUnit waylandSocket;
+          uid = config.users.users.${cfg.sudoBroker.user}.uid or null;
+        }
+      ))
+    ]
+  );
 }

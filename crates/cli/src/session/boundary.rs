@@ -568,7 +568,16 @@ fn a_lost_grant_signals_the_child_before_the_service_exits() {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        let result = wait_for_sudo(&mut socket, &grant, &mut child, start);
+        let (mut display, _ui) = UnixStream::pair().unwrap();
+        display.set_nonblocking(true).unwrap();
+        let result = wait_for_sudo(
+            &mut socket,
+            &grant,
+            &mut child,
+            start,
+            &mut display,
+            u64::MAX,
+        );
         let until = Instant::now() + Duration::from_secs(1);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {

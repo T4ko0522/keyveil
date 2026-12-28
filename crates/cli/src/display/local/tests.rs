@@ -35,8 +35,11 @@ impl LocalPanel for Panel {
             self.dismiss(reply);
         }
     }
-    fn present(&self, _: u64, _: PresentationGate, _: mpsc::Sender<UiEvent>) {
+    fn present(&self, _: u64, _: mpsc::Sender<UiEvent>) {
         panic!("a closed panel cannot present")
+    }
+    fn commit(&self, _: u64, _: i32) -> std::io::Result<bool> {
+        panic!("a closed panel cannot commit")
     }
     fn render(&self, effect: UiEffect, feedback: mpsc::Sender<UiEvent>) {
         match effect {
@@ -182,73 +185,4 @@ fn a_failed_open_withdraws_the_permit_before_release_and_records_unavailability(
     daemon.join().unwrap();
     assert_eq!(report.reason, Some(Reason::Unavailable));
     assert!(report.stopped);
-}
-
-#[test]
-#[ignore = "requires a disposable Wayland session and an isolated keyveild"]
-fn isolated_held_request_withdraws_before_launch() {
-    use keyveil_daemon::{State, StatusClient};
-    use std::os::unix::net::UnixStream;
-    let root = std::env::var_os("XDG_RUNTIME_DIR").unwrap();
-    assert_eq!(
-        Some(root.clone()),
-        std::env::var_os("KEYVEIL_ISOLATED_RUNTIME")
-    );
-    assert!(std::path::Path::new(&root).starts_with("/tmp"));
-    let socket = keyveil_daemon::socket_path().unwrap();
-    let id = keyveil_daemon::new_request_id().unwrap();
-    let permit = socket.parent().unwrap().join(format!("{id}.permit"));
-    let invocation = keyveil_agent::Invocation::parse(
-        &[
-            "--impact",
-            "isolated",
-            "--",
-            std::env::current_exe().unwrap().to_str().unwrap(),
-        ]
-        .map(str::to_owned),
-        std::env::current_dir().unwrap(),
-    )
-    .unwrap();
-    let mut state = OverlayState::new(Scene::Agent);
-    // The held UI cannot produce a launch permit. No elevation service is used.
-    state.command = "isolated".into();
-    state.collapsed = true;
-    let mut execution = Execution::new(invocation, true);
-    let (client, caller) = UnixStream::pair().unwrap();
-    execution.control = Some(Arc::new(client));
-    let (watched, path) = (socket.clone(), permit.clone());
-    let withdraw = thread::spawn(move || {
-        let until = Instant::now() + WAIT;
-        while !path.exists() {
-            assert!(Instant::now() < until);
-            thread::sleep(TICK);
-        }
-        thread::sleep(Duration::from_millis(900));
-        let status = StatusClient::connect(&watched, false)
-            .unwrap()
-            .read()
-            .unwrap();
-        assert_eq!(status.state, State::Active);
-        assert_eq!(status.kind, Some(Kind::AgentSudo));
-        drop(caller);
-    });
-    let report = show(
-        id,
-        state,
-        keyveil_core::Config::load().unwrap().overlay,
-        execution,
-    );
-    withdraw.join().unwrap();
-    assert_eq!(report.reason, Some(Reason::User));
-    assert_eq!(report.code, None);
-    assert!(report.stopped);
-    assert!(!permit.exists());
-    assert_eq!(
-        StatusClient::connect(&socket, false)
-            .unwrap()
-            .read()
-            .unwrap()
-            .state,
-        State::Idle
-    );
 }

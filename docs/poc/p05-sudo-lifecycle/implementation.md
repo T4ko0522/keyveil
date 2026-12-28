@@ -79,6 +79,14 @@ nix develop -c cargo test -j1 --manifest-path poc/Cargo.toml -p keyveil-agent-po
 nix develop -c cargo test -j1 --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test microvm sudo_requests_in_disposable_guest -- --ignored --nocapture
 ```
 
+### 専用 UID の表示と起動許可
+
+上の `sudo_requests_in_disposable_guest` で[表示サービス](../../../nix/sudo-broker.nix)を起動した。Sway は systemd のシステムサービスで起動し、ソケットを専用のランタイムディレクトリに置いた。keyveild が所有者専用であることを確認する利用者のランタイムディレクトリには ACL を追加していない。
+
+- CLI と MCP の各 3 種の終了パターンをキャッシュの有無で確認。キャッシュ有効時は CLI の各要求に 3 秒以上かかり、最初の認証後は同じセッションの PAM 呼び出しが増えなかった。起動前後の取消・切断と PAM 応答待ちの取消も通過した。
+- 仮想ポインターでコマンドを選択し、4 秒間、認証と対象が開始しないことを確認した。選択中の MCP 切断では起動せず、CLI の選択解除後は正常終了した。
+- 表示先がない場合と、同じログインユーザーの別プロセスが接続を受けた場合は、認証も対象の起動もなかった。Sway が属する logind セッションへのロック通知で、カウントダウン中は起動を拒否し、起動済みの子は停止した。解除後に新しい要求が成功した。実際のロック画面と秘密入力は試験対象外。
+
 ### 昇格後の UI 応答遅延
 
 [認証後の中断 #78](https://github.com/T4ko0522/keyveil/issues/78) の切り分けに、上記の隔離 VM と一時的な Rust 製の模擬プラグインを使用した。PAM 応答を 5.2 秒待ち、実 sudo から 1.8 秒で正常終了する処理を起動した。処理の開始を確認した直後、検証用コピーで UI の状態を返すコールバックを一度だけ 850 ms 遅らせた。

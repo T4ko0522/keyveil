@@ -61,7 +61,7 @@ impl From<SudoEnd> for lease::End {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ResultView {
     pub outcome: Outcome,
     pub code: Option<i32>,
@@ -111,7 +111,6 @@ pub enum Event<R> {
     Withdrawn,
     Tick,
     Bound(Result<(), Reason>),
-    Countdown(Generation, Option<u8>),
     LocalReady(Generation),
     Prepared(Attempt, Result<(), Reason>),
     Suspended(Attempt, Result<(), Reason>),
@@ -126,7 +125,6 @@ pub enum UiEffect {
     Open,
     Focus,
     RequestFrame(Generation),
-    ShowCountdown(Generation, Option<u8>),
     ShowRunning,
     ShowResult(ResultView),
     Close,

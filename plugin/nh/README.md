@@ -1,6 +1,6 @@
 # nh で NixOS を切り替える
 
-Keyveil の [Home Manager モジュール](../../README.md) で次の設定を有効にする。
+NixOS 側で [AI Sudo の専用表示サービス](../../docs/phase-8-security/security.md#起動照合)を構成し、Keyveil の [Home Manager モジュール](../../README.md) で次の設定を有効にする。表示サービスに接続できない場合は適用に進まない。
 
 ```nix
 services.keyveil = {
@@ -17,7 +17,7 @@ services.keyveil = {
 
 ## 適用前に確認できること
 
-nh がビルドを終えて昇格を要求すると、Keyveil は `nh os switch` や `nh os switch --ask .#desktop` のように、起動時に渡された引数を順番どおりに表示する。空白を含むパスなどには引用符を付ける。右端の矢印で展開すると、ビルド済みの構成を適用する `sudo` コマンドを確認できる。コピーボタンは表示中のコマンド全文をコピーする。
+nh がビルドを終えて昇格を要求すると、Keyveil は構成を適用する `sudo` コマンドを表示する。長いコマンドは右端の矢印で展開でき、コピーボタンで全文をコピーできる。起動時の `nh os switch` や `nh os switch --ask .#desktop` はパッケージ差分の欄で確認できる。
 
 パッケージ差分は、現在の `/run/current-system` と要求に含まれるビルド済みの構成を `nix store diff-closures` で比較した結果。ストア全体の列挙や設定ファイルの読み込みは行わない。
 

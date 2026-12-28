@@ -32,9 +32,6 @@ impl<R: Resolution> RequestCoordinator<R> {
                     effects.push(Effect::Ui(UiEffect::RequestFrame(g)));
                 }
             }
-            (AwaitingLocalReady(g), Event::Countdown(epoch, seconds)) if g == epoch => {
-                effects.push(Effect::Ui(UiEffect::ShowCountdown(g, seconds)));
-            }
             (AwaitingLocalReady(g), Event::LocalReady(epoch)) if g == epoch => {
                 let attempt = self.attempt(g);
                 self.phase = Phase::Reviewing(Preparing(attempt));

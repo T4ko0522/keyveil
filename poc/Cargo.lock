@@ -331,6 +331,7 @@ dependencies = [
  "rune-host",
  "rune-kit-core",
  "rune-window",
+ "serde",
  "zbus",
 ]
 

@@ -263,7 +263,7 @@ impl Ssh<'_> {
             | Effect::PollQueued
             | Effect::CheckLease(_)
             | Effect::EndLease(_)
-            | Effect::Ui(UiEffect::ShowCountdown(..) | UiEffect::ShowResult(_))
+            | Effect::Ui(UiEffect::ShowResult(_))
             | Effect::BindLocal
             | Effect::ArmLocal { .. }
             | Effect::PauseLocal

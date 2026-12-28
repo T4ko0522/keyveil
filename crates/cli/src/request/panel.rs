@@ -45,7 +45,7 @@ impl<F: FnOnce()> Drop for CloseOnDrop<F> {
     }
 }
 
-fn drive<R: Send, P: Send>(
+pub(crate) fn drive<R: Send, P: Send>(
     worker: impl FnOnce(Sender<()>, Receiver<PanelEvent<P>>) -> R + Send,
     launch: impl FnOnce(Sender<PanelEvent<P>>),
 ) -> io::Result<R> {

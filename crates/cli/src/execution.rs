@@ -49,6 +49,9 @@ impl Execution {
     pub fn withdrawn(&self) -> bool {
         self.control.as_deref().is_some_and(crate::mcp::withdrawn)
     }
+    pub fn request(&self) -> (Invocation, bool) {
+        (self.invocation.clone(), self.cache)
+    }
     pub fn bind(&mut self, id: &str, deadline: u64) -> std::io::Result<()> {
         if self.binding.is_some() || self.origin.is_some() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
@@ -71,13 +74,6 @@ impl Execution {
             .map_err(|_| Reason::Unavailable)?;
         self.origin = Some(origin);
         Ok(())
-    }
-    pub fn countdown(&self) -> Option<u8> {
-        if !self.cache || self.child.is_some() || !matches!(self.startup, Startup::Idle) {
-            return None;
-        }
-        let ms = self.origin?.elapsed().as_millis() as u64;
-        Some(self.gate.remaining_ms(ms).div_ceil(1000) as u8)
     }
     pub fn hold(&mut self, elapsed: u64) {
         self.gate.hold(elapsed);
@@ -149,22 +145,31 @@ impl Execution {
     pub fn commit(
         &mut self,
         elapsed: u64,
-        permit: &keyveil_overlay::LaunchPermit,
+        authorize: impl FnOnce(&Sudo) -> std::io::Result<bool>,
     ) -> Result<bool, Reason> {
-        if !matches!(self.startup, Startup::Prepared(_)) {
+        let Startup::Prepared(terminal) = &self.startup else {
             return Err(Reason::Unavailable);
-        }
+        };
         if self.withdrawn() {
             return Err(Reason::User);
         }
         let binding = self.binding.as_ref().ok_or(Reason::Unavailable)?;
+        let mut disconnected = false;
         let committed = commit_launch(
             &mut self.gate,
             elapsed,
             crate::now_ms(),
             binding.deadline,
-            || permit.commit(),
+            || {
+                authorize(terminal).unwrap_or_else(|_| {
+                    disconnected = true;
+                    false
+                })
+            },
         )?;
+        if disconnected {
+            return Err(Reason::UiDisconnected);
+        }
         if committed {
             let Startup::Prepared(child) = std::mem::replace(&mut self.startup, Startup::Idle)
             else {

@@ -60,8 +60,6 @@ keyveil doctor
 
 対象は systemd が PID 1 で動作し、固定 UID の 1 ユーザーが[コンポジターと logind の条件](../compositor/common.md#認可サービスを使う場合)を満たす環境です。ユーザー unit だけではこの条件を満たしません。
 
-**AI Sudo の制約** [AppImage v0.1.0 では AI Sudo のパスワード入力が使えません](https://github.com/T4ko0522/keyveil/issues/112)。パスワードが必要な場合は `ai_sudo` を省いてください。通常の `sudo -A` には `sudo` を指定します。
-
 `/usr/bin` に `systemd-sysusers`、`systemd-tmpfiles`、`systemctl`、`getent` と次のコマンドがあることを確認します。AI Sudo 以外の認可サービスには `/usr/lib/systemd/` または `/lib/systemd/` の `systemd-socket-proxyd` も必要です。
 
 | 設定 | 追加で確認するコマンド |
@@ -98,6 +96,8 @@ SSH は `keys` と `destinations` を指定し、接続先ごとに `port` も�
 ```
 
 一般ユーザーで AppImage 側の `keyveil services plan keyveil.json` を実行し、配置先と専用アカウントを確認してください。`plan` は設定を検証して計画を表示します。ホストのコマンドや既存ファイル、アカウントとの競合は導入時に検査します。
+
+`ai_sudo` でパスワード入力を使う場合は、計画に `/opt/keyveil/bin/keyveil-ai-askpass`、`keyveil-ai-sudo-source.socket`、`keyveil-ai-sudo-source@.service` が揃っていることを確認してください。[これらを含まない版](https://github.com/T4ko0522/keyveil/issues/112)では `ai_sudo` を省いてください。通常の `sudo -A` には `sudo` を指定します。
 
 承認後、管理者が同じ版の AppImage と設定を root 管理下に配置します。以下は配置先に既存ファイルがない場合の例です。配置後の SHA-256 と設定を管理者が配布元の値・承認内容と再照合し、一致しなければ実行しないでください。
 

@@ -1,6 +1,6 @@
 # Phase 7　対応環境の拡張
 
-[AppImage の AI Sudo #112](https://github.com/T4ko0522/keyveil/issues/112) に着手。ヘルパーと照合用 unit が導入計画から漏れているため、AI Sudo 単独と通常の sudo 併用時の配置を検証する。
+[AppImage の AI Sudo #112](https://github.com/T4ko0522/keyveil/issues/112) に専用の入力ヘルパーと照合用 unit を追加。AI Sudo 単独の導入計画と通常の sudo 併用時の systemd 設定を検証した。v0.1.1 の配布物を使って組み直した x86_64 版で、実行ファイルの収録と設定例の導入計画を確認。VM での導入・撤去と実機認証は未検証。
 
 [AppImage 用の設定例](../../prompts/distribution/config.toml)を現行の全 35 項目と照合した。初期設定とコメントを外した例は現行実装と配布版 v0.1.0 で読み込みに成功。標準・変更後の保存先でファイルの欠落と不正な設定を検出し、初期状態で全プラグインが無効になることを確認した。
 

@@ -10,7 +10,7 @@
 
 AI Sudo を使う場合は、[追加の前提](../docs/phase-7-compatibility/compatibility.md#機能ごとに残る依存)に従い、制御端末、cgroup v2、procfs、systemd ユーザーマネージャーを確認してください。導入のために sudoers を緩和したり、PAM を書き換えたりしないでください。
 
-AI Sudo のパスワード入力には専用の `keyveil-ai-askpass` と照合サービスが必要です。[AppImage v0.1.0 には両方とも含まれない](https://github.com/T4ko0522/keyveil/issues/112)ため、パスワードが必要な環境では AI Sudo への切り替えを保留します。通常の sudo 用の `SUDO_ASKPASS` では代用できません。
+AI Sudo のパスワード入力には専用の `keyveil-ai-askpass` と照合サービスが必要です。AppImage では[認可サービスの導入計画](distribution/appimage.md#認可サービスの設定)で両方を確認してください。通常の sudo 用の `SUDO_ASKPASS` では代用できません。
 
 ### GPG と Git 署名
 
@@ -38,7 +38,7 @@ AppImage では `~/.local/bin` で、使うクライアント名から同じデ�
 
 | 機能 | 対象のソケット | [Home Manager](../docs/phase-6-desktop/desktop.md#home-manager-の個別設定) | AppImage |
 | --- | --- | --- | --- |
-| AI Sudo | `sudo.ai.broker` | システム側で `sudoBroker` を設定 | パスワード不要の場合に限り、`/opt/keyveil/bin/keyveil sudo` と同じ場所の `keyveild` を使用 |
+| AI Sudo | `sudo.ai.broker` | システム側で `sudoBroker` を設定 | `/opt/keyveil/bin/keyveil sudo` と同じ場所の `keyveild` を使用 |
 | 通常の sudo | `sudo.broker` | `sudoAskpass` | `SUDO_ASKPASS=/opt/keyveil/bin/keyveil-sudo-askpass` をエクスポート |
 | GPG 署名・復号 | `gpg.broker` | `pinentry` で GnuPG を導入 | `keyveil-gpg` |
 | Git 署名 | `gpg.broker` または `ssh.broker` | `gitSigning` | `keyveil-gpg` と `keyveil-ssh-keygen` を用意し、[`keyveil export git-signing`](../docs/phase-6-desktop/desktop.md#home-manager-を使わない場合) の出力を確認して適用 |

@@ -122,7 +122,7 @@ impl Panel {
         app: &mut rune::App<OverlayState>,
         state: OverlayState,
         target: DisplayTarget,
-    ) -> Self {
+    ) -> Option<Self> {
         let mut spec = overlay_spec(state.scene, &state.theme);
         // A Polkit notice can turn into an input on this same surface.
         if state.await_delivery && matches!(state.scene, Scene::Information | Scene::Error) {
@@ -130,9 +130,8 @@ impl Panel {
         }
         spec.options.display = target;
         let surface = app.overlay(spec, state);
-        let exclusive = Arc::new(AtomicBool::new(false));
-        super::wayland::install(app, exclusive.clone());
-        Self { surface, exclusive }
+        let exclusive = super::wayland::install(app)?;
+        Some(Self { surface, exclusive })
     }
 
     fn sync_keys(&self, state: &mut OverlayState, tx: &mut Tx) {
@@ -264,7 +263,7 @@ fn input_panel() -> (Panel, rune_host::overlay::OverlayHost) {
         view,
     );
     let mut app = rune::App::new(spec).windowless();
-    let panel = Panel::new(&mut app, state, DisplayTarget::default());
+    let panel = Panel::new(&mut app, state, DisplayTarget::default()).unwrap();
     (panel, app.overlays.remove(0).into_overlay_host())
 }
 

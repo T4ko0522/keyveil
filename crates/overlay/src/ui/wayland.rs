@@ -22,15 +22,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) fn install(app: &mut rune::App<OverlayState>, exclusive: Arc<AtomicBool>) {
-    let pending = app.overlays.pop().expect("newly registered panel");
+pub(super) fn install(app: &mut rune::App<OverlayState>) -> Option<Arc<AtomicBool>> {
+    let pending = app.overlays.pop()?;
+    let exclusive = Arc::new(AtomicBool::new(false));
     app.overlays.push(Box::new(Layer {
         paint: None,
         host: pending.into_overlay_host(),
         instance: LazyCell::default(),
         blocked: None,
-        exclusive,
+        exclusive: exclusive.clone(),
     }));
+    Some(exclusive)
 }
 
 struct Layer {
@@ -270,4 +272,16 @@ impl Layer {
         }
         Ok(())
     }
+}
+
+#[test]
+fn install_requires_a_registered_panel() {
+    let spec = rune::AppSpec::new(
+        "test",
+        super::OVERLAY_SIZE,
+        || OverlayState::new(super::Scene::Touch),
+        super::view,
+    );
+    let mut app = rune::App::new(spec).windowless();
+    assert!(install(&mut app).is_none());
 }

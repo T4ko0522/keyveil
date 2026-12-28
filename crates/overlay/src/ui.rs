@@ -921,10 +921,14 @@ pub fn launch(
     spec.families = FONT_FAMILIES;
     // Keyveil opens only an overlay. Skip Rune's main-window GPU prewarm.
     let options = rune::RunOptions { accessory: true };
+    // Rune accepts an empty window list as a successful run.
+    let registered = std::rc::Rc::new(std::cell::Cell::new(false));
+    let panel_registered = registered.clone();
     rune::try_run_windows_with_args(options, [], move |displays| {
         let mut app = rune::App::new(spec).windowless();
         let target = output_target(output.as_deref(), displays);
-        let overlay = Panel::new(&mut app, state, target.clone());
+        let overlay = Panel::new(&mut app, state, target.clone())?;
+        panel_registered.set(true);
         app = app.on_displays(outputs::watch(
             overlay.clone(),
             target,
@@ -937,8 +941,12 @@ pub fn launch(
         if !hidden {
             overlay.show();
         }
-        [rune::WindowSpec::from_app("keyveil", app)]
-    })
+        Some(rune::WindowSpec::from_app("keyveil", app))
+    })?;
+    if !registered.get() {
+        return Err("Wayland panel was not registered".into());
+    }
+    Ok(())
 }
 static LEFT_LIP: rune::Icon = rune::Icon {
     name: "keyveil-left-lip",

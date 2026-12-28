@@ -91,7 +91,13 @@ impl AnyHost for Layer {
         let core = &mut self.host.core;
         if matches!(event, WakeEvent::App(_))
             && core.options.keys == KeyPolicy::OnDemand
-            && core.shared.requests.lock().unwrap().keys == Some(KeyRequest::Take)
+            && core
+                .shared
+                .requests
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .keys
+                == Some(KeyRequest::Take)
             && let Some(layer) = core.active_layer_mut()
         {
             layer.options.keys = if self.exclusive.load(Ordering::Relaxed) {

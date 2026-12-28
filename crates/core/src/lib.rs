@@ -56,6 +56,7 @@ use std::{env, io, path::PathBuf};
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub plugins: Plugins,
     pub overlay: Overlay,
     pub touch: Touch,
     pub notifications: Notifications,
@@ -325,4 +326,19 @@ impl Default for Notifications {
             key_left_after_seconds: None,
         }
     }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Plugins {
+    pub ssh: Plugin,
+    pub nh: Plugin,
+    pub age: Plugin,
+    pub pkcs11: Plugin,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Plugin {
+    pub enable: bool,
 }

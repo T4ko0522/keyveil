@@ -274,6 +274,7 @@ let
   targets.genericLinux.enable = generic;
   services.keyveil = {
    inherit enable;
+   sshAskpass = ssh == true;
    plugins.ssh = pkgs.lib.optionalAttrs (ssh != null) { enable = ssh; };
   } // pkgs.lib.optionalAttrs replacement { package = custom; };
   home.sessionVariables = {
@@ -284,6 +285,8 @@ let
  in {
   plugins = builtins.map (p: { name = p.pname; priority = p.meta.priority or 5; })
    (builtins.filter (p: (p.pname or "") == "keyveil-plugin-ssh") c.home.packages);
+  alias = c.home.shellAliases.ssh or null;
+  add = c.home.shellAliases.ssh-add or null;
   target = c.services.keyveil.plugins.ssh.package.KEYVEIL_SSH_WRAPPER;
   original = c.services.keyveil.plugins.ssh.package.KEYVEIL_SSH_PROGRAM;
   package = toString c.services.keyveil.package;
@@ -335,6 +338,16 @@ in {
             )
         );
         assert_eq!(value[case]["original"], value["original"]);
+        assert!(value[case]["alias"].is_null());
+        if matches!(case, "enabled" | "generic" | "custom") {
+            assert_eq!(
+                value[case]["add"],
+                format!(
+                    "{}/bin/keyveil-ssh-add",
+                    value[case]["package"].as_str().unwrap()
+                )
+            );
+        }
         assert_eq!(value[case]["askpass"], "/existing/ssh-askpass");
         assert_eq!(value[case]["require"], "prefer");
         assert_eq!(value[case]["assertions"], true);
@@ -663,6 +676,8 @@ let
  pinentry = if c.programs.gpg.enable && c.services.gpg-agent.enable then
    pkgs.lib.getExe' c.services.gpg-agent.pinentry.package c.services.gpg-agent.pinentry.program else null;
  askpass = c.home.sessionVariables.SSH_ASKPASS or null;
+ ssh = c.home.shellAliases.ssh or null;
+ add = c.home.shellAliases.ssh-add or null;
  service = c.xdg.configFile."systemd/user/keyveild.service".source or null;
  wants = c.xdg.configFile."systemd/user/graphical-session.target.wants/keyveild.service".source or null;
  skill = c.xdg.dataFile."keyveil/skills/keyveil-sudo/SKILL.md".source or null;
@@ -692,7 +707,7 @@ in {
     for name in ["disabled", "disabledWithSkill"] {
         let disabled = &result[name];
         assert_eq!(disabled["packagePresent"], false);
-        for key in ["git", "pinentry", "askpass"] {
+        for key in ["git", "pinentry", "askpass", "ssh", "add"] {
             assert!(disabled[key].is_null());
         }
         assert!(disabled["service"].is_null() && disabled["skill"].is_null());
@@ -702,11 +717,10 @@ in {
         let case = &result[name];
         assert_eq!(case["packagePresent"], true);
         assert_eq!(case["git"], format!("{package}/bin/keyveil-gpg"));
-        assert_eq!(case["pinentry"], format!("{package}/bin/keyveil-pinentry"));
-        assert_eq!(
-            case["askpass"],
-            format!("{package}/bin/keyveil-ssh-askpass")
-        );
+        assert!(case["pinentry"].is_null());
+        assert!(case["askpass"].is_null());
+        assert_eq!(case["ssh"], format!("{package}/bin/keyveil-ssh"));
+        assert_eq!(case["add"], format!("{package}/bin/keyveil-ssh-add"));
         for key in ["service", "wants"] {
             assert_eq!(
                 case[key],
@@ -749,6 +763,7 @@ let
   sudo = c.home.sessionVariables.SUDO_ASKPASS or null;
   ssh = c.home.sessionVariables.SSH_ASKPASS or null;
   gitEnabled = c.programs.git.enable;
+  transport = builtins.any (i: (i.contents.url."keyveil::https://".insteadOf or null) == "https://") c.programs.git.includes;
   gpgEnabled = c.programs.gpg.enable;
   agentEnabled = c.services.gpg-agent.enable;
   assertionsPassed = builtins.all (a: a.assertion) c.assertions;
@@ -761,6 +776,7 @@ in {
   result = evaluate enable git sudo false;
  }) bools) bools) bools;
  preserved = evaluate true false false true;
+ enabledPreserved = evaluate true true false true;
  disabledPreserved = evaluate false true true true;
 }
 "#;
@@ -777,24 +793,25 @@ in {
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let package = result["packagePath"].as_str().unwrap();
     for case in result["cases"].as_array().unwrap() {
-        for (key, binary) in [
-            ("git", "keyveil-git-askpass"),
-            ("sudo", "keyveil-sudo-askpass"),
-        ] {
-            let expected = if case["enable"] == true && case[key] == true {
-                serde_json::Value::String(format!("{package}/bin/{binary}"))
-            } else {
-                serde_json::Value::Null
-            };
-            assert_eq!(case["result"][key], expected, "{case}");
+        let git = case["enable"] == true && case["git"] == true;
+        assert_eq!(case["result"]["gitEnabled"], git);
+        assert_eq!(case["result"]["transport"], git);
+        assert!(case["result"]["git"].is_null());
+        if case["enable"] == true && case["sudo"] == true {
+            assert_eq!(
+                case["result"]["sudo"],
+                format!("{package}/bin/keyveil-sudo-askpass")
+            );
+        } else {
+            assert!(case["result"]["sudo"].is_null());
         }
         assert!(case["result"]["ssh"].is_null());
-        for key in ["gitEnabled", "gpgEnabled", "agentEnabled"] {
+        for key in ["gpgEnabled", "agentEnabled"] {
             assert_eq!(case["result"][key], false, "{case}");
         }
         assert_eq!(case["result"]["assertionsPassed"], true);
     }
-    for name in ["preserved", "disabledPreserved"] {
+    for name in ["preserved", "enabledPreserved", "disabledPreserved"] {
         assert_eq!(result[name]["git"], "/existing/git-askpass");
         assert_eq!(result[name]["sudo"], "/existing/sudo-askpass");
     }
@@ -960,11 +977,11 @@ let
   programs.git.enable = true;
   programs.git.settings.gpg.program = "/existing/gpg";
   programs.git.settings.gpg.format = "ssh";
-  services.gpg-agent = pkgs.lib.mkIf (!pinentry) {
+  services.gpg-agent = {
    enable = true;
    pinentry.package = pkgs.pinentry-qt;
   };
-  home.sessionVariables = pkgs.lib.optionalAttrs (!sshAskpass) {
+  home.sessionVariables = {
    SSH_ASKPASS = "/existing/ssh-askpass";
    SSH_ASKPASS_REQUIRE = "force";
   };
@@ -977,6 +994,8 @@ let
   pinentry = pkgs.lib.getExe' c.services.gpg-agent.pinentry.package c.services.gpg-agent.pinentry.program;
   ssh = c.home.sessionVariables.SSH_ASKPASS;
   require = c.home.sessionVariables.SSH_ASKPASS_REQUIRE;
+  alias = c.home.shellAliases.ssh or null;
+  add = c.home.shellAliases.ssh-add or null;
   service = c.xdg.configFile."systemd/user/keyveild.service".source;
  };
 in {
@@ -1015,27 +1034,15 @@ in {
                 .contains(&format!("{package}/bin/keyveil-ssh-keygen").into()),
             case["gitSigning"] == true
         );
-        if case["pinentry"] == true {
-            assert_eq!(state["pinentry"], format!("{package}/bin/keyveil-pinentry"));
+        assert!(state["pinentry"].as_str().unwrap().contains("pinentry-qt"));
+        assert_eq!(state["ssh"], "/existing/ssh-askpass");
+        assert_eq!(state["require"], "force");
+        if case["sshAskpass"] == true {
+            assert_eq!(state["alias"], format!("{package}/bin/keyveil-ssh"));
+            assert_eq!(state["add"], format!("{package}/bin/keyveil-ssh-add"));
         } else {
-            assert!(!state["pinentry"].as_str().unwrap().contains("keyveil"));
+            assert!(state["alias"].is_null() && state["add"].is_null());
         }
-        assert_eq!(
-            state["ssh"],
-            if case["sshAskpass"] == true {
-                format!("{package}/bin/keyveil-ssh-askpass")
-            } else {
-                "/existing/ssh-askpass".into()
-            }
-        );
-        assert_eq!(
-            state["require"],
-            if case["sshAskpass"] == true {
-                "prefer"
-            } else {
-                "force"
-            }
-        );
         assert_eq!(
             state["service"],
             format!("{package}/lib/systemd/user/keyveild.service")
@@ -1062,9 +1069,9 @@ let
    (pkgs.lib.filterAttrs (n: _: pkgs.lib.hasPrefix "keyveil-" n) c.systemd.user.services);
 in {
  default = evaluate {};
- disabled = evaluate { enable = false; polkitAgent = true; systemdPasswordAgent = true; };
+ disabled = evaluate { enable = false; polkitAgent = true; systemdPasswordAgentSystemWide = true; };
  polkit = evaluate { polkitAgent = true; };
- systemd = evaluate { systemdPasswordAgent = true; };
+ systemd = evaluate { systemdPasswordAgentSystemWide = true; };
  package = toString project.packages.${builtins.currentSystem}.default;
 }
 "#]).output().unwrap();
@@ -1077,17 +1084,49 @@ in {
     for case in ["default", "disabled"] {
         assert_eq!(v[case], serde_json::json!({}));
     }
-    for (kind, args) in [("polkit", ""), ("systemd", " --user")] {
-        let name = format!("keyveil-{kind}-agent");
+    for (kind, name, args) in [
+        ("polkit", "keyveil-polkit-agent", ""),
+        ("systemd", "keyveil-systemd-agent-system", " --system"),
+    ] {
         let package = v["package"].as_str().unwrap();
+        let executable = name.trim_end_matches("-system");
         assert_eq!(
             v[kind],
-            serde_json::json!({(name.clone()): {
-                "ExecStart": [format!("{package}/bin/{name}{args}")],
+            serde_json::json!({(name): {
+                "ExecStart": [format!("{package}/bin/{executable}{args}")],
                 "WantedBy": ["graphical-session.target"]
             }})
         );
     }
+    let removed = Command::new("nix")
+        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args([
+            "eval",
+            "--json",
+            "--impure",
+            "--expr",
+            r#"
+let
+  project = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  c = (project.inputs.home-manager.lib.homeManagerConfiguration {
+    inherit pkgs;
+    modules = [ project.homeManagerModules.default {
+      home.username = "keyveil-eval";
+      home.homeDirectory = "/tmp/keyveil-eval";
+      home.stateVersion = "26.05";
+      services.keyveil = { enable = true; systemdPasswordAgent = true; };
+    } ];
+  }).config;
+in c.home.activationPackage.drvPath
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(!removed.status.success());
+    let explanation = String::from_utf8_lossy(&removed.stderr);
+    assert!(explanation.contains("services.keyveil.systemdPasswordAgent"));
+    assert!(explanation.contains("requests cannot authenticate their issuer"));
 }
 
 #[test]

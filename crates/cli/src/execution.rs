@@ -49,6 +49,9 @@ impl Execution {
     pub fn withdrawn(&self) -> bool {
         self.control.as_deref().is_some_and(crate::mcp::withdrawn)
     }
+    pub fn request(&self) -> (Invocation, bool) {
+        (self.invocation.clone(), self.cache)
+    }
     pub fn bind(&mut self, id: &str, deadline: u64) -> std::io::Result<()> {
         if self.binding.is_some() || self.origin.is_some() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
@@ -72,13 +75,6 @@ impl Execution {
         self.origin = Some(origin);
         Ok(())
     }
-    pub fn countdown(&self) -> Option<u8> {
-        if !self.cache || self.child.is_some() || !matches!(self.startup, Startup::Idle) {
-            return None;
-        }
-        let ms = self.origin?.elapsed().as_millis() as u64;
-        Some(self.gate.remaining_ms(ms).div_ceil(1000) as u8)
-    }
     pub fn hold(&mut self, elapsed: u64) {
         self.gate.hold(elapsed);
     }
@@ -95,7 +91,7 @@ impl Execution {
     pub fn ready(&self, elapsed: u64) -> bool {
         self.gate.ready(elapsed) && matches!(self.startup, Startup::Idle) && self.child.is_none()
     }
-    pub fn prepare(&mut self, id: &str, elapsed: u64) -> Result<(), Reason> {
+    pub fn prepare(&mut self, id: &str, elapsed: u64, generation: u64) -> Result<(), Reason> {
         if !self.ready(elapsed) {
             return Err(Reason::Unavailable);
         }
@@ -116,7 +112,8 @@ impl Execution {
             std::sync::Arc::clone(binding),
         );
         self.startup = Startup::Preparing(Preparation::start(move || {
-            Sudo::prepare(&invocation, cache, &id, &binding).map_err(|_| Reason::Unavailable)
+            Sudo::prepare(&invocation, cache, &id, &binding, generation)
+                .map_err(|_| Reason::Unavailable)
         })?);
         Ok(())
     }
@@ -148,22 +145,31 @@ impl Execution {
     pub fn commit(
         &mut self,
         elapsed: u64,
-        permit: &keyveil_overlay::LaunchPermit,
+        authorize: impl FnOnce(&Sudo) -> std::io::Result<bool>,
     ) -> Result<bool, Reason> {
-        if !matches!(self.startup, Startup::Prepared(_)) {
+        let Startup::Prepared(terminal) = &self.startup else {
             return Err(Reason::Unavailable);
-        }
+        };
         if self.withdrawn() {
             return Err(Reason::User);
         }
         let binding = self.binding.as_ref().ok_or(Reason::Unavailable)?;
+        let mut disconnected = false;
         let committed = commit_launch(
             &mut self.gate,
             elapsed,
             crate::now_ms(),
             binding.deadline,
-            || permit.commit(),
+            || {
+                authorize(terminal).unwrap_or_else(|_| {
+                    disconnected = true;
+                    false
+                })
+            },
         )?;
+        if disconnected {
+            return Err(Reason::UiDisconnected);
+        }
         if committed {
             let Startup::Prepared(child) = std::mem::replace(&mut self.startup, Startup::Idle)
             else {
@@ -172,6 +178,60 @@ impl Execution {
             self.startup = Startup::Committed(child);
         }
         Ok(committed)
+    }
+    pub fn record_frame(
+        &self,
+        approver: &keyveil_daemon::lease::Approver,
+        generation: u64,
+    ) -> Result<(), Reason> {
+        let binding = self.binding.as_ref().ok_or(Reason::Unavailable)?;
+        let frame = keyveil_daemon::Presentation {
+            generation,
+            digest: binding.digest,
+            cache: self.cache,
+        };
+        approver
+            .frame(Some(frame))
+            .then_some(())
+            .ok_or(Reason::LeaseLost)
+    }
+
+    pub fn approve(
+        &self,
+        approver: &keyveil_daemon::lease::Approver,
+        id: &str,
+        generation: u64,
+    ) -> Result<(), Reason> {
+        let Startup::Committed(child) = &self.startup else {
+            return Err(Reason::Unavailable);
+        };
+        let binding = self.binding.as_ref().ok_or(Reason::Unavailable)?;
+        if self.withdrawn() {
+            return Err(Reason::User);
+        }
+        let launch = keyveil_daemon::Launch {
+            id: id.into(),
+            cache: self.cache,
+            deadline_ms: binding.deadline,
+            digest: binding.digest,
+            generation,
+            presenter: std::process::id() as i32,
+            terminal: child.service_pid().map_err(|_| Reason::SessionLost)?,
+            sid: rustix::process::getsid(None)
+                .map_err(|_| Reason::Unavailable)?
+                .as_raw_nonzero()
+                .get(),
+        };
+        if !approver.approve(launch) {
+            return Err(Reason::LeaseLost);
+        }
+        if self.withdrawn() {
+            return Err(Reason::User);
+        }
+        if crate::now_ms() >= binding.deadline {
+            return Err(Reason::Deadline);
+        }
+        Ok(())
     }
     pub fn launch(&mut self) -> Result<(), Reason> {
         if !matches!(self.startup, Startup::Committed(_)) || self.child.is_some() {
@@ -678,7 +738,7 @@ mod presentation_tests {
             for elapsed in [0, 500, 5000, 120_000] {
                 assert!(!execution.ready(elapsed));
                 assert_eq!(
-                    execution.prepare("presentation-fixture", elapsed),
+                    execution.prepare("presentation-fixture", elapsed, 0),
                     Err(Reason::Unavailable)
                 );
                 assert!(!execution.launched());
@@ -702,7 +762,7 @@ mod presentation_tests {
             execution.hold(elapsed);
             assert!(!execution.ready(elapsed));
             assert_eq!(
-                execution.prepare("presentation-fixture", elapsed),
+                execution.prepare("presentation-fixture", elapsed, 0),
                 Err(Reason::Unavailable)
             );
             assert!(!execution.launched());
@@ -710,7 +770,7 @@ mod presentation_tests {
             // Time passing and becoming expanded cannot replace the missing notification.
             assert!(!execution.ready(60_000));
             assert_eq!(
-                execution.prepare("presentation-fixture", 60_000),
+                execution.prepare("presentation-fixture", 60_000, 0),
                 Err(Reason::Unavailable)
             );
             assert!(permit.commit());

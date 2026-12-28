@@ -178,7 +178,8 @@ mod tests {
                 client
                     .send(&Command::Request {
                         id: "switch".into(),
-                        kind: Kind::AgentSudo,
+                        // This test client is not an installed local presenter.
+                        kind: Kind::SshSudo,
                         deadline_ms: now() + 120_000,
                     })
                     .unwrap(),
@@ -277,6 +278,28 @@ mod tests {
         );
         assert_waiting(&restarted);
         drop(display);
+        restarted.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
+
+    #[test]
+    fn update_waits_for_an_admitted_local_sudo_to_disconnect() {
+        let server = Server::start();
+        let id = keyveil_daemon::new_request_id().unwrap();
+        assert_eq!(
+            server.manager.lock().unwrap().command(
+                1,
+                Command::Request {
+                    id: id.clone(),
+                    kind: Kind::AgentSudo,
+                    deadline_ms: now() + 120_000,
+                },
+                now(),
+            ),
+            Event::Granted { id }
+        );
+        let restarted = server.update();
+        assert_waiting(&restarted);
+        server.manager.lock().unwrap().disconnect(1);
         restarted.recv_timeout(Duration::from_secs(2)).unwrap();
     }
 

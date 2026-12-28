@@ -12,6 +12,32 @@ impl Drop for Process {
     }
 }
 #[test]
+fn private_ui_mode_is_rejected_before_reading_a_request() {
+    use std::os::{fd::OwnedFd, unix::net::UnixStream};
+    let (_socket, input) = UnixStream::pair().unwrap();
+    let mut child = Process(
+        Command::new(env!("CARGO_BIN_EXE_keyveil-keyring"))
+            .arg("--internal-ui")
+            .stdin(OwnedFd::from(input))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "internal UI accepted an external socket"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(!status.success());
+}
+#[test]
 fn registers_without_replacing_an_owner_and_releases_on_termination() {
     zbus::block_on(registration());
 }

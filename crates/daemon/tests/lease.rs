@@ -262,3 +262,46 @@ fn a_fragmented_reply_cannot_restart_the_lease_timeout() {
         assert_eq!(session.end(End::Release), EndResult::Disconnected);
     });
 }
+
+#[test]
+fn committed_launch_requires_its_own_round_trip_on_the_display_connection() {
+    use keyveil_daemon::Launch;
+    let path = std::env::temp_dir().join(new_request_id().unwrap());
+    let listener = UnixListener::bind(&path).unwrap();
+    let client = Client::connect(&path).unwrap();
+    let (peer, _) = listener.accept().unwrap();
+    std::fs::remove_file(path).unwrap();
+    peer.set_read_timeout(Some(WAIT)).unwrap();
+    let spec = Spec::new(
+        "owner".into(),
+        Kind::AgentSudo,
+        Instant::now() + WAIT,
+        POLL,
+        WAIT,
+    )
+    .unwrap();
+    let launch = Launch {
+        id: "owner".into(),
+        digest: [1; 32],
+        deadline_ms: spec.deadline_ms(),
+        cache: false,
+        generation: 4,
+        presenter: 10,
+        terminal: 11,
+        sid: 9,
+    };
+    let mut session = LeaseSession::start(client, spec).unwrap();
+    let mut peer = Peer(BufReader::new(peer));
+    assert!(matches!(peer.read(), Command::Request { .. }));
+    peer.grant();
+    assert_eq!(session.next_event(WAIT), Some(Event::Granted));
+    let approver = session.approver();
+    std::thread::scope(|scope| {
+        let task = scope.spawn(|| approver.approve(launch.clone()));
+        assert!(matches!(peer.read(), Command::ApproveSudo(actual) if actual == launch));
+        peer.send(Reply::Rejected);
+        assert!(!task.join().unwrap());
+    });
+    assert_eq!(session.next_event(WAIT), Some(Event::Lost(Loss::Rejected)));
+    assert_eq!(session.end(End::Disconnect), EndResult::Disconnected);
+}

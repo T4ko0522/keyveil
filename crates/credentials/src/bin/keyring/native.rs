@@ -8,7 +8,6 @@ use std::{
     io::{Read, Write},
     net::Shutdown,
     os::unix::net::UnixStream,
-    process::{Child, Command, Stdio},
     ptr::{null, null_mut},
     rc::{Rc, Weak},
     sync::{
@@ -50,14 +49,12 @@ impl Drop for Stored {
 }
 struct Worker {
     socket: UnixStream,
-    child: Child,
+    _child: super::spawner::Process,
 }
 impl Drop for Worker {
     fn drop(&mut self) {
         let _ = self.socket.shutdown(Shutdown::Both);
-        // Reap every exec'd UI; no request or Rune state is reused.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // Dropping the pidfd-backed process ends this request's UI.
     }
 }
 struct Pending {
@@ -233,13 +230,11 @@ fn worker(state: &State, confirm: bool) -> Result<Worker, Box<dyn std::error::Er
     let (socket, child) = UnixStream::pair()?;
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
     socket.set_read_timeout(Some(Duration::from_secs(2)))?;
-    let child = Command::new(std::env::current_exe()?)
-        .arg("--internal-ui")
-        .stdin(Stdio::from(std::os::fd::OwnedFd::from(child)))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let worker = Worker { socket, child };
+    let child = super::spawner::launch(&child)?;
+    let worker = Worker {
+        socket,
+        _child: child,
+    };
     super::ui::write_frame(&worker.socket, &metadata)?;
     Ok(worker)
 }
@@ -451,6 +446,7 @@ pub fn run() -> Result<(), String> {
     {
         return Err("GCR debugging must be disabled".into());
     }
+    let _spawner = super::spawner::start().map_err(|_| "Keyring UI unavailable")?;
     let loaded = Api::load()?;
     API.set(loaded).map_err(|_| "GCR already initialized")?;
     unsafe {
@@ -566,6 +562,7 @@ fn local_address(address: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::process::{Command, Stdio};
     #[test]
     fn completed_password_exports_nonzero_strength_only_for_nonempty_input() {
         use super::*;
@@ -601,7 +598,11 @@ mod tests {
                 let task = (api().g_task_new)(prompt, null_mut(), None, null_mut());
                 (api().g_task_return_pointer)(
                     task,
-                    Box::into_raw(Box::new(Worker { socket, child })).cast(),
+                    Box::into_raw(Box::new(Worker {
+                        socket,
+                        _child: child.into(),
+                    }))
+                    .cast(),
                     Some(destroy_worker),
                 );
                 let mut error = null_mut();

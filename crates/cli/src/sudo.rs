@@ -164,10 +164,11 @@ impl Sudo {
         cache: bool,
         id: &str,
         binding: &crate::session::Binding,
+        generation: u64,
     ) -> io::Result<Self> {
         let dir = keyveil_daemon::runtime_dir()?;
         let permit = crate::session::permit(&dir, id)?;
-        let (socket, unit, pids) = crate::session::connect(cache, id, &dir, binding)?;
+        let (socket, unit, pids) = crate::session::connect(cache, id, &dir, binding, generation)?;
         let group = Group::open(&pids, crate::session::peer_pid(&socket)?)?;
         Ok(Self {
             socket,
@@ -192,6 +193,9 @@ impl Sudo {
         // A confirmed hold preserves the terminal and the unconsumed grant.
         self.stopped = true;
         crate::session::hold(&mut self.socket)
+    }
+    pub fn service_pid(&self) -> io::Result<i32> {
+        crate::session::peer_pid(&self.socket)
     }
     pub fn launch(&mut self) -> io::Result<()> {
         let since = crate::now_ms();

@@ -232,6 +232,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyveil-broker-poc"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "keyveil-core"
 version = "0.1.0"
 dependencies = [
@@ -257,6 +267,7 @@ dependencies = [
  "libc",
  "rune-edit",
  "rustix",
+ "serde",
  "serde_json",
  "zbus",
  "zeroize",
@@ -321,6 +332,7 @@ dependencies = [
  "rune-host",
  "rune-kit-core",
  "rune-window",
+ "serde",
  "zbus",
 ]
 

@@ -137,9 +137,30 @@ pub enum SubmitError {
 }
 
 enum Message {
+    Review(Command, Sender<bool>),
     PollQueued,
     Submit(Operation),
     End(End),
+}
+
+/// The launch decision travels on the same connection as the display lease.
+/// A poll reply can never acknowledge it.
+pub struct Approver(Sender<Message>);
+
+impl Approver {
+    pub fn approve(&self, launch: crate::Launch) -> bool {
+        self.send(Command::ApproveSudo(launch))
+    }
+
+    pub fn frame(&self, presentation: Option<crate::Presentation>) -> bool {
+        self.send(Command::SudoFrame(presentation))
+    }
+
+    fn send(&self, command: Command) -> bool {
+        let (reply, result) = mpsc::channel();
+        self.0.send(Message::Review(command, reply)).is_ok()
+            && matches!(result.recv_timeout(Duration::from_secs(2)), Ok(true))
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -163,6 +184,10 @@ pub struct LeaseSession {
 }
 
 impl LeaseSession {
+    pub fn approver(&self) -> Approver {
+        Approver(self.requests.clone())
+    }
+
     pub fn start(client: Client, spec: Spec) -> io::Result<Self> {
         let (requests, inbox) = mpsc::channel();
         let (outbox, events) = mpsc::channel();
@@ -331,6 +356,23 @@ impl Worker {
         self.emit(Event::Granted)?;
         loop {
             let operation = match self.wait(self.spec.active_poll)? {
+                Some(Message::Review(command, reply)) => {
+                    if self.spec.kind != Kind::AgentSudo
+                        || matches!(&command, Command::ApproveSudo(launch)
+                            if launch.id != self.spec.id || launch.deadline_ms != self.spec.deadline_ms())
+                    {
+                        return Err(Loss::Protocol);
+                    }
+                    let accepted = matches!(
+                        self.exchange(&command)?,
+                        Reply::Granted {id} if id == self.spec.id
+                    );
+                    reply.send(accepted).map_err(|_| Loss::Transport)?;
+                    if !accepted {
+                        return Err(Loss::Rejected);
+                    }
+                    continue;
+                }
                 Some(Message::End(end)) => return Ok(end),
                 Some(Message::PollQueued) => return Err(Loss::Protocol),
                 Some(Message::Submit(op)) => Some(op),

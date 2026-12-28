@@ -1,142 +1,111 @@
-//! Git's gpg.ssh.program. AskPass termination alone cannot attest to signing.
-use keyveil_credentials::signing::{self, Listener, SigningDisplay};
+//! Git passes a file for signing. Only the desktop process opens that file.
+//! The protected service receives bytes and the name of a registered key.
+use keyveil_credentials::{
+    managed::{self, DENIED, Progress, ssh::Operation},
+    signing::{self, SigningDisplay},
+};
 use keyveil_overlay::CredentialOperation;
 use std::{
     env,
-    ffi::OsString,
-    io::{self, Read},
-    os::unix::{
-        net::UnixStream,
-        process::{CommandExt, ExitStatusExt},
+    fs::File,
+    io::{self, Seek},
+    os::{
+        fd::AsFd,
+        unix::{fs::OpenOptionsExt, process::CommandExt},
     },
+    path::PathBuf,
     process::{Command, ExitCode},
-    time::Duration,
 };
 
-fn is_signing(args: &[OsString]) -> bool {
-    matches!(args, [mode, action, ..] if mode == "-Y" && action == "sign")
+fn signing(args: &[String]) -> io::Result<(Operation, Option<PathBuf>)> {
+    match args {
+        [flag, option, key] if flag == "-y" && option == "-f" => {
+            Ok((Operation::Public { key: key.clone() }, None))
+        }
+        [mode, action, n, namespace, f, key, rest @ ..]
+            if mode == "-Y" && action == "sign" && n == "-n" && namespace == "git" && f == "-f" =>
+        {
+            let path = match rest {
+                [] => None,
+                [path] if path == "-" => None,
+                [path] if !path.starts_with('-') => Some(PathBuf::from(path)),
+                _ => return Err(DENIED.into()),
+            };
+            Ok((Operation::Sign { key: key.clone() }, path))
+        }
+        _ => Err(DENIED.into()),
+    }
 }
 
-fn main() -> io::Result<ExitCode> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
+fn run() -> io::Result<u8> {
+    let args = env::args_os().skip(1).collect::<Vec<_>>();
     if signing::run_display(&args, CredentialOperation::SshSign) {
-        return Ok(ExitCode::SUCCESS);
+        return Ok(0);
     }
-    let mut keygen = Command::new("ssh-keygen");
-    keygen.args(&args);
-    if !is_signing(&args) {
-        return Err(keygen.exec());
+    let args = args
+        .into_iter()
+        .map(|s| s.into_string().map_err(|_| DENIED))
+        .collect::<Result<Vec<_>, _>>()?;
+    if matches!(args.as_slice(),[flag,action,..] if flag=="-Y" && matches!(action.as_str(),"verify"|"find-principals"|"match-principals"|"check-novalidate"))
+    {
+        return Err(Command::new("ssh-keygen").args(args).exec());
     }
-    let executable = env::current_exe()?;
-    let listener = Listener::bind()?;
-    let mut child = keygen
-        .env("KEYVEIL_SSH_SIGN_PID", std::process::id().to_string())
-        .env(
-            "SSH_ASKPASS",
-            executable.with_file_name("keyveil-ssh-askpass"),
-        )
-        .env("SSH_ASKPASS_REQUIRE", "force")
-        .spawn()?;
-    let mut display = SigningDisplay::default();
-    let mut pending = Vec::new();
-    let exit = loop {
-        receive(&listener, &mut pending, &mut display);
-        if let Some(exit) = child.try_wait()? {
-            // A notifier may have connected immediately before ssh-keygen exited.
-            receive(&listener, &mut pending, &mut display);
-            break exit;
-        }
-        std::thread::sleep(Duration::from_millis(10));
+    let (op, path) = signing(&args)?;
+    let sign = matches!(op, Operation::Sign { .. });
+    let mut panel = SigningDisplay::default();
+    let input = match &path {
+        None => io::stdin().as_fd().try_clone_to_owned()?,
+        Some(path) => File::open(path)?.into(),
     };
-    if exit.success() {
-        display.complete();
+    let output = path.map(|p| p.with_added_extension("sig"));
+    let fd = match &output {
+        None => io::stdout().as_fd().try_clone_to_owned()?,
+        Some(path) => {
+            if path.try_exists()? {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            rustix::fs::memfd_create(c"signature", rustix::fs::MemfdFlags::CLOEXEC)?
+        }
+    };
+    let result = managed::Operation::Ssh(op).run(&input, &fd, |progress| {
+        if sign && matches!(progress, Progress::Touch) {
+            panel.touch();
+            Ok(())
+        } else {
+            Err(DENIED.into())
+        }
+    });
+    if matches!(result, Ok(0)) && sign {
+        // Only publish a completed signature. Never replace or unlink an
+        // existing file, including one created while the dialog was open.
+        if let Some(path) = output {
+            let mut signed = File::from(fd);
+            signed.rewind()?;
+            let mut destination = File::options()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)?;
+            io::copy(&mut signed, &mut destination)?;
+        }
+        panel.complete();
     }
-    Ok(ExitCode::from(
-        exit.code()
-            .unwrap_or_else(|| 128 + exit.signal().unwrap_or(1)) as u8,
-    ))
+    result
 }
 
-fn receive(listener: &Listener, pending: &mut Vec<UnixStream>, display: &mut SigningDisplay) {
-    while pending.len() < 64 {
-        let Some(stream) = listener.try_accept() else {
-            break;
-        };
-        pending.push(stream);
-    }
-    let mut index = 0;
-    while index < pending.len() {
-        let mut byte = [0];
-        match pending[index].read(&mut byte) {
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) =>
-            {
-                index += 1
-            }
-            result => {
-                let stream = pending.remove(index);
-                if result.is_ok_and(|read| read == 1) {
-                    match byte[0] {
-                        b'A' => display.attach(stream),
-                        b'T' => display.touch(),
-                        _ => (),
-                    }
-                }
-            }
-        }
-    }
+fn main() -> ExitCode {
+    run().map(ExitCode::from).unwrap_or(ExitCode::FAILURE)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_sign_operations_enable_completion_tracking() {
-        for (args, expected) in [
-            (&["-Y", "sign", "-n", "git"][..], true),
-            (&["-Y", "verify"][..], false),
-            (&["-Y", "find-principals"][..], false),
-            (&["-Y", "check-novalidate"][..], false),
-            (&["-l", "-f", "-Y", "sign"][..], false),
-        ] {
-            let args: Vec<_> = args.iter().map(std::ffi::OsString::from).collect();
-            assert_eq!(is_signing(&args), expected);
-        }
-    }
-
-    #[test]
-    fn touch_and_input_events_are_consumed_during_signing() {
-        use keyveil_credentials::signing::connect;
-        use std::io::Write;
-        let listener = Listener::bind().unwrap();
-        let mut first = connect(std::process::id()).unwrap();
-        let mut last = connect(std::process::id()).unwrap();
-        let mut pending = Vec::new();
-        let mut display = SigningDisplay::default();
-        receive(&listener, &mut pending, &mut display);
-        assert_eq!(pending.len(), 2);
-        first.write_all(b"A").unwrap();
-        last.write_all(b"T").unwrap();
-        receive(&listener, &mut pending, &mut display);
-        assert!(pending.is_empty());
-        first
-            .set_read_timeout(Some(Duration::from_secs(1)))
-            .unwrap();
-        let mut byte = [0];
-        first.read_exact(&mut byte).unwrap();
-        assert_eq!(byte, *b"T");
-        let mut invalid = connect(std::process::id()).unwrap();
-        invalid.write_all(b"S").unwrap();
-        let closed = connect(std::process::id()).unwrap();
-        drop(closed);
-        receive(&listener, &mut pending, &mut display);
-        assert!(pending.is_empty());
-        display.complete();
-        first.read_exact(&mut byte).unwrap();
-        assert_eq!(byte, *b"S");
-    }
+#[test]
+fn only_git_signatures_and_managed_public_keys_are_requested() {
+    let parse = |s: &str| signing(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+    assert!(parse("-Y sign -n git -f main").is_ok());
+    assert_eq!(
+        parse("-Y sign -n git -f main payload").unwrap().1.unwrap(),
+        PathBuf::from("payload")
+    );
+    assert!(parse("-Y sign -n other -f main").is_err());
+    assert!(parse("-Y sign -n git -f main -P").is_err());
+    assert!(parse("-y -f main").is_ok());
 }

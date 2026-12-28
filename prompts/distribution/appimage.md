@@ -27,8 +27,6 @@ ln -s Keyveil.AppImage keyveild
 
 `~/.local/bin` が対象セッションの PATH にあることを確認してください。`keyveil export systemd` の出力を確認してから[ユーザーサービスを有効化](../../docs/phase-6-desktop/desktop.md#home-manager-を使わない場合)してください。常駐サービスは権限昇格を禁止したまま一時展開して起動します。展開先に実行権限と空き容量が必要です。
 
-[認証連携](../authentication.md#導入後の切り替え)も選択したヘルパー名で同様にリンクを作り、リンクの絶対パスを設定してください。`keyveil export git-signing` は OpenPGP と SSH の設定を一緒に出力するため、`keyveil-gpg` と `keyveil-ssh-keygen` の両方のリンクが必要です。一時マウント先を設定に保存しないでください。
+AppImage は認可サービスを設置しません。単独導入では `keyveil integrations` で [5 つの認可先](../../docs/phase-6-desktop/desktop.md#診断)が `unavailable` になります。既存の Pinentry、AskPass、署名、SSH、Git の URL 設定を維持してください。認可を必要とするクライアントのリンクを作成しても、サービスがなければ操作は拒否されます。
 
-FUSE を使えない場合、Git を起動する環境にも `APPIMAGE_EXTRACT_AND_RUN=1` を指定してください。Git の署名プログラム欄には固定リンクのパスだけを設定します。
-
-復旧時は認証先を元に戻してから今回追加したサービスを停止し、旧版とサービスの有効状態を復元してください。
+復旧時は今回追加したユーザーサービスを停止し、以前の unit と実行ファイルを戻して `systemctl --user daemon-reload` を実行します。元の有効状態を復元して、今回作成したリンクと配布物だけを削除してください。

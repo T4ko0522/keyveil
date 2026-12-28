@@ -25,8 +25,12 @@ pub(super) fn run() {
         for (suffix, mode, code) in [("ok", "ok", 0), ("fail", "fail", 7), ("quick", "quick", 0)] {
             let direct = format!("cli-{cache}-{suffix}");
             let before = auth_count();
+            let started = Instant::now();
             let status = direct_case(&direct, mode);
             assert_eq!(status.code(), Some(code), "CLI {direct} exit");
+            if cache {
+                assert!(started.elapsed() >= Duration::from_secs(3));
+            }
             assert_completed(
                 &direct,
                 cache,
@@ -147,16 +151,112 @@ pub(super) fn run() {
     }
     cancel_during_authentication(&original);
     selection_delays_sudo(&original);
+    reject_unverified_display();
+    revoke_on_lock();
+}
+
+fn reject_unverified_display() {
+    use std::os::unix::{fs::symlink, net::UnixListener};
+    let selected = Path::new("/run/keyveil-compositor/selected");
+    let target = fs::read_link(selected).unwrap();
+    fs::remove_file(selected).unwrap();
+    let before = auth_count();
+    let rejected = |id: &str| {
+        assert!(!direct_case(id, "ok").success());
+        clean();
+        assert!(!observation(id, "started").exists());
+        assert_eq!(auth_count(), before);
+    };
+    rejected("display-missing");
+    let other = UnixListener::bind(selected).unwrap();
+    super::session::broker::allow(selected, "rw-");
+    rejected("display-wrong-peer");
+    other.set_nonblocking(true).unwrap();
+    assert!(other.accept().is_ok());
+    fs::remove_file(selected).unwrap();
+    symlink(target, selected).unwrap();
+    println!("KEYVEIL_VM_DISPLAY_REJECTED");
+}
+
+fn revoke_on_lock() {
+    let run = |tool: &str, args: &[&str]| {
+        let out = Command::new(format!("{}/{tool}", super::SW))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let pid = run(
+        "systemctl",
+        &[
+            "show",
+            "keyveil-compositor.service",
+            "-p",
+            "MainPID",
+            "--value",
+        ],
+    );
+    let sessions = run("loginctl", &["list-sessions", "--no-legend", "--no-pager"]);
+    let session = sessions
+        .lines()
+        .filter_map(|s| s.split_whitespace().next())
+        .find(|id| run("loginctl", &["show-session", id, "-p", "Leader", "--value"]) == pid)
+        .expect("compositor login");
+    let before = auth_count();
+    let id = "lock-before-launch";
+    let mut mcp = Mcp::start();
+    mcp.call(id, "ok");
+    wait_for(id, || {
+        !history(id).is_empty()
+            && status()["state"] == "active"
+            && Path::new("/run/keyveil-sudo").is_dir()
+    });
+    thread::sleep(Duration::from_millis(1300));
+    assert!(!observation(id, "started").exists());
+    run("loginctl", &["lock-session", session]);
+    let result = mcp.read();
+    assert_eq!(result["id"], id);
+    assert_ne!(result["result"]["structuredContent"]["outcome"], "success");
+    mcp.close();
+    clean();
+    assert_eq!(before, auth_count());
+    run("loginctl", &["unlock-session", session]);
+    let running_id = "lock-while-running";
+    let mut running_request = Mcp::start();
+    running_request.call(running_id, "wait");
+    let child = wait_pid(&observation(running_id, "started"));
+    run("loginctl", &["lock-session", session]);
+    wait_for("revoked child", || !running(child));
+    assert!(!observation(running_id, "finished").exists());
+    assert_eq!(running_request.read()["id"], running_id);
+    running_request.close();
+    clean();
+    run("loginctl", &["unlock-session", session]);
+    assert!(direct_case("after-lock", "ok").success());
+    clean();
+    assert!(!observation(id, "started").exists());
+    println!("KEYVEIL_VM_LOCK_REVOKED");
 }
 
 fn selection_delays_sudo(original: &str) {
-    use wayland_client::protocol::wl_pointer::ButtonState;
-
     configure(original, true);
+    // Hold the real protected UI, then withdraw without resuming.
+    let held = "withdraw-held";
+    let mut mcp = Mcp::start();
+    let before = auth_count();
+    mcp.call(held, "wait");
+    let selection = select_command(held, before);
+    mcp.close();
+    clean();
+    assert_completed(held, true, "cancelled", None);
+    assert_eq!(auth_count(), before);
+    assert!(!observation(held, "started").exists());
+    drop(selection);
+    println!("KEYVEIL_VM_HELD_WITHDRAWN");
+
     let id = "selection-holds-sudo";
     let before = auth_count();
-    let display = PathBuf::from(std::env::var_os("WAYLAND_DISPLAY").unwrap());
-    let (connection, pointer) = super::virtual_pointer::pointer(&display);
     let mut child = Process(
         command()
             .args(["sudo", "--impact", id, "--", PAYLOAD])
@@ -166,6 +266,20 @@ fn selection_delays_sudo(original: &str) {
             .spawn()
             .unwrap(),
     );
+    let release = select_command(id, before);
+    release();
+    assert_eq!(child.wait("selection released").code(), Some(0));
+    assert_completed(id, true, "success", Some(0));
+    assert!(auth_count() - before <= 1, "unexpected PAM count");
+    assert!(observation(id, "finished").exists());
+    clean();
+    println!("KEYVEIL_VM_SELECTION_SUCCESS");
+}
+
+fn select_command(id: &str, before: usize) -> impl FnOnce() + use<> {
+    use wayland_client::protocol::wl_pointer::ButtonState;
+    let display = PathBuf::from(std::env::var_os("WAYLAND_DISPLAY").unwrap());
+    let (connection, pointer) = super::virtual_pointer::pointer(&display);
     wait_for("selection request", || {
         !history(id).is_empty() && status()["state"] == "active"
     });
@@ -198,18 +312,16 @@ fn selection_delays_sudo(original: &str) {
     );
     assert_eq!(auth_count(), before, "PAM started during selection");
     assert_eq!(history(id).len(), 1, "request ended during selection");
-    pointer.motion_absolute(now(), 360, 56, 1280, 720);
-    step();
-    pointer.button(now(), 272, ButtonState::Pressed);
-    step();
-    pointer.button(now(), 272, ButtonState::Released);
-    step();
-    assert_eq!(child.wait("selection released").code(), Some(0));
-    assert_completed(id, true, "success", Some(0));
-    assert!(auth_count() - before <= 1, "unexpected PAM count");
-    assert!(observation(id, "finished").exists());
-    clean();
-    println!("KEYVEIL_VM_SELECTION_SUCCESS");
+    move || {
+        let now = || started.elapsed().as_millis() as u32;
+        pointer.motion_absolute(now(), 360, 56, 1280, 720);
+        pointer.frame();
+        pointer.button(now(), 272, ButtonState::Pressed);
+        pointer.frame();
+        pointer.button(now(), 272, ButtonState::Released);
+        pointer.frame();
+        connection.roundtrip().unwrap();
+    }
 }
 
 fn cancel_during_authentication(original: &str) {

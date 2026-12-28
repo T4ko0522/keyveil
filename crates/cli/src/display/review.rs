@@ -489,11 +489,11 @@ mod tests {
 }
 
 #[cfg(test)]
-mod provider_tests {
+pub(super) mod provider_tests {
     use super::*;
     use preview::{Binding, PackageChange, ProviderAdapter, ProviderPlan};
 
-    struct Fixture;
+    pub(in crate::display) struct Fixture;
     #[test]
     fn provider_command_quotes_paths_for_copying_and_keeps_argument_order() {
         for (args, expected) in [

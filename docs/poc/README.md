@@ -10,7 +10,7 @@ P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は�
 | P02 | [Layer Shell](p02-layer-shell/summary.md) | P0 | P01 | 実機で再接続後の復帰を確認 | [手順](p02-layer-shell/implementation.md) |
 | P03 | [入力透過とフォーカス](p03-input-region/summary.md) | P0 | P02 | 部分検証 | [手順](p03-input-region/implementation.md) |
 | P04 | [表示完了と起動順序](p04-presentation/summary.md) | P0 | P02 | 隔離 VM で表示権の最終確認と文字選択が重なったときの起動保留を確認 | [手順](p04-presentation/implementation.md) |
-| P05 | [sudo の実行と取消](p05-sudo-lifecycle/summary.md) | P0 | なし | VM で昇格、PAM 応答待ちと起動前後の取消を確認 | [手順](p05-sudo-lifecycle/implementation.md) |
+| P05 | [sudo の実行と取消](p05-sudo-lifecycle/summary.md) | P0 | なし | VM で昇格、PAM 応答待ちと起動前後の取消、nh の構成切り替えを確認 | [手順](p05-sudo-lifecycle/implementation.md) |
 | P06 | [sudo 認証キャッシュ](p06-sudo-cache/summary.md) | P0 | P05 | VM で CLI と MCP 間の再利用を確認 | [手順](p06-sudo-cache/implementation.md) |
 | P07 | [YubiKey タッチ検出](p07-touch/summary.md) | P0 | なし | sudo と OpenPGP ・ SSH は実機確認、U2F ・ HMAC は模擬検出器で検証 | [手順](p07-touch/implementation.md) |
 | P08 | [エージェント識別](p08-agent-identity/summary.md) | P1 | なし | 実 CLI と模擬 API で部分検証 | [手順](p08-agent-identity/implementation.md) |
@@ -22,3 +22,6 @@ P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は�
 | P14 | [ログと秘密情報の分離](p14-logging/summary.md) | P0 | なし | 拒否・受理・返却・取消・切断を実 journal で確認 | [手順](p14-logging/implementation.md) |
 | P15 | [複数コンポジター互換性](p15-compatibility/summary.md) | P2 | P02 ・ P03 ・ P04 ・ P12 | 部分検証 | [手順](p15-compatibility/implementation.md) |
 | P16 | [デスクトップ認証エージェント](p16-desktop-agents/summary.md) | P1 | P10 | systemd ・ Polkit と GCR の秘密交換を隔離検証、GCR 複数モードで切断後の入力とロック時の破棄を確認 | [手順](p16-desktop-agents/implementation.md) |
+| P17 | [認可サービスの信頼境界](p17-broker/summary.md) | P0 | P04 ・ P10 ・ P12 | NixOS の隔離 VM で専用 UID の分離、許可の一回性と失効を確認 | [手順](p17-broker/implementation.md) |
+| P18 | [AI Sudo の表示セッション](p18-sudo-display/summary.md) | P0 | P04 ・ P12 ・ P17 | 隔離 VM で専用 UID の提示、別プロセスの拒否とロック通知による失効を確認 | [手順](p18-sudo-display/implementation.md) |
+| P19 | [Pinentry の依頼元](p19-managed-agent/summary.md) | P1 | P11 ・ P17 | 専用 UID で署名・復号、キャッシュ、失効、模擬タッチ待機を確認 | [手順](p19-managed-agent/implementation.md) |

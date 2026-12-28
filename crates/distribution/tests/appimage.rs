@@ -1,4 +1,6 @@
 //! Exercise the release artifact without changing user settings.
+#[path = "support/standalone.rs"]
+mod standalone;
 use std::{fs, os::unix::fs::symlink, path::PathBuf, process::Command};
 
 #[test]
@@ -27,13 +29,7 @@ fn appimage_dispatches_helpers_and_exports_stable_paths() {
             .status
             .success()
     );
-    for name in [
-        "keyveil",
-        "keyveild",
-        "keyveil-gpg",
-        "keyveil-ssh-keygen",
-        "keyveil-pinentry",
-    ] {
+    for name in standalone::CLIENTS {
         symlink("Keyveil.AppImage", dir.join(name)).unwrap();
     }
     let export = |kind: &str| {
@@ -82,6 +78,15 @@ fn appimage_dispatches_helpers_and_exports_stable_paths() {
             "{out:?}"
         );
     }
+    standalone::verify(&dir, &dir);
+    for name in standalone::CLIENTS {
+        fs::remove_file(dir.join(name)).unwrap();
+    }
+    assert!(
+        !run("Keyveil.AppImage", &["export", "git-signing"])
+            .status
+            .success()
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -101,4 +106,32 @@ fn appimage_starts_with_fuse() {
         .unwrap();
     fs::remove_dir_all(dir).unwrap();
     assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn app_run_selects_the_new_operation_clients() {
+    let repo = option_env!("CARGO_MANIFEST_DIR")
+        .map(|dir| PathBuf::from(dir).join("../.."))
+        .unwrap_or_else(|| std::env::current_dir().unwrap());
+    let dir = std::env::temp_dir().join(format!("keyveil-dispatch-{}", std::process::id()));
+    fs::create_dir_all(dir.join("usr/bin")).unwrap();
+    for name in ["keyveil-ssh-add", "git-remote-keyveil"] {
+        symlink(
+            std::env::current_exe().unwrap(),
+            dir.join("usr/bin").join(name),
+        )
+        .unwrap();
+        let status = Command::new("/bin/sh")
+            .arg(repo.join("packaging/appimage/AppRun"))
+            .env_clear()
+            .env("APPDIR", &dir)
+            .env("APPIMAGE", dir.join("test.AppImage"))
+            .env("ARGV0", dir.join(name))
+            .arg("--list")
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "{name} was not dispatched");
+    }
+    fs::remove_dir_all(&dir).unwrap();
 }

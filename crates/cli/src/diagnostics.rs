@@ -60,16 +60,31 @@ fn integrations() -> Report {
     checks.insert("git.signing", git.signing);
     checks.insert("git.signing.scope", git.scope);
     checks.insert("git.askpass", git.askpass);
+    checks.insert("git.broker", credentials::broker("git"));
     checks.insert("gpg.pinentry", credentials::pinentry());
-    for (key, var, program) in [
-        ("sudo.askpass", "SUDO_ASKPASS", "keyveil-sudo-askpass"),
-        ("ssh.askpass", "SSH_ASKPASS", "keyveil-ssh-askpass"),
-    ] {
-        checks.insert(key, handler(env::var_os(var).map(PathBuf::from), program));
-    }
-    if env::var("SSH_ASKPASS_REQUIRE").as_deref() == Ok("never") {
-        checks.insert("ssh.askpass", "disabled");
-    }
+    checks.insert("gpg.broker", credentials::broker("gpg"));
+    checks.insert("sudo.ai.broker", credentials::broker("sudo"));
+    checks.insert("sudo.broker", credentials::broker("sudo-input"));
+    checks.insert("ssh.broker", credentials::broker("ssh"));
+    checks.insert(
+        "sudo.askpass",
+        handler(
+            env::var_os("SUDO_ASKPASS").map(PathBuf::from),
+            "keyveil-sudo-askpass",
+        ),
+    );
+    let ssh = handler(
+        env::var_os("SSH_ASKPASS").map(PathBuf::from),
+        "keyveil-ssh-askpass",
+    );
+    checks.insert(
+        "ssh.askpass",
+        match ssh {
+            _ if env::var("SSH_ASKPASS_REQUIRE").as_deref() == Ok("never") => "disabled",
+            "configured" => "unmanaged",
+            other => other,
+        },
+    );
     checks
 }
 fn fonts() -> &'static str {

@@ -19,7 +19,7 @@ Git 署名には Git も必要です。対象リポジトリで `git config --sh
 ### Git HTTPS と SSH
 
 - Git HTTPS では Git と既存の credential helper、[AskPass の優先順位](https://git-scm.com/docs/gitcredentials)を確認してください。保存済みの資格情報は取り出さないでください。SSH 用の AskPass が Git にも使われる場合があります。
-- SSH では OpenSSH クライアントを用意してください。鍵の保持を希望する場合だけ [ssh-add](https://man.openbsd.org/ssh-add) の `-l` でエージェントへの接続を確認してください。鍵が空の状態と接続不能を区別し、既存のエージェントがあれば再利用してください。未起動ならデスクトップの SSH エージェントを有効にするか、現在の端末だけで `ssh-agent "$SHELL"` を起動し、必要な鍵だけを利用者が `ssh-add` で登録してください。後者はシェルの終了で停止します。
+- SSH では既存の接続先と鍵の管理方法を確認してください。管理する接続先の別名と確認済みのホスト鍵、保護された保管先で使う鍵名を決めます。デスクトップの agent や秘密鍵の自動移行は行いません。
 
 ### YubiKey を使う場合
 
@@ -30,18 +30,18 @@ Git 署名には Git も必要です。対象リポジトリで `git config --sh
 
 ## 導入後の切り替え
 
-処理中の要求がないことを確認してください。NixOS では対象ユーザーの [Home Manager の個別設定](../docs/phase-6-desktop/desktop.md#home-manager-の個別設定)を使ってください。AppImage では配布元が提供する永続的な実行パスを確認し、該当するヘルパーがない連携は保留してください。
+進行中の処理を終了し、[システム側の設定](distribution/nixos.md#認可サービスの設定)と `keyveil integrations` の結果を照合してください。利用する認可先が `unavailable` の場合は、既存の認証設定を維持してください。AppImage 単独では利用できません。
 
-| 機能 | Home Manager の services.keyveil 配下 | AppImage で設定する呼び出し先 |
+| 機能 | 対象のソケット | [Home Manager](../docs/phase-6-desktop/desktop.md#home-manager-の個別設定) と利用方法 |
 | --- | --- | --- |
-| [sudo -A](https://man7.org/linux/man-pages/man8/sudo.8.html) | `sudoAskpass` | `SUDO_ASKPASS` に `keyveil-sudo-askpass` |
-| GPG 入力 | `pinentry` | gpg-agent の `pinentry-program` に `keyveil-pinentry` |
-| Git OpenPGP 署名 | `gitSigning` | `gpg.openpgp.program` に `keyveil-gpg` |
-| Git SSH 署名 | `gitSigning` | `gpg.ssh.program` に `keyveil-ssh-keygen` |
-| Git HTTPS | `gitAskpass` | `GIT_ASKPASS` に `keyveil-git-askpass` |
-| SSH | `sshAskpass` | `SSH_ASKPASS` に `keyveil-ssh-askpass`、`SSH_ASKPASS_REQUIRE` に `prefer` |
+| AI Sudo | `sudo.ai.broker` | `sudoBroker` はシステム側で設定。導入確認のために管理操作は実行しない |
+| 通常の sudo | `sudo.broker` | `sudoAskpass` を有効にして `sudo -A` を使う |
+| GPG 署名・復号 | `gpg.broker` | `pinentry` で GnuPG を導入し、`keyveil-gpg` で専用の鍵を使う |
+| Git 署名 | `gpg.broker` または `ssh.broker` | `gitSigning` を有効にし、選択した方式に合わせて管理対象の OpenPGP 鍵または登録した SSH 鍵名を指定する |
+| Git HTTPS | `git.broker` | 個別には `keyveil::https://` を指定。[全 HTTPS URL を切り替える](../docs/phase-6-desktop/desktop.md#git-https-の認証先)場合だけ `gitAskpass` を使う |
+| SSH | `ssh.broker` | `sshAskpass` で [登録した別名と鍵名](../docs/phase-5-credentials/credentials.md#ssh-の応答先)用の `ssh` と `ssh-add` を設定する |
 
-環境変数は対象アプリの起動元に反映し、開き直して確認してください。Pinentry を変更した場合は `gpgconf --reload gpg-agent` で再読込してください。AI Sudo は一般の AskPass とは別に扱い、導入確認のために管理コマンドを実行しないでください。
+以前にデスクトップの `pinentry-program`、`SSH_ASKPASS`、`GIT_ASKPASS` に Keyveil のヘルパーを直接設定した場合は、切り替え前の値を復元してください。Pinentry を戻した場合は `gpgconf --reload gpg-agent` で再読込し、端末と対象アプリを開き直してください。
 
 利用者の立ち会いで、選んだ機能の通常操作と、入力画面での Esc による取消を確認してください。署名は一時リポジトリ、接続は利用者が指定した検証先を使ってください。キャッシュで入力が省略されたら未確認とし、無断で消去しないでください。元に戻す場合は先に認証先の設定を復元して再読込し、元の経路で確認してから Keyveil を停止してください。
 
@@ -56,7 +56,7 @@ YubiKey で OpenPGP 署名のたびにタッチを求める場合は、`ykman op
 待機通知は次の手順で有効にします。
 
 - OpenPGP は [yubikey-touch-detector](https://github.com/max-baz/yubikey-touch-detector#detecting-gpg-operations) のサービスまたはソケットが有効な環境で使えます。検出器は gpg-agent や ssh-agent の通信を仲介する場合があるため、無断で導入・起動しないでください。Keyveil の `config.toml` の `[touch]` に `openpgp_detector = true` を設定し、`keyveil config check` の後に `keyveil reload` を実行してください。両コマンドの成功だけでは検出器への接続を確認できません。次に利用者がカードで署名・復号するときに表示と終了を確認してください。待機は推定のため、タッチ不要の処理でも表示されることがあります。
-- SSH は上表の AskPass 設定を使います。OpenSSH が端末に直接案内する場合や、署名を担当する ssh-agent に設定が渡っていない場合は表示されません。
+- SSH は専用サービスの OpenSSH が通知した場合に表示します。実機でのタッチ検証は別途必要です。
 
 ### 一般の sudo の設定と確認
 
@@ -81,6 +81,6 @@ YubiKey で OpenPGP 署名のたびにタッチを求める場合は、`ykman op
 
 #### パスワード入力
 
-上表の `sudoAskpass` または `SUDO_ASKPASS` を設定し、利用者が sudo を使う端末で `keyveil integrations` の `sudo.askpass` が `configured` になることを確認してください。`unset` なら端末の起動元に設定が反映されているか確認し、必要に応じて再ログインしてください。
+上表の `sudoAskpass` または `SUDO_ASKPASS` を設定し、利用者が sudo を使う端末で `keyveil integrations` の `sudo.broker` が `socket`、`sudo.askpass` が `configured` になることを確認してください。`unset` なら端末の起動元に設定が反映されているか確認し、必要に応じて再ログインしてください。
 
 利用者が `sudo -A -v` を実行し、パスワードを求められたときに Keyveil で入力・取消を確認してください。通常の `sudo` は端末で入力を受け付けます。タッチだけで認証が完了した場合、パスワード入力は未確認です。

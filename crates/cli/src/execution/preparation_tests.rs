@@ -33,8 +33,11 @@ fn prepared_child_requires_commit_and_launch_is_sent_once() {
     assert_eq!(execution.launch(), Err(Reason::Unavailable));
     let mut state = OverlayState::new(Scene::Agent);
     let permit = state.launch_permit();
-    assert_eq!(execution.commit(0, &permit), Ok(true));
-    assert_eq!(execution.commit(0, &permit), Err(Reason::Unavailable));
+    assert_eq!(execution.commit(0, |_| Ok(permit.commit())), Ok(true));
+    assert_eq!(
+        execution.commit(0, |_| Ok(permit.commit())),
+        Err(Reason::Unavailable)
+    );
     assert!(!execution.launched());
     peer.write_all(b"S").unwrap();
     peer.write_all(&std::process::id().to_ne_bytes()).unwrap();
@@ -69,7 +72,7 @@ fn pending_preparation_can_be_held_and_its_completion_is_collected_once() {
     assert!(execution.poll_prepared().is_none());
     assert!(!execution.launched());
     assert!(!execution.ready(0));
-    assert_eq!(execution.prepare("request", 0), Err(Reason::Unavailable));
+    assert_eq!(execution.prepare("request", 0, 0), Err(Reason::Unavailable));
     execution.hold(0);
     release.send(()).unwrap();
     let limit = Instant::now() + std::time::Duration::from_secs(5);
@@ -86,7 +89,10 @@ fn pending_preparation_can_be_held_and_its_completion_is_collected_once() {
     assert!(execution.needs_presentation());
     let mut state = OverlayState::new(Scene::Agent);
     let permit = state.launch_permit();
-    assert_eq!(execution.commit(0, &permit), Err(Reason::Unavailable));
+    assert_eq!(
+        execution.commit(0, |_| Ok(permit.commit())),
+        Err(Reason::Unavailable)
+    );
     assert!(permit.commit());
     peer.write_all(b"H").unwrap();
     execution.suspend().unwrap();
@@ -139,7 +145,7 @@ fn invalidated_permit_holds_prepared_child_without_sending_launch() {
     let mut state = OverlayState::new(Scene::Agent);
     let permit = state.launch_permit();
     state.event(keyveil_overlay::Event::Close);
-    assert_eq!(execution.commit(0, &permit), Ok(false));
+    assert_eq!(execution.commit(0, |_| Ok(permit.commit())), Ok(false));
     assert_eq!(execution.launch(), Err(Reason::Unavailable));
     assert!(execution.needs_presentation());
     peer.write_all(b"H").unwrap();
@@ -183,7 +189,7 @@ fn deadline_and_withdrawal_before_commit_preserve_the_unused_permit() {
         }
         let mut state = OverlayState::new(Scene::Agent);
         let permit = state.launch_permit();
-        assert_eq!(execution.commit(0, &permit), Err(reason));
+        assert_eq!(execution.commit(0, |_| Ok(permit.commit())), Err(reason));
         assert!(permit.commit());
         assert_eq!(execution.launch(), Err(Reason::Unavailable));
         let report = execution.stop(reason);
@@ -201,7 +207,10 @@ fn split_launch_retains_the_child_after_a_lost_acknowledgement() {
     let mut execution = execution();
     execution.startup = Startup::Prepared(child);
     let mut state = OverlayState::new(Scene::Agent);
-    assert_eq!(execution.commit(0, &state.launch_permit()), Ok(true));
+    assert_eq!(
+        execution.commit(0, |_| Ok(state.launch_permit().commit())),
+        Ok(true)
+    );
     peer.shutdown(std::net::Shutdown::Write).unwrap();
     assert_eq!(execution.launch(), Err(Reason::SessionLost));
     assert!(execution.launched());
@@ -222,7 +231,10 @@ fn cancellation_after_commit_before_launch_abandons_the_unstarted_child() {
     execution.may_delegate = true;
     execution.startup = Startup::Prepared(child);
     let mut state = OverlayState::new(Scene::Agent);
-    assert_eq!(execution.commit(0, &state.launch_permit()), Ok(true));
+    assert_eq!(
+        execution.commit(0, |_| Ok(state.launch_permit().commit())),
+        Ok(true)
+    );
     let report = execution.stop(Reason::User);
     assert_eq!(report.result, Outcome::Cancelled);
     assert!(report.stopped);

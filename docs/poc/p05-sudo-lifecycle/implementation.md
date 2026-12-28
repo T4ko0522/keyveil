@@ -79,6 +79,28 @@ nix develop -c cargo test -j1 --manifest-path poc/Cargo.toml -p keyveil-agent-po
 nix develop -c cargo test -j1 --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test microvm sudo_requests_in_disposable_guest -- --ignored --nocapture
 ```
 
+### 専用 UID の表示と起動許可
+
+上の `sudo_requests_in_disposable_guest` で[表示サービス](../../../nix/sudo-broker.nix)を起動した。Sway は systemd のシステムサービスで起動し、ソケットを専用のランタイムディレクトリに置いた。keyveild が所有者専用であることを確認する利用者のランタイムディレクトリには ACL を追加していない。
+
+- CLI と MCP の各 3 種の終了パターンをキャッシュの有無で確認。キャッシュ有効時は CLI の各要求に 3 秒以上かかり、最初の認証後は同じセッションの PAM 呼び出しが増えなかった。起動前後の取消・切断と PAM 応答待ちの取消も通過した。
+- 仮想ポインターでコマンドを選択し、4 秒間、認証と対象が開始しないことを確認した。選択中の MCP 切断では起動せず、CLI の選択解除後は正常終了した。
+- 表示先がない場合と、同じログインユーザーの別プロセスが接続を受けた場合は、認証も対象の起動もなかった。Sway が属する logind セッションへのロック通知で、カウントダウン中は起動を拒否し、起動済みの子は停止した。解除後に新しい要求が成功した。実際のロック画面と秘密入力は試験対象外。
+
+### nh による構成の切り替え
+
+[専用の VM](../../../poc/agent/vm/nh.nix) に 2 世代の NixOS と配布版のプラグインを入れる。ゲストの Nix データベースと書き込み層は起動ごとに破棄する。ホストとは試験バイナリだけを読み取り専用で共有する。
+
+```sh
+nix develop --command cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test microvm nh_switch_in_disposable_guest -- --ignored --nocapture
+```
+
+表示先がない試行は `unavailable` で終了し、PAM の呼び出しと構成への変更はなかった。表示先を戻した試行では認証後に稼働中の構成が更新されたが、表示との接続が切れて結果不明になった。[認可移行 #101](https://github.com/T4ko0522/keyveil/issues/101) の表示監視で、隔離バスから無関係な通知を 512 件送ると状態取得が時間切れになることを確認した。購読を絞ると同じ試験で表示権が維持され、その後のロックで失効した。
+
+VM ではさらに、systemd による compositor の `MainPID` の再通知を受けて失効した。接続先のプロセスを `pidfd` で監視し、`MainPID` と `ActiveState` が照合済みの値に一致する通知を受けても、同じ接続とプロセスが生きている間は監視を継続する。値の変更と無効化では失効する。
+
+修正後は同じセッションを維持したまま `nh os switch` が終了コード 0 を返した。キャッシュを有効にした利用者設定でも、プラグインの履歴では無効で PAM の呼び出しは 1 回。`/run/current-system` と `/nix/var/nix/profiles/system` がどちらも切り替え先を指し、tree が外れ hello が入った。受理と終了の要求 ID が一致し、拒否した要求とは異なることも確認した。実機への適用、再起動後のブート、実際の秘密入力は対象外。
+
 ### 昇格後の UI 応答遅延
 
 [認証後の中断 #78](https://github.com/T4ko0522/keyveil/issues/78) の切り分けに、上記の隔離 VM と一時的な Rust 製の模擬プラグインを使用した。PAM 応答を 5.2 秒待ち、実 sudo から 1.8 秒で正常終了する処理を起動した。処理の開始を確認した直後、検証用コピーで UI の状態を返すコールバックを一度だけ 850 ms 遅らせた。

@@ -1,0 +1,273 @@
+//! Rune and its one-use authorization run as the same dedicated UID.
+use super::{
+    super::{Snapshot, TICK, status},
+    gate::Gate,
+    submission::Submission,
+    wire::{self, Reply, Request},
+};
+use crate::{
+    request::{PanelEvent, with_panel},
+    session,
+};
+use keyveil_daemon::{Launch, logind::DisplaySession};
+use keyveil_overlay::{Scene, ui};
+use rustix::{
+    net::sockopt::socket_peercred,
+    process::{getsid, getuid},
+};
+use std::{
+    env, io,
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::{net::UnixStream, process::CommandExt},
+    },
+    process::{Command, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+const DENIED: io::ErrorKind = io::ErrorKind::PermissionDenied;
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+// Re-exec with the connected Wayland FD. The second entry verifies the actual
+// socket before Rune consumes it. Only systemd supplies the arguments.
+pub(crate) fn start(uid: &str, unit: &str, path: &str) -> io::Result<()> {
+    let client = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    check_owner(&client, uid)?;
+    let display = UnixStream::connect(path)?;
+    Err(Command::new(env::current_exe()?)
+        .args(["sudo-display", uid, unit])
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .env("WAYLAND_SOCKET", "0")
+        .stdin(Stdio::from(OwnedFd::from(display)))
+        .stdout(Stdio::from(OwnedFd::from(client)))
+        .exec())
+}
+
+fn check_owner(client: &UnixStream, uid: &str) -> io::Result<u32> {
+    let user = uid.parse::<u32>().map_err(|_| DENIED)?;
+    if user == 0
+        || user == getuid().as_raw()
+        || session::broker_uid()? != getuid().as_raw()
+        || socket_peercred(client)?.uid.as_raw() != user
+    {
+        return Err(DENIED.into());
+    }
+    Ok(user)
+}
+
+pub(crate) fn serve(uid: &str, unit: &str) -> io::Result<()> {
+    let mut client = UnixStream::from(io::stdout().as_fd().try_clone_to_owned()?);
+    let user = check_owner(&client, uid)?;
+    let display = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let guard = DisplaySession::verify(&display, user, unit)?;
+    let peer = socket_peercred(&client)?;
+    let presenter = peer.pid.as_raw_nonzero().get();
+    let sid = getsid(Some(peer.pid))?.as_raw_nonzero().get();
+    client.set_read_timeout(Some(Duration::from_secs(2)))?;
+    client.set_write_timeout(Some(Duration::from_secs(1)))?;
+    let (launch, state) =
+        wire::read::<Submission>(&mut client)?.open(crate::now_ms(), presenter, sid)?;
+    let mut broker = Broker {
+        user,
+        origin: Instant::now(),
+        gate: Gate::new(launch.cache),
+        launch,
+        delivered: None,
+        finished: false,
+    };
+    with_panel(state, Default::default(), move |open, panels| {
+        open.send(()).map_err(|_| DENIED)?;
+        let PanelEvent::Ready { panel, close } =
+            panels.recv_timeout(TIMEOUT).map_err(|_| DENIED)?
+        else {
+            return Err(DENIED.into());
+        };
+        let result = broker.run(&mut client, &guard, panel);
+        broker.delivered.take();
+        close();
+        result
+    })?
+}
+
+struct Broker {
+    user: u32,
+    origin: Instant,
+    gate: Gate,
+    launch: Launch,
+    delivered: Option<UnixStream>,
+    finished: bool,
+}
+
+impl Broker {
+    fn elapsed(&self) -> u64 {
+        self.origin.elapsed().as_millis() as u64
+    }
+
+    fn run(
+        &mut self,
+        client: &mut UnixStream,
+        guard: &DisplaySession,
+        panel: ui::Panel,
+    ) -> io::Result<()> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let deadline = self.launch.deadline_ms;
+        let valid = || guard.active() && crate::now_ms() < deadline;
+        if !valid() {
+            return Err(DENIED.into());
+        }
+        wire::write(client, &Reply::Ready)?;
+        let mut last_inspection = Instant::now();
+        loop {
+            let mut watch = [PollFd::new(&*client, PollFlags::IN | PollFlags::RDHUP)];
+            poll(
+                &mut watch,
+                Some(&Timespec::try_from(TICK).map_err(|_| DENIED)?),
+            )?;
+            let events = watch[0].revents();
+            if !valid() {
+                return Err(DENIED.into());
+            }
+            if !(events - PollFlags::IN).is_empty() {
+                return Ok(());
+            }
+            // A silent or stalled submitter must not keep a dismissed UI's
+            // connection to the terminal alive.
+            if !self.finished && last_inspection.elapsed() >= TICK {
+                self.inspect(&panel, None)?;
+                last_inspection = Instant::now();
+            }
+            if events.is_empty() {
+                continue;
+            }
+            let request = wire::control(client)?;
+            let reply = match request {
+                Request::Inspect(update) => {
+                    last_inspection = Instant::now();
+                    self.inspect(&panel, update)?
+                }
+                Request::Present(g) if self.reviewing() => self.present(&panel, g)?,
+                Request::Commit {
+                    generation,
+                    terminal,
+                } if self.reviewing() => {
+                    if !valid() {
+                        return Err(DENIED.into());
+                    }
+                    let committed = self.gate.commit(generation, self.elapsed());
+                    if committed {
+                        self.launch.generation = generation;
+                        self.launch.terminal = terminal;
+                        self.delivered = Some(session::deliver(self.user, &self.launch)?);
+                    }
+                    Reply::Committed(committed)
+                }
+                Request::Focus => {
+                    ui::focus(&panel);
+                    Reply::Rendered
+                }
+                Request::Running if self.delivered.is_some() && !self.finished => {
+                    let (sent, rx) = mpsc::channel();
+                    panel.update(move |s, tx| {
+                        if !s.closed {
+                            s.scene = Scene::Running;
+                            s.collapsed = true;
+                            tx.after_presented(
+                                move |_: &mut keyveil_overlay::OverlayState, outcome, _| {
+                                    if outcome.is_presented() {
+                                        let _ = sent.send(());
+                                    }
+                                },
+                            );
+                        }
+                    });
+                    rx.recv_timeout(Duration::from_secs(1))
+                        .map_err(|_| DENIED)?;
+                    Reply::Rendered
+                }
+                Request::Finished(view) if self.delivered.is_some() && !self.finished => {
+                    self.finished = true;
+                    self.delivered.take();
+                    panel.update(move |s, _| {
+                        if !s.closed {
+                            view.display(s)
+                        }
+                    });
+                    Reply::Rendered
+                }
+                _ => return Err(DENIED.into()),
+            };
+            if !valid() {
+                return Err(DENIED.into());
+            }
+            wire::write(client, &reply)?;
+        }
+    }
+
+    fn reviewing(&self) -> bool {
+        self.delivered.is_none() && !self.finished
+    }
+
+    fn inspect(
+        &mut self,
+        panel: &ui::Panel,
+        update: Option<keyveil_daemon::Status>,
+    ) -> io::Result<Reply> {
+        let (tx, rx) = mpsc::channel();
+        panel.update_if(move |s, _| {
+            let changed = update.is_some();
+            if let Some(update) = update {
+                status::apply(s, Some(update));
+            }
+            let _ = tx.send(Snapshot::capture(s));
+            changed
+        });
+        let mut snapshot = rx.recv_timeout(TIMEOUT).map_err(|_| DENIED)?;
+        if snapshot.closed {
+            self.finished = true;
+            self.delivered.take();
+        }
+        let generation = snapshot.generation;
+        let remaining = self
+            .gate
+            .observe(generation, snapshot.visible, self.elapsed());
+        snapshot.ready = remaining == Some(0);
+        if let Some(seconds) = remaining
+            && self.launch.cache
+            && seconds > 0
+        {
+            panel.update_if(move |s, _| {
+                if !ui::command_visible(s)
+                    || s.presentation_generation() != generation
+                    || s.countdown == seconds
+                {
+                    return false;
+                }
+                s.countdown = seconds;
+                true
+            });
+        }
+        Ok(Reply::Snapshot(snapshot))
+    }
+
+    fn present(&mut self, panel: &ui::Panel, generation: u64) -> io::Result<Reply> {
+        let (sent, rx) = mpsc::channel();
+        panel.update(move |s, tx| {
+            let mut gate = s.presentation_gate();
+            tx.after_presented(move |s: &mut keyveil_overlay::OverlayState, outcome, _| {
+                let permit = (s.presentation_generation() == generation
+                    && gate.confirm_frame(s, outcome))
+                .then(|| s.launch_permit());
+                let _ = sent.send(permit);
+            });
+        });
+        let permit = rx.recv_timeout(TIMEOUT).map_err(|_| DENIED)?;
+        if let Some(permit) = permit {
+            self.gate.present(generation, permit, self.elapsed())?;
+            Ok(Reply::Presented(true))
+        } else {
+            Ok(Reply::Presented(false))
+        }
+    }
+}

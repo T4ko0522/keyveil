@@ -3,7 +3,8 @@ pub use crate::attempts::{Attempts, Counter, Pin, Target};
 use rune_edit::SecretString;
 use std::io::{self, BufRead, Read, Write};
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Prompt {
     pub description: String,
     pub label: String,

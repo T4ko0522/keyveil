@@ -42,8 +42,13 @@ type Render = fn(
     Option<Delivery>,
 ) -> Option<CredentialAnswer>;
 
+enum Feedback {
+    Acknowledge(String),
+    Age(Arc<UnixStream>),
+}
+
 struct Delivery {
-    source: String,
+    feedback: Feedback,
     answer: mpsc::Sender<CredentialAnswer>,
     sent: mpsc::Receiver<()>,
 }
@@ -61,28 +66,6 @@ impl Receipt {
         drop(self.sent);
         let _ = self.worker.join();
     }
-}
-
-pub struct SigningPanel {
-    cancel: mpsc::Sender<()>,
-    worker: thread::JoinHandle<()>,
-}
-
-impl SigningPanel {
-    pub fn cancel(self) {
-        let _ = self.cancel.send(());
-        self.wait();
-    }
-
-    pub fn wait(self) {
-        let _ = self.worker.join();
-    }
-}
-
-struct Signing {
-    reply: mpsc::Sender<SecretString>,
-    stream: Arc<UnixStream>,
-    canceled: mpsc::Receiver<()>,
 }
 
 pub struct RuneUi {
@@ -131,8 +114,17 @@ impl RuneUi {
 
     fn prompt(
         &self,
-        mut state: OverlayState,
+        state: OverlayState,
         source: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<CredentialAnswer> {
+        self.prompt_with_feedback(state, Feedback::Acknowledge(source.into()), cancelled)
+    }
+
+    fn prompt_with_feedback(
+        &self,
+        mut state: OverlayState,
+        feedback: Feedback,
         cancelled: impl Fn() -> bool,
     ) -> Option<CredentialAnswer> {
         let mut pending = self.lock_pending()?;
@@ -146,7 +138,7 @@ impl RuneUi {
         let (answer, replies) = mpsc::channel();
         let (sent, delivered) = mpsc::channel();
         let delivery = Delivery {
-            source: source.into(),
+            feedback,
             answer: answer.clone(),
             sent: delivered,
         };
@@ -304,15 +296,7 @@ impl RuneUi {
                     (self.render)(state, self.output.clone(), signals, None);
                 } else {
                     run_panel(state, self.output.clone(), move |handle, stopped| {
-                        wait_for_operation(
-                            handle,
-                            &signals,
-                            stopped,
-                            &stream,
-                            None,
-                            false,
-                            card.as_deref(),
-                        );
+                        wait_for_operation(handle, &signals, stopped, &stream, card.as_deref());
                         None
                     });
                 }
@@ -364,52 +348,6 @@ impl RuneUi {
             .collect::<Vec<_>>()
             .join("\n");
         state
-    }
-
-    pub fn signing_input(
-        &self,
-        prompt: Prompt,
-        stream: Arc<UnixStream>,
-    ) -> (Option<SecretString>, SigningPanel) {
-        prefetch_pinentry();
-        self.operation_input(prompt, stream, CredentialOperation::Gpg, std::io::stdout())
-    }
-
-    pub fn operation_input(
-        &self,
-        prompt: Prompt,
-        stream: Arc<UnixStream>,
-        operation: CredentialOperation,
-        response: impl std::os::fd::AsFd + Send + 'static,
-    ) -> (Option<SecretString>, SigningPanel) {
-        let source = match operation {
-            CredentialOperation::Gpg => "GnuPG",
-            CredentialOperation::Age => "age",
-            CredentialOperation::Ssh | CredentialOperation::SshSign => "SSH",
-        };
-        let mut state = self.prepare(Scene::Secret, source, prompt);
-        state.operation = Some(operation);
-        let socket = self.socket.clone();
-        let output = self.output.clone();
-        let (reply, rx) = mpsc::channel();
-        let (cancel, canceled) = mpsc::channel();
-        let worker = thread::spawn(move || {
-            lease::interact(&socket, Duration::from_secs(120), response, |signals| {
-                launch_panel(
-                    state,
-                    output,
-                    signals,
-                    Some(Signing {
-                        reply,
-                        stream,
-                        canceled,
-                    }),
-                    None,
-                );
-                None::<()>
-            });
-        });
-        (rx.recv().ok(), SigningPanel { cancel, worker })
     }
 
     fn show(&self, scene: Scene, source: &str, prompt: Prompt) -> Option<CredentialAnswer> {
@@ -473,29 +411,8 @@ fn launch(
     revoked: Arc<lease::LeaseSignals>,
     delivery: Option<Delivery>,
 ) -> Option<CredentialAnswer> {
-    launch_panel(state, output, revoked, None, delivery)
-}
-
-fn launch_panel(
-    state: OverlayState,
-    output: keyveil_core::Overlay,
-    revoked: Arc<lease::LeaseSignals>,
-    signing: Option<Signing>,
-    delivery: Option<Delivery>,
-) -> Option<CredentialAnswer> {
     run_panel(state, output, move |handle, stopped| {
-        let mut pending_touch = false;
         let answer = monitor(&revoked.revoked, stopped, |snapshot| {
-            if let Some(signing) = &signing {
-                match status(&signing.stream) {
-                    Status::Waiting => {}
-                    Status::Touch => pending_touch = true,
-                    Status::Stopped | Status::Completed => {
-                        let _ = snapshot.send(DialogStatus::Finished(None));
-                        return;
-                    }
-                }
-            }
             if revoked.take_focus() {
                 ui::focus(handle);
             }
@@ -512,54 +429,52 @@ fn launch_panel(
         {
             handle.release_keys();
             if revoked.continue_notification() && delivery.answer.send(answer).is_ok() {
-                let mut sent = false;
-                monitor(&revoked.revoked, stopped, |snapshot| {
-                    let mut acknowledge = None;
-                    if !sent {
-                        match delivery.sent.try_recv() {
-                            Ok(()) => {
-                                sent = true;
-                                acknowledge = Some(delivery.source.clone());
-                            }
-                            Err(mpsc::TryRecvError::Empty) => (),
-                            Err(mpsc::TryRecvError::Disconnected) => {
-                                let _ = snapshot.send(DialogStatus::Finished(None));
-                                return;
-                            }
-                        }
-                    }
-                    handle.update_if(move |state, _| {
-                        if let Some(source) = &acknowledge {
-                            state.acknowledge(source);
-                        }
-                        let _ = snapshot.send(completion(state, false));
-                        acknowledge.is_some()
-                    });
-                });
-            }
-            None
-        } else if let Some(signing) = signing {
-            handle.release_keys();
-            if let Some(CredentialAnswer::Secret(pin)) = answer
-                && revoked.continue_notification()
-                && signing.reply.send(pin).is_ok()
-            {
-                drop(signing.reply);
-                wait_for_operation(
-                    handle,
-                    &revoked,
-                    stopped,
-                    &signing.stream,
-                    Some(&signing.canceled),
-                    pending_touch,
-                    None,
-                );
+                wait_for_delivery(handle, &revoked, stopped, delivery);
             }
             None
         } else {
             answer
         }
     })
+}
+
+fn wait_for_delivery(
+    handle: &ui::Panel,
+    signals: &lease::LeaseSignals,
+    stopped: &mpsc::Receiver<()>,
+    delivery: Delivery,
+) {
+    let mut sent = false;
+    monitor(&signals.revoked, stopped, |snapshot| {
+        let mut acknowledge = None;
+        if !sent {
+            match delivery.sent.try_recv() {
+                Ok(()) => {
+                    sent = true;
+                    let Feedback::Acknowledge(source) = &delivery.feedback else {
+                        let _ = snapshot.send(DialogStatus::Finished(None));
+                        return;
+                    };
+                    acknowledge = Some(source.clone());
+                }
+                Err(mpsc::TryRecvError::Empty) => (),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    let _ = snapshot.send(DialogStatus::Finished(None));
+                    return;
+                }
+            }
+        }
+        handle.update_if(move |state, _| {
+            if let Some(source) = &acknowledge {
+                state.acknowledge(source);
+            }
+            let _ = snapshot.send(completion(state, false));
+            acknowledge.is_some()
+        });
+    });
+    if sent && let Feedback::Age(control) = delivery.feedback {
+        wait_for_operation(handle, signals, stopped, &control, None);
+    }
 }
 
 fn run_panel(
@@ -591,8 +506,6 @@ fn wait_for_operation(
     signals: &lease::LeaseSignals,
     stopped: &mpsc::Receiver<()>,
     stream: &UnixStream,
-    canceled: Option<&mpsc::Receiver<()>>,
-    mut pending_touch: bool,
     card: Option<&str>,
 ) {
     // A fast signature should still show Running without delaying the caller.
@@ -600,7 +513,7 @@ fn wait_for_operation(
     let mut completed = false;
     let mut card = card.map(str::to_owned);
     monitor(&signals.revoked, stopped, |snapshot| {
-        let mut touch = std::mem::take(&mut pending_touch);
+        let mut touch = false;
         if !completed {
             match status(stream) {
                 Status::Waiting => {}
@@ -611,10 +524,6 @@ fn wait_for_operation(
                     return;
                 }
             }
-        }
-        if canceled.is_some_and(|rx| rx.try_recv().is_ok()) {
-            let _ = snapshot.send(DialogStatus::Finished(None));
-            return;
         }
         let ready = completed && start.elapsed() >= Duration::from_millis(300);
         let source = if ready { card.take() } else { None };
@@ -657,6 +566,20 @@ impl RuneUi {
         cancelled: impl Fn() -> bool + Send,
     ) -> Option<SecretString> {
         self.agent_pin(source, askpass_prompt(prompt), cancelled)
+    }
+
+    /// Keep the same panel after PIN delivery until the plugin reports card completion.
+    pub fn age_pin(&self, prompt: Prompt, control: UnixStream) -> Option<SecretString> {
+        control.set_nonblocking(true).ok()?;
+        let control = Arc::new(control);
+        let mut state = self.prepare(Scene::Secret, "age", prompt);
+        state.operation = Some(CredentialOperation::Age);
+        match self.prompt_with_feedback(state, Feedback::Age(control.clone()), || {
+            lease::fd_disconnected(&control)
+        })? {
+            CredentialAnswer::Secret(value) => Some(value),
+            _ => None,
+        }
     }
 
     /// Use only the attempt status reported for this request.

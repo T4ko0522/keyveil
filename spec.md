@@ -22,9 +22,9 @@ Linux の Wayland ユーザーセッションを対象とし、初期検証は N
 | --- | --- | --- |
 | ターミナルの sudo、PAM を使うアプリ | [pam-u2f](https://developers.yubico.com/pam-u2f/Manuals/pam_u2f.8.html) の待機検出によるタッチ通知。既存の端末入力は維持 | 1 |
 | AI エージェントからの管理操作 | AI Sudo で実行元・影響・コマンドを表示。既定は毎回認証 | 1 |
-| Git ・ Lazygit の OpenPGP 署名、GPG の署名・復号、pass ・ gopass ・ SOPS の GPG 利用 | [GnuPG Pinentry](https://www.gnupg.org/documentation/manuals/gnupg/Agent-Options.html) で PIN ・パスフレーズ・確認に応答。タッチ通知は検出できる場合のみ | 2 |
-| SSH 接続・ ssh-add ・ Git の SSH 署名・エージェントの使用確認 | [SSH_ASKPASS](https://man.openbsd.org/ssh) に委譲された入力・確認。セキュリティキーのタッチは別途検出 | 2 |
-| Git HTTPS、一般の `sudo -A` のパスワード入力 | [GIT_ASKPASS](https://git-scm.com/book/en/v2/Git-Internals-Environment-Variables.html) と [SUDO_ASKPASS](https://www.man7.org/linux/man-pages/man8/sudoedit.8.html) を個別に有効化。AI Sudo とは分離 | 3 |
+| Git の OpenPGP 署名、GPG の署名・復号 | `keyveil-gpg` から[専用の gpg-agent と Pinentry](docs/phase-5-credentials/credentials.md#認証元との接続)を利用。タッチ通知は検出できる場合のみ | 2 |
+| SSH 接続・鍵登録・ Git の SSH 署名 | [専用の SSH サービス](docs/phase-5-credentials/credentials.md#ssh-の応答先)が登録済みの接続先と鍵を照合し、操作ごとに AskPass を受け付ける | 2 |
+| Git HTTPS、一般の `sudo -A` のパスワード入力 | [登録した HTTPS URL への転送](docs/phase-6-desktop/desktop.md#git-https-の認証先)と [sudo の入力パイプへの応答](docs/phase-6-desktop/desktop.md#sudo-の応答先)を個別に有効化 | 3 |
 | GUI の管理操作、サービス変更、パッケージ管理 | [Polkit 認証エージェント](https://freedesktop.org/software/polkit/docs/latest/polkit-agents.html) として認証対象の選択と認証会話を処理 | 3 |
 | ログイン後のディスク解除・サービス起動時の秘密情報要求 | [systemd Password Agent](https://systemd.io/PASSWORD_AGENTS/) に届く要求のみ。権限と応答経路を検証してから有効化 | 3 |
 | ブラウザの U2F | 検出可能な外部キーのタッチ通知。サイト確認、PIN、アカウント選択はブラウザに任せる | 1 で検証 |
@@ -67,9 +67,9 @@ Linux の Wayland ユーザーセッションを対象とし、初期検証は N
 | 黄橙色の警告 | AI Sudo の終了コードを取得できない、または停止を確認できないため結果不明 |
 | 完了マークなし | 入力や待機の取消、応答の送信失敗、完了通知のない切断、期限切れ、待機監視の中断 |
 
-青いチェックは Keyveil が担当した操作の完了を示す。認証やコマンド全体の成功は保証しない。入力・確認やカード操作の完了表示は約 1 秒で閉じる。通常の `ssh` で AskPass だけを使う場合、接続成功は検出できない。
+青いチェックは Keyveil が担当した操作の完了を示す。認証やコマンド全体の成功は保証しない。入力・確認やカード操作の完了表示は約 1 秒で閉じる。SSH の接続成功は管理対象のログインで認証後の通知を確認した場合に限る。
 
-タッチ待ちには指紋アイコンを使う。入力もタッチ案内も不要なカード操作では、青いチェックだけを新たに表示しない。[署名のタッチ待機](docs/phase-5-credentials/credentials.md#署名のタッチ待機と完了)は同じ画面で署名結果を待つ。
+タッチ待ちには指紋アイコンを使う。入力もタッチ案内も不要なカード操作では、青いチェックだけを新たに表示しない。[署名のタッチ待機](docs/phase-5-credentials/credentials.md#署名のタッチ待機)は同じ画面で署名結果を待つ。
 
 ### 入力と折りたたみ
 
@@ -191,7 +191,7 @@ CLI がハーネス（エージェントの実行環境）、AI プロバイダ�
 
 ### 起動・取消・完了
 
-1. 展開した実行内容と表示権が同じ要求に属することを確認する。表示アニメーション後の内容に対する Rune の [after_presented](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune-host/src/overlay/after_presented.rs) で `Presented(Some(timestamp))` を受けてから起動手続きに進む。時刻なし、破棄、タイムアウト、表示権喪失では起動しない。
+1. [専用 UID の表示サービス](docs/phase-8-security/security.md#起動照合)が対象の Wayland 接続を照合し、実行内容と表示権を同じ要求に結び付ける。表示アニメーション後の内容に対する Rune の [after_presented](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune-host/src/overlay/after_presented.rs) で `Presented(Some(timestamp))` を受けてから起動手続きに進む。時刻なし、破棄、タイムアウト、表示権喪失では起動しない。
 2. 以下のユーザー設定に従い、追加の承認クリックなしで sudo を起動する。一般ユーザー権限で動作し、権限判定は sudo と PAM に委ねる。タッチ専用構成ではパスワードへの自動切り替えを許さない。
 3. 起動と取消を要求ごとに直列化する。取消が先なら起動しない。起動後は対象の停止を要求し、停止確認まで取消完了と表示しない。実行済みの変更は元に戻せない。停止を確認できない場合は結果不明とする。
 4. コマンドの標準出力と終了コードを呼び出し元へ返し、UI のログを混ぜない。「実行中」の表示だけでは対象コマンドの起動を、終了コードだけでは認証結果を断定しない。短時間で実行開始を観測できなかった場合も、停止を確認できれば sudo の終了コードで成否を判定する。
@@ -252,6 +252,7 @@ Unix ソケット、CLI、セッション D-Bus で現在の状態を参照・�
 ## 信頼境界
 
 - [Phase 8](docs/phase-8-security/security.md) では秘密入力を受けるプロセスのコアダンプを抑止し、送信・取消・失効時に入力の複製も消去する。保護対象と制約を経路ごとに明記する。
+- [ADR 0004](docs/adr/0004-broker-trust-boundary.md) に従い、AI Sudo と管理対象の認証経路はシステムサービスに分離する。正規の表示元と応答先を確認できなければ拒否し、未管理の経路に切り替えない。
 - AI Sudo は表示した実行ファイルの参照先、引数列、作業場所を同じ要求の起動前に照合する。変更を検出した場合や照合できない場合は起動しない。起動は要求ごとに最大 1 回とし、保留・取消・失効を含む状態遷移を検証する。
 - 認証元が指定した応答経路だけで秘密を返す。PIN、パスワード、トークンを共通 IPC、引数、環境変数、ファイル、ログ、クリップボードへ複製しない。AI Sudo の引数や影響説明に秘密を含めない。
 - 共通 IPC には Unix ドメインソケットを使う。ソケットはユーザー専用のランタイムディレクトリに置き、接続元の資格情報を確認する。同一 UID だけではアプリの本人性を保証できない。任意の通知クライアントに入力フォームの生成やコマンド実行を許さない。

@@ -1,22 +1,23 @@
 //! Local execution and Rune adapters. The request coordinator owns all decisions
 //! about when to bind, commit, interrupt, present the result and end the lease.
 use super::{snapshot, status};
+pub(crate) mod broker;
 #[cfg(test)]
 mod tests;
 use crate::{
     execution::{Execution, Report},
     request::{
         Commit, Effect, Event, Phase, RequestCoordinator, ResultView, Review, Route, Runtime,
-        UiEffect, UiEvent, with_panel,
+        UiEffect, UiEvent, drive,
     },
 };
 use keyveil_core::Outcome;
 use keyveil_daemon::{
     Client, Kind,
-    lease::{LeaseSession, Spec},
+    lease::{Approver, LeaseSession, Spec},
 };
 use keyveil_history::Reason;
-use keyveil_overlay::{LaunchPermit, OverlayState, PresentationGate, Scene, ui};
+use keyveil_overlay::{OverlayState, Scene, ui};
 use std::{
     sync::mpsc,
     thread,
@@ -29,7 +30,7 @@ const TICK: Duration = Duration::from_millis(35);
 pub(crate) fn show(
     id: String,
     state: OverlayState,
-    output: keyveil_core::Overlay,
+    identity: keyveil_agent::Identity,
     execution: Execution,
 ) -> Report {
     if execution.withdrawn() {
@@ -53,15 +54,27 @@ pub(crate) fn show(
     else {
         return Report::interrupted(Reason::Unavailable, true);
     };
-    with_panel(state, output, move |open, panels| {
-        let owner = Runtime::new(
-            RequestCoordinator::new(Route::Local, deadline),
-            lease,
-            open,
-            panels,
-        );
-        Local::new(id, deadline_ms, execution, &socket).run(owner)
-    })
+    let (invocation, cache) = execution.request();
+    let request_id = id.clone();
+    drive(
+        move |open, panels| {
+            let approver = lease.approver();
+            let owner = Runtime::new(
+                RequestCoordinator::new(Route::Local, deadline),
+                lease,
+                open,
+                panels,
+            );
+            Local::new(id, deadline_ms, execution, &socket, approver).run(owner)
+        },
+        move |events| {
+            if let Ok(request) =
+                broker::Submission::new(request_id, deadline_ms, cache, invocation, identity, state)
+            {
+                let _ = broker::open(request, events);
+            }
+        },
+    )
     .unwrap_or_else(|_| Report::interrupted(Reason::Unavailable, false))
 }
 
@@ -92,14 +105,14 @@ impl ResultView {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Snapshot {
     closed: bool,
     finished: bool,
     held: bool,
     generation: u64,
-    permit: LaunchPermit,
     visible: bool,
-    gate: PresentationGate,
+    ready: bool,
 }
 
 impl Snapshot {
@@ -109,9 +122,8 @@ impl Snapshot {
             finished: ui::finished(state),
             held: state.held(),
             generation: state.presentation_generation(),
-            permit: state.launch_permit(),
             visible: ui::command_visible(state),
-            gate: state.presentation_gate(),
+            ready: false,
         }
     }
 }
@@ -123,6 +135,7 @@ struct FrameRequest {
 }
 
 struct Local<'a> {
+    approver: Approver,
     socket: &'a std::path::Path,
     grant: Option<std::path::PathBuf>,
     id: String,
@@ -130,10 +143,8 @@ struct Local<'a> {
     execution: Execution,
     origin: Instant,
     frames: mpsc::Receiver<UiEvent>,
-    permit: Option<(u64, LaunchPermit)>,
     feedback: mpsc::Sender<UiEvent>,
     frame: Option<FrameRequest>,
-    countdown: Option<Option<u8>>,
 }
 
 impl<'a> Local<'a> {
@@ -142,20 +153,20 @@ impl<'a> Local<'a> {
         deadline_ms: u64,
         execution: Execution,
         socket: &'a std::path::Path,
+        approver: Approver,
     ) -> Self {
         let (feedback, frames) = mpsc::channel();
         Self {
+            approver,
             socket,
             grant: None,
             id,
             deadline_ms,
             execution,
             origin: Instant::now(),
-            permit: None,
             feedback,
             frames,
             frame: None,
-            countdown: None,
         }
     }
 
@@ -209,7 +220,6 @@ impl<'a> Local<'a> {
             return;
         }
         let generation = snapshot.generation;
-        self.permit = Some((generation, snapshot.permit));
         self.feed(
             owner,
             Event::Ui(UiEvent::Visibility {
@@ -229,21 +239,16 @@ impl<'a> Local<'a> {
                     && let Some(panel) = owner.panel()
                 {
                     frame.requested = true;
-                    panel.present(generation, snapshot.gate, self.feedback.clone());
+                    panel.present(generation, self.feedback.clone());
                 }
             }
             Phase::Reviewing(Review::AwaitingLocalReady(g))
-                if g == generation && snapshot.visible =>
+                if g == generation
+                    && snapshot.visible
+                    && snapshot.ready
+                    && self.execution.ready(self.elapsed()) =>
             {
-                if self.execution.ready(self.elapsed()) {
-                    self.feed(owner, Event::LocalReady(g));
-                } else {
-                    let seconds = self.execution.countdown();
-                    if self.countdown != Some(seconds) {
-                        self.countdown = Some(seconds);
-                        self.feed(owner, Event::Countdown(g, seconds));
-                    }
-                }
+                self.feed(owner, Event::LocalReady(g));
             }
             _ => (),
         }
@@ -289,39 +294,46 @@ impl<'a> Local<'a> {
                     Some(Event::Bound(result))
                 }
             }
-            Effect::ArmLocal { received_at, .. } => {
+            Effect::ArmLocal {
+                received_at,
+                generation,
+            } => {
                 self.frame = None;
-                self.countdown = None;
                 self.execution
                     .presented(received_at, self.origin)
+                    .and_then(|()| self.execution.record_frame(&self.approver, generation))
                     .err()
                     .map(Event::ExecutionFailed)
             }
             Effect::PauseLocal => {
                 self.execution.hold(self.elapsed());
-                self.permit = None;
-                None
+                (!self.approver.frame(None)).then_some(Event::ExecutionFailed(Reason::LeaseLost))
             }
             Effect::PrepareLocal(a) => self
                 .execution
-                .prepare(&self.id, self.elapsed())
+                .prepare(&self.id, self.elapsed(), a.generation)
                 .err()
                 .map(|reason| Event::Prepared(a, Err(reason))),
             Effect::SuspendLocal(a) => Some(Event::Suspended(a, self.execution.suspend())),
             Effect::TryCommit(a) => {
-                let decision = match self.permit.take() {
-                    Some((generation, permit)) if generation == a.generation => {
-                        match self.execution.commit(self.elapsed(), &permit) {
-                            Ok(true) => Commit::Won,
-                            Ok(false) => Commit::Invalidated,
-                            Err(reason) => Commit::Refused(reason),
-                        }
-                    }
-                    _ => Commit::Invalidated,
+                let decision = match panel {
+                    Some(panel) => match self.execution.commit(self.elapsed(), |child| {
+                        panel.commit(a.generation, child.service_pid()?)
+                    }) {
+                        Ok(true) => Commit::Won,
+                        Ok(false) => Commit::Invalidated,
+                        Err(reason) => Commit::Refused(reason),
+                    },
+                    None => Commit::Refused(Reason::UiDisconnected),
                 };
                 Some(Event::CommitDecided(a, decision))
             }
-            Effect::StartCommitted(_) => self.execution.launch().err().map(Event::ExecutionFailed),
+            Effect::StartCommitted(a) => self
+                .execution
+                .approve(&self.approver, &self.id, a.generation)
+                .and_then(|()| self.execution.launch())
+                .err()
+                .map(Event::ExecutionFailed),
             Effect::Interrupt(reason) => {
                 let report = self.execution.stop(reason);
                 Some(self.settled(report))
@@ -361,82 +373,7 @@ trait LocalPanel {
         reply: mpsc::Sender<Snapshot>,
         update: Option<Option<keyveil_daemon::Status>>,
     );
-    fn present(&self, generation: u64, gate: PresentationGate, reply: mpsc::Sender<UiEvent>);
+    fn present(&self, generation: u64, reply: mpsc::Sender<UiEvent>);
+    fn commit(&self, generation: u64, terminal: i32) -> std::io::Result<bool>;
     fn render(&self, effect: UiEffect, reply: mpsc::Sender<UiEvent>);
-}
-
-impl LocalPanel for ui::Panel {
-    fn snapshot(
-        &self,
-        reply: mpsc::Sender<Snapshot>,
-        update: Option<Option<keyveil_daemon::Status>>,
-    ) {
-        self.update_if(move |s, _| {
-            let changed = update.is_some();
-            if let Some(update) = update {
-                status::apply(s, update);
-            }
-            let _ = reply.send(Snapshot::capture(s));
-            changed
-        });
-    }
-
-    fn present(&self, generation: u64, mut gate: PresentationGate, reply: mpsc::Sender<UiEvent>) {
-        self.after_presented(move |s, outcome, _| {
-            if s.presentation_generation() == generation {
-                let event = if gate.confirm_frame(s, outcome) {
-                    UiEvent::Presented {
-                        generation,
-                        received_at: Instant::now(),
-                    }
-                } else {
-                    UiEvent::FrameRejected(generation)
-                };
-                let _ = reply.send(event);
-            }
-        });
-    }
-
-    fn render(&self, effect: UiEffect, reply: mpsc::Sender<UiEvent>) {
-        match effect {
-            UiEffect::Focus => ui::focus(self),
-            UiEffect::ShowRunning => {
-                self.update(move |s, tx| {
-                    if !s.closed {
-                        s.scene = Scene::Running;
-                        s.collapsed = true;
-                        tx.after_presented(move |_: &mut OverlayState, outcome, _| {
-                            if outcome.is_presented() {
-                                let _ = reply.send(UiEvent::RunningPresented(Instant::now()));
-                            }
-                        });
-                    }
-                });
-            }
-            UiEffect::ShowCountdown(generation, seconds) => self.update_if(move |s, _| {
-                if s.closed || s.held() || s.presentation_generation() != generation {
-                    return false;
-                }
-                let scene = if seconds.is_some() {
-                    Scene::Countdown
-                } else {
-                    Scene::Agent
-                };
-                let changed = s.scene != scene || seconds.is_some_and(|n| s.countdown != n);
-                s.scene = scene;
-                if let Some(n) = seconds {
-                    s.countdown = n;
-                }
-                changed
-            }),
-            UiEffect::ShowResult(view) => self.update(move |s, _| {
-                if !s.closed {
-                    view.display(s);
-                }
-            }),
-            UiEffect::Open | UiEffect::Close | UiEffect::RequestFrame(_) => {
-                unreachable!("handled by the owner")
-            }
-        }
-    }
 }

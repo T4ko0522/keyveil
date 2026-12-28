@@ -11,6 +11,7 @@ let
   shell = project.devShells.${system}.default;
   testSecrets = credentialDir != null && !testSudoOnly && !testApproval && !testProduct;
   testSSH = !testSecrets && !testSudoOnly;
+  testBroker = !testSecrets && !testApproval && !testProduct;
   sshService = if testApproval || testProduct then "sshd.service" else "keyveil-ssh-observe.service";
   # Copy only the selected executables, never the checkout or a home directory.
   binary =
@@ -80,12 +81,23 @@ let
           probe = "${programs}/bin/keyveil-vm-probe";
         in
         {
+          imports = lib.optionals testBroker [
+            ./compositor.nix
+            (import ../../../nix/sudo-broker.nix {
+              inherit lib;
+              package = programs;
+              user = "fixture";
+              uid = 1100;
+              compositorUnit = "keyveil-compositor.service";
+              waylandSocket = "/run/keyveil-compositor/selected";
+            })
+          ];
           networking.hostName = "keyveil-test";
           environment.etc."keyveil-microvm-test".text = "keyveil-test-v1\n";
           environment.systemPackages = [
             programs
-            pkgs.sway-unwrapped
           ]
+          ++ lib.optionals (!testBroker) [ pkgs.sway-unwrapped ]
           ++ (
             if testSecrets || testApproval || testProduct then
               [
@@ -175,6 +187,12 @@ let
               LimitCORE = 0;
             };
           };
+          systemd.services."keyveil-sudo@" = lib.mkIf testBroker {
+            environment = {
+              inherit (shell) KEYVEIL_FONT KEYVEIL_CODE_FONT LD_LIBRARY_PATH;
+              VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json";
+            };
+          };
           systemd.services.keyveil-local = {
             path = lib.optional testSecrets pkgs.libxkbcommon;
             wantedBy = [ "multi-user.target" ];
@@ -184,11 +202,13 @@ let
               "systemd-logind.service"
               "polkit.service"
             ]
-            ++ lib.optional testSSH sshService;
+            ++ lib.optional testSSH sshService
+            ++ lib.optional testBroker "keyveil-compositor.service";
             requires = [
               "systemd-logind.service"
               "polkit.service"
-            ];
+            ]
+            ++ lib.optional testBroker "keyveil-compositor.service";
             environment = {
               inherit (shell) KEYVEIL_FONT KEYVEIL_CODE_FONT;
               LD_LIBRARY_PATH =

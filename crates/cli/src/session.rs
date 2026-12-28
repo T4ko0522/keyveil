@@ -1,10 +1,12 @@
 //! A user service owns the controlling terminal. Only sudo owns authentication timestamps.
+mod approval;
 mod binding;
 #[cfg(test)]
 pub(crate) mod boundary;
 mod grant;
 use crate::{streams, terminal};
-pub(crate) use binding::Binding;
+pub(crate) use approval::{broker_uid, deliver};
+pub(crate) use binding::{Binding, PinFacts};
 use keyveil_agent::Invocation;
 use rustix::{net::sockopt::socket_peercred, process::getuid};
 use std::{
@@ -131,6 +133,7 @@ pub fn connect(
     id: &str,
     dir: &Path,
     binding: &Binding,
+    generation: u64,
 ) -> io::Result<(UnixStream, String, PathBuf)> {
     let grant = permit(dir, id)?;
     let executable = env::current_exe()?;
@@ -191,6 +194,7 @@ pub fn connect(
     socket.set_read_timeout(Some(Duration::from_secs(2)))?;
     socket.write_all(&binding.deadline.to_be_bytes())?;
     socket.write_all(&binding.digest)?;
+    socket.write_all(&generation.to_be_bytes())?;
     streams::send(&socket)?;
     expect(&mut socket, b'R')?;
     Ok((socket, unit, pids))
@@ -286,7 +290,19 @@ fn sudo_command(inv: &Invocation, cache: bool) -> Command {
 // yield a command, and its grant must stay live until the child exits.
 enum Authorization {
     Held(grant::Grant),
-    Launch(Command, grant::Grant),
+    Launch(Box<Command>, grant::Grant, fs::File),
+}
+
+fn spawn_in_directory(
+    command: &mut Command,
+    directory: &fs::File,
+) -> io::Result<std::process::Child> {
+    use std::os::fd::AsRawFd;
+    // chdir runs in the child before exec closes the descriptor. Never
+    // re-resolve the caller's potentially movable directory by name.
+    command
+        .current_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))
+        .spawn()
 }
 
 fn authorize_launch(
@@ -296,6 +312,7 @@ fn authorize_launch(
     daemon: i32,
     mut read_cmdline: impl FnMut(i32) -> io::Result<String>,
     now: impl Fn() -> u64,
+    claim: impl FnOnce(keyveil_daemon::Launch) -> io::Result<()>,
 ) -> io::Result<Authorization> {
     let pid = peer_pid(socket)?;
     socket.set_read_timeout(Some(Duration::from_secs(1)))?;
@@ -308,6 +325,8 @@ fn authorize_launch(
     let mut digest = [0; 32];
     socket.read_exact(&mut deadline)?;
     socket.read_exact(&mut digest)?;
+    let mut generation = [0; 8];
+    socket.read_exact(&mut generation)?;
     let deadline = u64::from_be_bytes(deadline);
     let (out, err) = streams::receive(socket)?;
     let mut recover = || {
@@ -344,12 +363,52 @@ fn authorize_launch(
         return Ok(Authorization::Held(grant));
     }
     grant.claim()?;
+    claim(keyveil_daemon::Launch {
+        id: id.into(),
+        digest: binding.digest,
+        deadline_ms: deadline,
+        cache,
+        generation: u64::from_be_bytes(generation),
+        terminal: std::process::id() as i32,
+        presenter: pid,
+        sid: sid(pid)?,
+    })?;
     binding.verify_peer(pid)?;
     binding.matches(&recover()?, id, cache, deadline)?;
-    if now() >= deadline || !grant.active(socket) {
+    Binding::verify_target(&inv)?;
+    if now() >= deadline
+        || peer_pid(socket)? != pid
+        || daemon_pid(dir)? != daemon
+        || !grant.active(socket)
+    {
         return Err(DENIED.into());
     }
-    Ok(Authorization::Launch(command, grant))
+    Ok(Authorization::Launch(
+        Box::new(command),
+        grant,
+        binding.into_directory(),
+    ))
+}
+
+// The service consumes a decision made on the presentation connection.
+// A matching marker on disk is insufficient, even when the peer owns it.
+fn claim_approval(dir: &Path, daemon: i32, launch: keyveil_daemon::Launch) -> io::Result<()> {
+    let mut client = keyveil_daemon::Client::connect(&dir.join("daemon.sock"))?;
+    if client.peer_pid()? != daemon {
+        return Err(DENIED.into());
+    }
+    let exe = fs::read_link(format!("/proc/{daemon}/exe"))?;
+    if keyveil_core::host::executable_name(&exe) != Some("keyveild") {
+        return Err(DENIED.into());
+    }
+    keyveil_core::executable::pin(&exe)?;
+    let expected = keyveil_daemon::Event::Granted {
+        id: launch.id.clone(),
+    };
+    if client.send(&keyveil_daemon::Command::ClaimSudo(launch))? != expected {
+        return Err(DENIED.into());
+    }
+    Ok(())
 }
 
 enum SessionResult {
@@ -364,6 +423,13 @@ fn execute(
     daemon: i32,
     pids: &Path,
 ) -> io::Result<SessionResult> {
+    let display_uid = broker_uid()?;
+    if display_uid == getuid().as_raw() {
+        return Err(DENIED.into());
+    }
+    // Bind before the client can observe R and nominate this terminal PID.
+    let listener = approval::Listener::bind()?;
+    let mut display = None;
     let authorization = authorize_launch(
         &mut socket,
         dir,
@@ -371,14 +437,32 @@ fn execute(
         daemon,
         |pid| fs::read_to_string(format!("/proc/{pid}/cmdline")),
         crate::now_ms,
+        |launch| {
+            let connection = listener.receive(display_uid, &launch)?;
+            let deadline = launch.deadline_ms;
+            claim_approval(dir, daemon, launch)?;
+            display = Some((connection, deadline));
+            Ok(())
+        },
     )?;
-    let (mut command, grant) = match authorization {
+    let (mut command, grant, directory) = match authorization {
         Authorization::Held(grant) => return Ok(SessionResult::Held(grant)),
-        Authorization::Launch(command, grant) => (command, grant),
+        Authorization::Launch(command, grant, directory) => (command, grant, directory),
     };
+    let (mut display, deadline) = display.ok_or(DENIED)?;
+    if crate::now_ms() >= deadline || !approval::active(&mut display) {
+        return Err(DENIED.into());
+    }
     let start = Instant::now();
-    let mut child = command.spawn()?;
-    let status = wait_for_sudo(&mut socket, &grant, &mut child, start)?;
+    let mut child = spawn_in_directory(&mut command, &directory)?;
+    let status = wait_for_sudo(
+        &mut socket,
+        &grant,
+        &mut child,
+        start,
+        &mut display,
+        deadline,
+    )?;
     let me = std::process::id().to_string();
     if fs::read_to_string(pids)?.trim() != me {
         return Err(DENIED.into());
@@ -392,6 +476,8 @@ fn wait_for_sudo(
     grant: &grant::Grant,
     child: &mut std::process::Child,
     start: Instant,
+    display: &mut UnixStream,
+    deadline: u64,
 ) -> io::Result<std::process::ExitStatus> {
     // Ask our unreaped child to stop immediately. Service teardown can lag
     // behind revocation and still has to clean up the full cgroup.
@@ -404,7 +490,11 @@ fn wait_for_sudo(
         .and_then(|()| socket.write_all(&child.id().to_ne_bytes()))
         .inspect_err(|_| stop())?;
     loop {
-        if !grant.active(socket) || start.elapsed() >= LIMIT {
+        if !grant.active(socket)
+            || !approval::active(display)
+            || crate::now_ms() >= deadline
+            || start.elapsed() >= LIMIT
+        {
             stop();
             return Err(DENIED.into());
         }
@@ -465,6 +555,35 @@ fn accept_requests(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn child_enters_the_reviewed_directory_even_if_its_name_changes() {
+        const CHECK: &str = "KEYVEIL_TEST_EXPECTED_DIRECTORY";
+        if let Some(expected) = env::var_os(CHECK) {
+            assert_eq!(env::current_dir().unwrap(), PathBuf::from(expected));
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("cwd");
+        let moved = dir.path().join("reviewed");
+        fs::create_dir(&cwd).unwrap();
+        let inv =
+            parse_invocation("keyveil\0sudo\0--impact\0test\0--\0/bin/sh\0", cwd.clone()).unwrap();
+        let binding = Binding::capture(&inv, "test", false, 100).unwrap();
+        let mut command = Command::new(env::current_exe().unwrap());
+        command.current_dir(&cwd).env(CHECK, &moved).args([
+            "--exact",
+            "session::tests::child_enters_the_reviewed_directory_even_if_its_name_changes",
+        ]);
+        fs::rename(&cwd, &moved).unwrap();
+        fs::create_dir(&cwd).unwrap();
+        assert!(
+            spawn_in_directory(&mut command, &binding.into_directory())
+                .unwrap()
+                .wait()
+                .unwrap()
+                .success()
+        );
+    }
     #[test]
     fn session_lookup_rejects_negative_process_ids() {
         assert!(sid(-1).is_err());

@@ -34,6 +34,12 @@ let
   };
 in
 {
+  imports = [
+    (lib.mkRemovedOptionModule [ "services" "keyveil" "systemdPasswordAgent" ] ''
+      The user-scoped password agent was removed because requests cannot authenticate their issuer.
+      Remove this option from your configuration.
+    '')
+  ];
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil";
     settings = lib.mkOption {
@@ -45,16 +51,15 @@ in
       '';
     };
     gitSigning = lib.mkEnableOption "Keyveil for Git signing";
-    pinentry = lib.mkEnableOption "Keyveil Pinentry for GnuPG";
-    sshAskpass = lib.mkEnableOption "Keyveil AskPass for SSH";
+    pinentry = lib.mkEnableOption "GnuPG clients for Keyveil managed Pinentry";
+    sshAskpass = lib.mkEnableOption "managed SSH and ssh-add aliases (requires the system credential broker)";
     claudePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Claude Code";
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
-    gitAskpass = lib.mkEnableOption "Keyveil AskPass for Git HTTPS";
+    gitAskpass = lib.mkEnableOption "managed Git HTTPS for registered repositories (requires the system credential broker)";
     sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
     sudoAlias = lib.mkEnableOption "a local interactive Wayland sudo -A alias with Keyveil sudoAskpass";
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
     gnomeKeyring = lib.mkEnableOption "Keyveil GNOME Keyring system prompter (GCR 4)";
-    systemdPasswordAgent = lib.mkEnableOption "Keyveil systemd user password agent";
     systemdPasswordAgentSystemWide = lib.mkEnableOption "Keyveil for system-wide systemd password requests";
     plugins.ssh = {
       enable = lib.mkEnableOption "Keyveil wrapper for the ssh command";
@@ -93,6 +98,7 @@ in
     xdg.dataFile."keyveil/skills/keyveil-sudo/SKILL.md" = lib.mkIf cfg.installSkill {
       source = "${cfg.package}/share/keyveil/skills/keyveil-sudo/SKILL.md";
     };
+    warnings = lib.optional cfg.pinentry "Keyveil Pinentry requires the system credential broker. Use keyveil-gpg for signing and decryption. The desktop gpg-agent is unchanged.";
     assertions = [
       {
         assertion = !cfg.claudePreToolUse || config.programs.claude-code.enable;
@@ -145,30 +151,25 @@ in
         Install.WantedBy = [ "graphical-session.target" ];
       };
       keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");
-      keyveil-systemd-agent = lib.mkIf cfg.systemdPasswordAgent (agent "systemd" " --user");
       keyveil-systemd-agent-system = lib.mkIf cfg.systemdPasswordAgentSystemWide (
         agent "systemd" " --system"
       );
     };
-    programs.git = lib.mkIf cfg.gitSigning {
+    programs.git = lib.mkIf (cfg.gitSigning || cfg.gitAskpass) {
       enable = true;
-      includes = lib.mkAfter [
-        {
+      includes = lib.mkAfter (
+        lib.optional cfg.gitAskpass {
+          contents.url."keyveil::https://".insteadOf = "https://";
+        }
+        ++ lib.optional cfg.gitSigning {
           contents.gpg = {
             openpgp.program = lib.getExe' cfg.package "keyveil-gpg";
             ssh.program = lib.getExe' cfg.package "keyveil-ssh-keygen";
           };
         }
-      ];
+      );
     };
     programs.gpg.enable = lib.mkIf (cfg.gitSigning || cfg.pinentry) true;
-    services.gpg-agent = lib.mkIf cfg.pinentry {
-      enable = true;
-      pinentry = {
-        package = lib.mkForce cfg.package;
-        program = "keyveil-pinentry";
-      };
-    };
     programs.bash.initExtra = sudoAliasInit;
     programs.zsh.initContent = sudoAliasInit;
     programs.fish.interactiveShellInit = lib.mkIf enableSudoAlias (
@@ -182,10 +183,15 @@ in
         end
       ''
     );
+    home.shellAliases = lib.mkIf cfg.sshAskpass (
+      {
+        ssh-add = lib.mkDefault (lib.getExe' cfg.package "keyveil-ssh-add");
+      }
+      // lib.optionalAttrs (!cfg.plugins.ssh.enable) {
+        ssh = lib.mkDefault (lib.getExe' cfg.package "keyveil-ssh");
+      }
+    );
     home.sessionVariables = {
-      SSH_ASKPASS = lib.mkIf cfg.sshAskpass (lib.getExe' cfg.package "keyveil-ssh-askpass");
-      SSH_ASKPASS_REQUIRE = lib.mkIf cfg.sshAskpass "prefer";
-      GIT_ASKPASS = lib.mkIf cfg.gitAskpass (lib.getExe' cfg.package "keyveil-git-askpass");
       SUDO_ASKPASS = lib.mkIf cfg.sudoAskpass sudoAskpass;
     };
     xdg.configFile = {

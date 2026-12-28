@@ -24,6 +24,36 @@ let
         {
           system.stateVersion = "26.05";
           services.keyveil.enable = true;
+          users.users.fixture = {
+            isNormalUser = true;
+            uid = 1100;
+          };
+          services.keyveil.sudoBroker = {
+            enable = true;
+            user = "fixture";
+            compositorUnit = "keyveil-compositor.service";
+            waylandSocket = "/run/keyveil-compositor/selected";
+          };
+          services.keyveil.credentialBroker = {
+            user = "fixture";
+            compositorUnit = "keyveil-compositor.service";
+            waylandSocket = "/run/keyveil-compositor/selected";
+            openpgp.enable = true;
+            git = {
+              enable = true;
+              repositories = [ "https://example.invalid/test.git" ];
+            };
+            sudo.enable = true;
+            ssh = {
+              enable = true;
+              keys = [ "main" ];
+              destinations.work = {
+                host = "example.invalid";
+                user = "fixture";
+                identity = "main";
+              };
+            };
+          };
         }
       ];
     }).config;
@@ -63,5 +93,35 @@ in
     PACKAGE = builtins.elem packages.default os.environment.systemPackages;
     SYSTEM_SERVICE = os.systemd.services ? keyveild;
     USER_SERVICE = os.systemd.user.services ? keyveild;
+    GIT =
+      os.systemd.services."keyveil-git@".serviceConfig.User == "keyveil-git"
+      && os.systemd.sockets.keyveil-git.socketConfig.SocketUser == "fixture"
+      && os.systemd.sockets.keyveil-git.socketConfig.SocketMode == "0600"
+      &&
+        (builtins.fromJSON os.environment.etc."keyveil/git.json".text).repositories
+        == [ "https://example.invalid/test.git" ];
+    SSH =
+      os.systemd.services."keyveil-ssh@".serviceConfig.User == "keyveil-ssh"
+      && os.systemd.services.keyveil-ssh-agent.serviceConfig.User == "keyveil-ssh"
+      && os.systemd.sockets.keyveil-ssh.socketConfig.SocketUser == "fixture"
+      && os.systemd.sockets.keyveil-ssh.socketConfig.SocketMode == "0600"
+      && (builtins.fromJSON os.environment.etc."keyveil/ssh.json".text).destinations.work.port == 22;
+    AI_SUDO =
+      os.systemd.services."keyveil-sudo@".serviceConfig.User == "keyveil-sudo"
+      && os.systemd.services."keyveil-sudo@".serviceConfig.CapabilityBoundingSet == ""
+      && os.systemd.sockets.keyveil-sudo.listenStreams == [ "/run/keyveil-sudo-1100.sock" ]
+      && os.systemd.sockets.keyveil-sudo.socketConfig.SocketUser == "fixture"
+      && os.systemd.sockets.keyveil-sudo.socketConfig.SocketMode == "0600";
+    SUDO_INPUT =
+      os.systemd.services."keyveil-sudo-input@".serviceConfig.CapabilityBoundingSet == ""
+      && os.systemd.sockets.keyveil-sudo-source.socketConfig.SocketUser == "keyveil-sudo-input"
+      && os.systemd.sockets.keyveil-sudo-source.socketConfig.SocketMode == "0600";
+    GPG =
+      os.systemd.services."keyveil-gpg@".serviceConfig.User == "keyveil-gpg"
+      && os.systemd.sockets.keyveil-gpg.socketConfig.SocketUser == "fixture"
+      && os.systemd.sockets.keyveil-gpg.socketConfig.MaxConnections == 1
+      && os.systemd.sockets.keyveil-gpg-agent.socketConfig.SocketUser == "keyveil-gpg"
+      && os.systemd.sockets.keyveil-gpg-agent.socketConfig.SocketMode == "0600"
+      && os.systemd.services.keyveil-credential-lease.serviceConfig.User == "fixture";
   };
 }

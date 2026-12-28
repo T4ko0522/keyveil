@@ -6,26 +6,46 @@ use std::{path::Path, process::Command};
 fn flake_includes_every_credential_entry_point() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new("nix")
-        .current_dir(repo)
+        .current_dir(&repo)
         .args([
             "eval",
             "--offline",
             "--impure",
-            "--json",
+            "--raw",
             "--expr",
-            r#"
-            let src = (builtins.getFlake ("git+file://" + toString ./.)).outPath;
-            in builtins.map (p: builtins.pathExists (src + "/crates/credentials/src/bin/" + p))
-              [ "keyveil-gpg.rs" "keyveil-ssh-keygen.rs" "keyveil-pinentry.rs" "keyveil-ssh.rs" "keyveil-ssh-askpass.rs"
-                "keyveil-git-askpass.rs" "keyveil-sudo-askpass.rs" "desktop/mod.rs"
-                "keyveil-polkit-agent.rs" "keyveil-systemd-agent.rs" ]
-        "#,
+            r#"(builtins.getFlake ("git+file://" + toString ./.)).outPath"#,
         ])
         .output()
         .unwrap();
     assert!(output.status.success(), "nix eval failed");
-    let present: Vec<bool> = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(present, [true; 10]);
+    let snapshot = String::from_utf8(output.stdout).unwrap();
+    let bin = Path::new("crates/credentials/src/bin");
+    let packaged = Path::new(&snapshot).join(bin);
+    for name in [
+        "keyveil-credential-broker",
+        "keyveil-sudo-source",
+        "keyveil-git-publish",
+        "keyveil-ssh-add",
+        "git-remote-keyveil",
+    ] {
+        assert!(packaged.join(format!("{name}.rs")).is_file(), "{name}");
+    }
+    let mut dirs = vec![repo.join(bin)];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let relative = path.strip_prefix(&repo).unwrap();
+                assert!(
+                    Path::new(&snapshot).join(relative).is_file(),
+                    "missing {}",
+                    relative.display()
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -43,6 +63,12 @@ fn packages_select_privileged_paths_at_build_time() {
               standard = builtins.all (name: !(builtins.hasAttr ("KEYVEIL_" + name + "_PROGRAM") p.linux))
                 [ "SUDO" "SYSTEMCTL" "CHGRP" "CHOWN" "CHMOD" "RM" ];
               common = p.default.KEYVEIL_SYSTEMD_RUN_PROGRAM == p.linux.KEYVEIL_SYSTEMD_RUN_PROGRAM;
+              helpers = builtins.all (name:
+                let key = "KEYVEIL_" + name + "_PROGRAM";
+                in p.default.${key} == p.linux.${key})
+                [ "GIT" "FULL_GIT" "GPG_AGENT" "SSH" "SSH_ADD" "SSH_KEYGEN" ];
+              presenter = p.default.KEYVEIL_NH_PRESENTER ==
+                "${p.keyveil-plugin-nh}/bin/.keyveil-nh-wrapped";
               distinct = p.default.drvPath != p.linux.drvPath;
             }
             "#,
@@ -52,7 +78,7 @@ fn packages_select_privileged_paths_at_build_time() {
     assert!(output.status.success(), "nix eval failed");
     let profiles: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(profiles["sudo"], "/run/wrappers/bin/sudo");
-    for key in ["standard", "common", "distinct"] {
+    for key in ["standard", "common", "helpers", "presenter", "distinct"] {
         assert_eq!(profiles[key], true, "{key}");
     }
 }

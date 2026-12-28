@@ -18,7 +18,12 @@
         KEYVEIL_SYSTEMD_RUN_PROGRAM = "${pkgs.systemd}/bin/systemd-run";
         KEYVEIL_JOURNALCTL_PROGRAM = "${pkgs.systemd}/bin/journalctl";
         KEYVEIL_GIT_PROGRAM = "${pkgs.gitMinimal}/bin/git";
+        KEYVEIL_FULL_GIT_PROGRAM = "${pkgs.git}/bin/git";
+        KEYVEIL_GPG_AGENT_PROGRAM = "${pkgs.gnupg}/bin/gpg-agent";
+        KEYVEIL_GPG_PROGRAM = "${pkgs.gnupg}/bin/gpg";
         KEYVEIL_SSH_PROGRAM = "${pkgs.openssh}/bin/ssh";
+        KEYVEIL_SSH_ADD_PROGRAM = "${pkgs.openssh}/bin/ssh-add";
+        KEYVEIL_SSH_KEYGEN_PROGRAM = "${pkgs.openssh}/bin/ssh-keygen";
         KEYVEIL_ID_PROGRAM = "${pkgs.coreutils}/bin/id";
         KEYVEIL_TIMEOUT_PROGRAM = "${pkgs.coreutils}/bin/timeout";
         KEYVEIL_FALSE_PROGRAM = "${pkgs.coreutils}/bin/false";
@@ -136,7 +141,17 @@
           };
         in
         {
-          default = package.override { programs = hostPrograms pkgs // nixosPrograms; };
+          default = package.override {
+            programs =
+              hostPrograms pkgs
+              // nixosPrograms
+              // {
+                # Pin the exact optional presenter without pulling nh into every installation.
+                KEYVEIL_NH_PRESENTER = builtins.unsafeDiscardStringContext "${
+                  self.packages.${system}.keyveil-plugin-nh
+                }/bin/.keyveil-nh-wrapped";
+              };
+          };
           linux = package.override { programs = hostPrograms pkgs; };
           appimage = pkgs.callPackage ./nix/appimage.nix { fontPaths = fonts pkgs; };
           preview = package.override { preview = true; };

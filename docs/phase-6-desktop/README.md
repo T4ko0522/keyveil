@@ -14,7 +14,7 @@ Home Manager に `inputs.keyveil.homeManagerModules.default` を読み込み、`
 
 desktop の第 403 世代で [Home Manager への移行](../adr/0002-host-integration.md) を確認した。署名指定を退避し、待機要求がない状態で一時サービスを停止した。共有ソケットの消失後に配布版を再起動し、単独稼働、待機 0 件、Git の署名先を確認した。移行後の実署名は未検証。
 
-Home Manager でサービスと Git ・ sudo の設定の全 8 通りを評価し、無効時に既存設定が維持されることも確認した。一時ソケットで両経路の表示待ち中に応答先が切断されると要求が終了し、表示拒否時に `git credential fill` が認証情報を返さないことを確認した。両方の AskPass について、[隔離 Sway での入力・取消・復旧](desktop.md#askpass-の隔離検証)を確認した。実機の認証元との連携は未検証。
+Home Manager でサービスと Git ・ sudo の設定の全 8 通りを評価し、無効時に既存設定が維持されることも確認した。一時ソケットで両経路の表示待ち中に応答先が切断されると要求が終了し、表示拒否時に `git credential fill` が認証情報を返さないことを確認した。両方の AskPass について、[隔離 Sway での入力・取消・復旧](desktop.md#移行前の-askpass-の隔離検証)を確認した。実機の認証元との連携は未検証。
 
 - [作業項目と完了条件](desktop.md)
 - [関連する製品仕様](../../spec.md)
@@ -22,7 +22,7 @@ Home Manager でサービスと Git ・ sudo の設定の全 8 通りを評価�
 ## 追加機能の実装計画
 
 - [Phase 2 表示・操作と秘密入力の補助](../phase-2-overlay/overlay.md#追加の実装計画)
-- [Phase 3 状態購読・抜き忘れ通知・設定管理](../phase-3-daemon/daemon.md#追加の実装計画)
+- [Phase 3 状態購読・抜き忘れ通知・設定管理](../phase-3-daemon/daemon.md#状態購読と設定)
 - [Phase 4 AI Sudo ・実行前プレビュー・履歴集計](../phase-4-agent-sudo/agent-sudo.md#追加の実装計画)
 - [Phase 6 デスクトップ連携と診断](desktop.md#状態連携と操作支援)
 

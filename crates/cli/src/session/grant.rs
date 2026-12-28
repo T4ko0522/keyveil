@@ -1,5 +1,5 @@
-//! Each daemon permit is a single-use capability. Pin its inode before the
-//! service acknowledges preparation, and keep the lock until it stops.
+//! Pin the revocation marker before the service acknowledges preparation.
+//! Launch also requires a single-use approval held by the daemon.
 use std::{
     fs,
     io::{self, Read, Write},

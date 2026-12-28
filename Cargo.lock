@@ -277,6 +277,7 @@ dependencies = [
  "keyveil-overlay",
  "libc",
  "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",
@@ -308,6 +309,7 @@ dependencies = [
  "libc",
  "rune-edit",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "zbus",
@@ -359,6 +361,7 @@ dependencies = [
  "rune-kit-core",
  "rune-window",
  "rustix",
+ "serde",
  "zbus",
 ]
 

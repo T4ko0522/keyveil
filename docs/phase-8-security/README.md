@@ -1,5 +1,17 @@
 # Phase 8　セキュリティ強化
 
+[認可移行の第 6 段階](../adr/0004-broker-trust-boundary.md)まで隔離環境で検証を完了した。[AI Sudo の表示と起動許可](security.md#起動照合)を専用 UID に移し、[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#専用-uid-の表示と起動許可)で CLI ・ MCP の認証キャッシュ、保留・取消、表示先の不一致、ロックによる失効、[nh の構成切り替え](../poc/p05-sudo-lifecycle/implementation.md#nh-による構成の切り替え)を確認した。
+
+Pinentry を専用 UID の管理下へ移した。[P19 の統合試験](../poc/p19-managed-agent/implementation.md#本体との統合)で署名・復号、キャッシュ、Git 署名、模擬タッチ待機、取消・切断・ロックによる失効を確認した。
+
+[通常の sudo](../phase-6-desktop/desktop.md#sudo-の応答先)は隔離 VM で正規入力、キャッシュと失効、取消、ロックによる拒否を確認した。[SSH](../phase-5-credentials/credentials.md#ssh-の応答先) は専用 agent での接続・鍵登録・ Git 署名を確認した。認証前の取消、未登録の接続先、未確認のホスト鍵、ロック・切断時の鍵登録を拒否した。
+
+[Git HTTPS](../phase-6-desktop/desktop.md#git-https-の認証先) で登録先との照合、取得・送信と上流での拒否を検証した。操作ごとに実行ディレクトリを分け、前の処理の終了直後に次の要求が失敗する問題を解消した。
+
+[配布と回帰](../phase-7-compatibility/compatibility.md#検証範囲)では NixOS の導入・切り戻し、一般 Linux と AppImage での設定復元、認可サービス不在時の拒否を確認した。配布パッケージでの各操作と、現行の CLI ・ MCP での保留・取消・失効も再検証した。実カードのタッチは未検証。
+
+[昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) では実行対象の制限、Keyring の内部 UI の分離、[systemd のユーザー要求停止](../phase-6-desktop/desktop.md#systemd-password-agent)を確認した。削除済みのユーザー用設定を参照していたモジュール試験を修正し、システム要求への応答が明示的な設定に限られることを再確認した。実機での昇格と秘密入力は未検証。
+
 [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html) に対応し、本体と PoC の `zbus` を 6.9.0 に更新。3 つの `Cargo.lock` を `cargo audit` で検査し、脆弱性と警告はともに 0 件。隔離した D-Bus で認証の取り消し、セッションの失効、通知の表示と取り消し、デーモンの再起動要求を確認した。
 
 Kani の[再検証用クレート](../../poc/agent/kani/Cargo.toml)で本体の状態遷移・結果の型・起動判定・検証定義を直接読み、GUI 依存を外した。ローカルで通常の回帰試験 3 件と Clippy に成功し、[GitHub Actions](https://github.com/T4ko0522/keyveil/actions/runs/51947513435) でも起動判定と状態遷移の有界検証が両方成功した。

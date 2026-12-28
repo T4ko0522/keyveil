@@ -17,18 +17,17 @@
 
 ## Home Manager の個別設定
 
-`services.keyveil.enable` だけを有効にすると、パッケージと常駐サービスを導入する。以前の自動連携を引き続き使う場合は、必要な項目を明示的に有効にする。各項目は既定で無効。
+`services.keyveil.enable` だけを有効にすると、パッケージと常駐サービスを導入する。AI Sudo と以下の署名・認証連携は先に [NixOS の認可サービス](../../prompts/distribution/nixos.md#認可サービスの設定)を構成する。各項目は既定で無効。
 
 | `services.keyveil` の項目 | 有効にしたときの変更 |
 | --- | --- |
 | `gitSigning` | Git と GnuPG を有効化し、OpenPGP 用に `keyveil-gpg`、SSH 用に `keyveil-ssh-keygen` を指定する。自動署名は設定しない |
-| `pinentry` | GnuPG と gpg-agent を有効化し、Pinentry を `keyveil-pinentry` に変更する |
-| `sshAskpass` | SSH の AskPass を指定し、利用を優先する |
-| `gitAskpass` | Git HTTPS 用に `GIT_ASKPASS` を設定する |
-| `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。AI Sudo は対象外 |
+| `pinentry` | GnuPG クライアントを有効化する。署名・復号はシステム側の `credentialBroker.openpgp.enable` と `keyveil-gpg` が必要。ユーザーの gpg-agent は変更しない |
+| `sshAskpass` | [管理対象の SSH](../phase-5-credentials/credentials.md#ssh-の応答先) 用に `ssh` と `ssh-add` のエイリアスを設定する。プラグイン併用時は `ssh-add` のみ。既存の AskPass は変更しない |
+| `gitAskpass` | Git の HTTPS URL をすべて[管理対象の転送](#git-https-の認証先)に切り替える。既存の `GIT_ASKPASS` は変更しない |
+| `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。システム側の `credentialBroker.sudo.enable` が必要。AI Sudo は対象外 |
 | `sudoAlias` | `sudoAskpass` と併用すると、ローカルの Wayland 対話シェルで `sudo` を `sudo -A` にする |
 | `polkitAgent` | グラフィカルセッションで `keyveil-polkit-agent` を起動する。既存のエージェントと登録が競合すると起動に失敗する |
-| `systemdPasswordAgent` | `keyveil-systemd-agent --user` を起動し、同じユーザーの systemd パスワード要求に応答する |
 | `systemdPasswordAgentSystemWide` | `keyveil-systemd-agent --system` を起動し、管理者が許可したユーザーからシステム全体の要求に応答する |
 | `installSkill` | Keyveil のデータディレクトリに AI Sudo の Skill を配置する |
 | `plugins.ssh.enable` | [対話ログイン用の ssh](../../plugin/ssh/README.md) を優先し、入力から接続完了まで表示する |
@@ -55,7 +54,7 @@ services.keyveil.settings = {
 
 ### systemd Password Agent
 
-ユーザー向けは `$XDG_RUNTIME_DIR/systemd/ask-password`、システム向けは `/run/systemd/ask-password` を監視する。両方を有効化できる。要求と応答先の所有者、要求元の生存を確認するが、同じ UID のアプリ同士は識別できない。見出しで対象を確認し、心当たりのない要求には入力しない。
+`/run/systemd/ask-password` のシステム要求だけを扱う。ユーザー向けの要求は発行元を認証できないため、`--user` は受け付けない。以前の Home Manager 設定に `services.keyveil.systemdPasswordAgent` がある場合は削除する。
 
 入力は既定でマスクし、`Echo=yes` なら表示する。`Silent=yes` が優先され、入力文字数や表示ボタンも出さない。Keyveil は応答をキャッシュしない。
 
@@ -78,11 +77,13 @@ cargo install --locked --path crates/credentials --bins
 次のコマンドは CLI と同じディレクトリにある実行ファイルを絶対パスで指定し、設定を標準出力に書く。ファイルの変更やサービスの起動は行わない。
 
 - `keyveil export systemd` の出力先はユーザーの systemd 設定ディレクトリにある `keyveild.service`。既定は `~/.config/systemd/user/keyveild.service`。セッション情報をユーザーサービスに渡せることを確認し、配置後に `systemctl --user daemon-reload` と `systemctl --user enable --now keyveild.service` で有効化する。
-- `keyveil export git-signing` の出力を Git のユーザー設定に取り込むと、OpenPGP と SSH の署名プログラムを指定できる。自動署名、署名形式、Pinentry は変更しない。既存の一時サービスやリポジトリ固有の指定がある場合は[移行判断](../adr/0002-host-integration.md)を先に確認する。
+- 対象の認可サービスと鍵を準備した後、`keyveil export git-signing` の出力を Git のユーザー設定に取り込むと、OpenPGP と SSH の署名プログラムを指定できる。自動署名、署名形式、Pinentry は変更しない。既存の一時サービスやリポジトリ固有の指定がある場合は[移行判断](../adr/0002-host-integration.md)を先に確認する。
 
 ## 診断
 
-`keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
+`keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。デスクトップに直接指定した `keyveil-pinentry`、`keyveil-ssh-askpass`、`keyveil-git-askpass` は `unmanaged` と表示する。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
+
+`sudo.ai.broker`（AI Sudo）、`sudo.broker`（通常の sudo）、`gpg.broker`、`ssh.broker`、`git.broker` は、対象ユーザー所有でモードが `0600` のソケットがあれば `socket`、それ以外は `unavailable` を示す。診断時には接続しない。操作時にシステムマネージャーと表示セッションを照合する。
 
 `git.signing.scope` は選択中の署名形式（OpenPGP または SSH）で使うプログラムの設定元を示す。例えば `local` はリポジトリ、`global` はユーザー設定。ほかの署名形式では、形式自体の設定元を示す。
 
@@ -96,7 +97,27 @@ cargo install --locked --path crates/credentials --bins
 
 `keyveild` はバス名とインターフェース名 `org.keyveil.Status1`、オブジェクト `/org/keyveil/Status1` の読み取り専用プロパティ `Snapshot` に [CLI と同じ JSON](../phase-3-daemon/daemon.md#状態購読と設定) を返す。`PropertiesChanged` を購読し、初回とサービスの所有者が変わったときに現在値を読み直す。要求の操作はできない。
 
-## AskPass の隔離検証
+## Git HTTPS の認証先
+
+NixOS の `services.keyveil.credentialBroker.git` で `enable` を有効にし、`repositories` に認証情報を含まない HTTPS URL を登録する。ポートとリポジトリのパスを含めて完全一致が必要。末尾のスラッシュ、クエリ、URL エンコード、リダイレクトは受け付けない。TLS 検証には管理者が用意した `caFile`（既定はシステムの CA 証明書）を使う。
+
+個別に切り替える場合は `git clone keyveil::https://example.org/team/project.git` のように `keyveil::` を付ける。Home Manager の `gitAskpass` を有効にすると通常の `https://` も同じ経路になり、未登録のリポジトリは公開されていても取得できない。元の HTTPS に戻すにはこの設定を外し、明示した接頭辞をリモートの URL から取り除く。
+
+専用 UID の Git が要求したプロトコル、ホスト、ポートとパスを照合する。画面で取得・送信の別と URL を確認し、ユーザー名とパスワードまたはトークンを入力する。デスクトップの作業ツリー、設定、フックはサービスに渡さない。入力は同じ操作の HTTPS 転送でだけ利用し、デスクトップの `git credential fill` や AskPass の直接起動には返さない。
+
+操作ごとに `/run/keyveil-git` に一時 bare リポジトリを取得するため、転送にはリポジトリを収容する空き容量と 120 秒以内に処理できる通信環境が必要。送信はブランチとタグに限り、取得時の先端が変わっていた場合や、複数の更新を一括で受理できない場合は拒否する。
+
+[隔離 VM](../../poc/agent/src/bin/managed/git.rs)で TLS と認証を要求する Git サーバーに接続し、`clone`、`push`、`fetch` と送信後の先端の一致を確認した。未登録 URL、別名の証明書、リダイレクトは入力前に拒否した。サーバー側の削除拒否を呼び出し元へ伝え、入力取消・ロック・切断後は更新が残らないことと後続の送信成功を確認した。
+
+## sudo の応答先
+
+一般の `sudo -A` では AskPass が sudo から継承した書き込み FD をサービスに渡す。専用 UID の画面が元のパイプへ直接答える。ユーザー側の AskPass が受け取るのは終了状態だけ。sudoers と PAM の設定は管理者が維持する。
+
+プロセスとパイプを照合する短命な `keyveil-sudo-source@` だけが、特権プロセスの procfs を調べるために `CAP_SYS_PTRACE` と `CAP_DAC_READ_SEARCH` を持つ。このサービスは表示も入力も扱わない。表示前と返却直前に、設定した sudo の実行ファイル、親子関係、ホストの実効 UID 0、root 所有で非公開の匿名パイプとその読み手を照合する。照合できなければ拒否する。
+
+[隔離 VM](../../poc/agent/src/bin/managed/sudo.rs)で標準の sudo と試験用 PAM を使用した。直接の要求、Esc、ロックでは対象は起動しなかった。入力後とキャッシュ利用時に各 1 回実行し、`sudo -k` 後の `sudo -n` は拒否した。
+
+## 移行前の AskPass の隔離検証
 
 [P10 の隔離手順](../poc/p10-secret-input/implementation.md) で対象を `keyveil-git-askpass` と `keyveil-sudo-askpass` に替え、各バイナリを直接起動した。
 

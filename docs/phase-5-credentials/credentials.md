@@ -14,6 +14,23 @@ Rune Runtime で入力欄の Enter、確認ボタン、折りたたみと取消�
 
 ## 認証元との接続
 
+[ADR 0004](../adr/0004-broker-trust-boundary.md) の第 3 段階から、Pinentry は `keyveil-gpg` が依頼した署名・復号だけを扱う。鍵は `keyveil-gpg` 専用 UID の `/var/lib/keyveil-gpg` で管理する。デスクトップの鍵やキャッシュは共有しない。
+
+サービスは、管理下の GPG が専用の状態出力に通知した Pinentry の PID、専用ソケットの接続元、systemd が管理する agent の親子関係を照合する。Pinentry も両方の Assuan パイプと親の実行ファイルを確認する。応答は表示ごとに一度だけ元の接続へ返す。デスクトップには署名や復号結果と必要な進捗だけが届く。表示先の失効、ロック、依頼元の切断、期限切れで中止する。[隔離 VM での確認](../poc/p19-managed-agent/implementation.md#本体との統合)を参照。
+
+## SSH の応答先
+
+NixOS で `services.keyveil.credentialBroker.ssh.enable` を有効にし、`keys` に鍵名、`destinations.<別名>` に `host`、`user`、`port`（既定 22）と任意の `identity`（鍵名）を登録する。専用 UID `keyveil-ssh` が読める `/var/lib/keyveil-ssh/known_hosts` に確認済みのホスト鍵を、同じディレクトリの `keys/<鍵名>` と `keys/<鍵名>.pub` に鍵ペアを別途配置する。秘密鍵は Nix ストアに入れない。ホスト鍵の自動登録、デスクトップの SSH 設定と agent の共有、転送は行わない。
+
+- 接続は `keyveil-ssh [-t|-T] [-l ユーザー] [-p ポート] [ユーザー@]別名`。ユーザーとポートの指定は登録内容との一致を求める。
+- 鍵の登録・確認・削除は `keyveil-ssh-add 鍵名`、`keyveil-ssh-add -T 鍵名`、`keyveil-ssh-add -d 鍵名`。Git の SSH 署名には `gpg.ssh.program` に `keyveil-ssh-keygen`、`user.signingKey` に登録した鍵名を指定する。
+
+サービスは操作ごとに OpenSSH の子プロセスと非公開の接続元を照合する。AskPass も応答直前に親の実行ファイルと読み取りパイプを再確認する。デスクトップからの直接呼び出しには応答しない。認証後の専用 `LocalCommand` を確認すると入力経路を閉じ、接続完了を通知する。署名完了は `ssh-keygen` が正常終了した場合に限る。
+
+[隔離 VM の試験](../../poc/agent/src/bin/managed/ssh.rs)でループバックの sshd への初回接続と取消、公開鍵の導出、鍵登録と再接続、登録解除、Git の署名と検証を確認した。未登録の接続先、既知でないホスト鍵、登録中のロック・切断を拒否し、署名の取消後も HEAD が変わらなかった。
+
+## 移行前の動作記録
+
 2026-12-20、隔離した Sway 1.12 と専用の keyveild で検証。一時ディレクトリの gpg-agent に `keyveil-pinentry` を指定し、[未対応コマンドへの応答](https://github.com/T4ko0522/keyveil/issues/21)を修正後、試験データの復号とキャッシュによる再復号、入力中の Esc による取消、確認画面の OK 応答を確認した。
 
 試験プロセスだけで `SSH_ASKPASS` に `keyveil-ssh-askpass` を指定。暗号化した一時鍵を `ssh-keygen -y` で読み込み、Esc では読み込みに失敗した。`ssh-add` で専用エージェントに登録し、AskPass を無効にして `ssh-add -T` の署名・検証に成功した。
@@ -26,40 +43,17 @@ OpenSSH 10.6p2 の専用 sshd をループバックに限定して起動。初�
 
 ## GPG 署名完了の表示
 
-`keyveild` の起動中に Git が `keyveil-gpg` の先頭引数に `--status-fd=2` を指定して署名すると、GPG が `SIG_CREATED` を返し正常終了したときだけ完了を表示する。先頭にこの指定がない検証などの呼び出しは、引数を変えずに GPG に渡す。Home Manager の [gitSigning](../phase-6-desktop/desktop.md) で配布版を指定する。リポジトリ固有の署名指定が優先されるため、移行前にその作業ツリーで `keyveil integrations` を確認する。既存の GPG ラッパーを使う場合は `KEYVEIL_GPG_PROGRAM` にそのパスを指定する。
+Git では Home Manager の [gitSigning](../phase-6-desktop/desktop.md) を使い、署名鍵にはフィンガープリントを指定する。`keyveil-gpg` は `BEGIN_SIGNING`、`SIG_CREATED`、正常終了を確認して完了を表示する。署名・復号は管理サービスがなければ失敗する。`KEYVEIL_GPG_PROGRAM` が選べるのは公開鍵の一覧・署名検証・バージョン照会用の GPG だけ。
 
-## 実機の OpenPGP カード
+## 移行前の実機の OpenPGP カード
 
 2026-12-20、専用の gpg-agent から開発環境の描画ライブラリを使えるようにし、実機の Niri 上で Keyveil の確認画面と PIN 入力を試した。一時リポジトリで `git tag -s` が成功し、`git verify-tag` で Git の設定と署名鍵の一致を確認した。カードの署名カウンターは 103 から 104 に増え、`gpg --card-status` で確認した PIN の残り試行回数は前後とも 3 回だった。
 
-## SSH 署名完了の表示
+## 署名のタッチ待機
 
-Git の `gpg.ssh.program` に `keyveil-ssh-keygen` を指定する。署名形式の選択は Git 側で行う。`ssh-keygen -Y sign` が正常終了した場合に「SSH · 署名完了」を表示する。検証、失敗、AskPass の通知終了だけでは完了を表示しない。
+OpenPGP は `BEGIN_SIGNING` の後、[検出器から転送されたヒント](../phase-3-daemon/daemon.md#openpgp-のタッチ待機)で「タッチ待ちの可能性」を表示する。SSH は管理下の OpenSSH から来た `SSH_ASKPASS_PROMPT=none` の通知が、[ユーザーの操作を求める署名](https://github.com/openssh/openssh-portable/blob/master/sshconnect2.c)の定型文と鍵種に一致した場合に限り待機を表示する。通知の終了だけでは成功を表示しない。専用 UID での実カード操作は未検証。
 
-## 署名のタッチ待機と完了
-
-署名中にタッチ待機を表示した場合、署名元が成功を確認すると同じカプセルで完了を表示する。秘密入力から引き継いだ場合は南京錠が開き、入力を省略した場合は緑のチェックが出る。待機終了だけでは成功を表示しない。
-
-- OpenPGP は `BEGIN_SIGNING` の後、[検出器から転送されたヒント](../phase-3-daemon/daemon.md#openpgp-のタッチ待機)で「タッチ待ちの可能性」を表示する。独立した待機通知には署名結果を結び付けない。
-- SSH は `keyveil-ssh-keygen` が起動した署名処理から受けた AskPass のタッチ要求を使う。署名ラッパーに接続できない通知は単独で閉じる。
-
-## SSH のタッチ待機
-
-OpenSSH が `keyveil-ssh-askpass` に `SSH_ASKPASS_PROMPT=none` で渡す通知のうち、[ユーザーの操作を求める署名](https://github.com/openssh/openssh-portable/blob/master/sshconnect2.c)の定型文とセキュリティキーの鍵種が一致した場合にタッチ待ちを表示する。鍵の指紋や接続先は表示しない。[通知の終了](https://github.com/openssh/openssh-portable/blob/master/readpass.c)を示す SIGTERM、親の終了、ロック、120 秒の期限で閉じる。通知を閉じても SSH には回答を返さない。
-
-OpenSSH が端末に直接案内する場合は検出できない。[ssh-agent](https://github.com/openssh/openssh-portable/blob/master/ssh-agent.c) が署名する場合はエージェント自身が AskPass を呼べる必要がある。
-
-## SSH 接続の完了表示
-
-[SSH プラグイン](../../plugin/ssh/README.md) は対話ログインの `ssh <接続先>` を `keyveil-ssh` に渡す。入力後に「接続中」を表示し、OpenSSH の認証後に「接続完了」へ切り替える。ssh-agent で入力が省略されると完了だけを表示する。どちらも接続成功は緑のチェックで示す。AskPass だけを指定した場合は、回答の送信時に青いチェックで「完了」と表示する。
-
-`keyveil-ssh` はその接続で `PermitLocalCommand=yes` と専用の `LocalCommand` を指定する。プラグインは既存の `LocalCommand` がある場合に OpenSSH を直接起動する。
-
-Nix でビルドしたプラグインと導入済みの Keyveil を使い、一時鍵と標準入出力で接続した `sshd -i` で検証した。認証後に模擬デーモンが通知要求を受信した。既存の `LocalCommand` を設定した場合はそのコマンドだけが実行された。
-
-画面の検証では、配布時と同じ設定でコンパイルしたプラグインを一時的な Rust 試験から疑似端末で起動し、隔離したネットワーク内の OpenSSH に一時鍵で接続した。実デーモン、模擬 logind、Sway とソフトウェア Vulkan を使用。SSH ラッパーの起動と公開鍵認証後のシェル起動を確認した。完了表示の緑色画素は表示前 0、表示中最大 163。入力を省略した経路で、表示文字の内容と実機は対象外。
-
-## 実機の SSH 接続
+## 移行前の実機の SSH 接続
 
 2026-12-20、Niri 上で暗号化した一時鍵とループバック専用の sshd を使い、`ssh` から直接 Keyveil を呼ぶ場合と、Keyveil 経由で `ssh-add` に鍵を登録した場合の両方で公開鍵認証に成功した。接続先の固定コマンドはいずれも終了コード 0 を返した。
 

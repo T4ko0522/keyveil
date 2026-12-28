@@ -68,6 +68,71 @@ fn complete(serial: &str) -> bool {
 }
 
 #[test]
+#[ignore = "boots two NixOS generations in one disposable guest using KVM"]
+fn nh_switch_in_disposable_guest() {
+    let packaged = std::env::var("KEYVEIL_TEST_PACKAGED").as_deref() == Ok("1");
+    let inputs = microvm::stage(env!("CARGO_BIN_EXE_microvm"), &[]);
+    let serial = microvm::run(
+        "./poc/agent/vm/nh.nix",
+        &[
+            "--arg".as_ref(),
+            "packaged".as_ref(),
+            if packaged { "true" } else { "false" }.as_ref(),
+            "--argstr".as_ref(),
+            "probeDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    let failed = serial.lines().find_map(|line| {
+        line.split_once("panicked at agent/src/bin/microvm/nh.rs:")?
+            .1
+            .split(':')
+            .next()?
+            .parse::<u32>()
+            .ok()
+    });
+    for marker in [
+        "NH_READY",
+        "NH_REJECTED",
+        "NH_SWITCHED",
+        "NH_PROFILE_VERIFIED",
+        "NH_HISTORY_VERIFIED",
+    ] {
+        assert!(
+            microvm::has_marker(&serial, marker),
+            "missing {marker}, guest line {failed:?}"
+        );
+        println!("{marker}");
+    }
+}
+
+#[test]
+#[ignore = "requires KVM and the Rune presentation example in target/debug/examples"]
+fn dedicated_display_in_disposable_guest() {
+    let inputs = microvm::stage(env!("CARGO_BIN_EXE_microvm"), &["examples/presentation"]);
+    let serial = microvm::run(
+        "./poc/agent/vm/display.nix",
+        &[
+            "--argstr".as_ref(),
+            "probeDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    for marker in [
+        "P18_DRIVER",
+        "P18_SERVICE",
+        "P18_WRONG_PEER",
+        "P18_CONNECTED",
+        "P18_PRESENTED",
+        "P18_REVOKED",
+        "P18_DONE",
+    ] {
+        assert!(microvm::has_marker(&serial, marker), "missing {marker}");
+        println!("{marker}");
+    }
+}
+
+#[test]
 #[ignore = "builds and boots the isolated x86_64-linux microvm.nix guest using KVM"]
 fn cli_mcp_and_ssh_in_disposable_guest() {
     let serial = microvm::run("./poc/agent/vm/default.nix", &[]);
@@ -110,6 +175,13 @@ fn sudo_requests_in_disposable_guest() {
         microvm::has_marker(&serial, "KEYVEIL_VM_LOCAL_SUCCESS"),
         "missing sudo completion marker"
     );
+    for marker in [
+        "KEYVEIL_VM_HELD_WITHDRAWN",
+        "KEYVEIL_VM_DISPLAY_REJECTED",
+        "KEYVEIL_VM_LOCK_REVOKED",
+    ] {
+        assert!(microvm::has_marker(&serial, marker), "missing {marker}");
+    }
     assert!(
         microvm::has_marker(&serial, "KEYVEIL_VM_SELECTION_SUCCESS"),
         "missing real sudo selection check"

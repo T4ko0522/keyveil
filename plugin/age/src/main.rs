@@ -46,7 +46,6 @@ fn run() -> io::Result<()> {
     }
     let cancelled = || getppid() != Some(parent) || disconnected(&io::stdin(), &response);
     let (stream, writer) = UnixStream::pair()?;
-    stream.set_nonblocking(true)?;
     let caller_input = fs::File::from(io::stdin().as_fd().try_clone_to_owned()?);
     let caller_output = response.try_clone()?;
     let control = fs::File::from(io::stderr().as_fd().try_clone_to_owned()?);
@@ -60,28 +59,19 @@ fn run() -> io::Result<()> {
         return Err(io::ErrorKind::NotConnected.into());
     }
     if action == "touch" {
+        stream.set_nonblocking(true)?;
         ui.signing_touch(CredentialOperation::Age, stream);
         Ok(())
     } else {
         let prompt = keyveil_plugin_pkcs11::piv::pin_prompt();
         // The relay closes this socket if either age or its plugin exits,
         // including while the PIN request is still queued for a display.
-        let connection = stream.try_clone()?;
-        let (pin, panel) = ui.operation_input(
-            prompt,
-            std::sync::Arc::new(stream),
-            CredentialOperation::Age,
-            connection,
-        );
-        let result = pin
-            .ok_or_else(|| io::Error::from(io::ErrorKind::Interrupted))
-            .and_then(|pin| send_pin(pin, &response, cancelled));
-        if result.is_err() {
-            panel.cancel();
-        } else {
-            panel.wait();
-        }
-        result
+        let pin = ui
+            .age_pin(prompt, stream)
+            .ok_or(io::ErrorKind::Interrupted)?;
+        send_pin(pin, &response, cancelled)?;
+        ui.response_sent();
+        Ok(())
     }
 }
 

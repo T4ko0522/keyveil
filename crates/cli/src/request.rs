@@ -11,6 +11,7 @@ use crate::execution::Report;
 pub use contract::*;
 use keyveil_daemon::lease::{self, CheckId, Loss};
 use keyveil_history::Reason;
+pub(crate) use panel::drive;
 pub use panel::{PanelEvent, with_panel};
 use presentation::ResultPresentation;
 pub use runtime::Runtime;

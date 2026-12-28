@@ -1,10 +1,13 @@
 //! Public display-lease protocol. No secret input or execution command is accepted.
 #![cfg_attr(not(test), forbid(unsafe_code))]
 
+mod launch;
 pub mod lease;
+pub use launch::{Launch, Presentation};
 pub mod logind;
 pub mod selection;
 mod status;
+pub mod streams;
 pub mod touch_hints;
 use serde::{Deserialize, Serialize};
 pub use status::*;
@@ -49,6 +52,9 @@ pub enum Kind {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
+    SudoFrame(Option<Presentation>),
+    ApproveSudo(Launch),
+    ClaimSudo(Launch),
     WatchOpenPgp,
     Request {
         id: String,
@@ -97,6 +103,7 @@ pub enum RevocationReason {
 
 #[derive(Debug, Clone)]
 struct Lease {
+    approval: launch::Approval,
     owner: u64,
     id: String,
     kind: Kind,
@@ -126,6 +133,7 @@ impl Manager {
     }
     fn apply(&mut self, owner: u64, command: Command, now: u64) -> Event {
         match command {
+            Command::SudoFrame(frame) => self.frame(owner, frame),
             Command::Focus => {
                 if let Some(lease) = self
                     .active
@@ -138,7 +146,12 @@ impl Manager {
                     Event::Rejected
                 }
             }
-            Command::Status { .. } | Command::Reload | Command::WatchOpenPgp => Event::Rejected,
+            // Only the socket server can authenticate these operations.
+            Command::Status { .. }
+            | Command::Reload
+            | Command::WatchOpenPgp
+            | Command::ApproveSudo(_)
+            | Command::ClaimSudo(_) => Event::Rejected,
             Command::Request {
                 id,
                 kind,
@@ -157,6 +170,7 @@ impl Manager {
                     return Event::Rejected;
                 }
                 let lease = Lease {
+                    approval: launch::Approval::default(),
                     owner,
                     id: id.clone(),
                     kind,
@@ -356,13 +370,36 @@ fn read_frame_checked<R: BufRead>(
 pub struct Client {
     reader: BufReader<UnixStream>,
 }
+/// The system socket forwards only display coordination to the desktop daemon.
+pub const CREDENTIAL_LEASE: &str = "/run/keyveil-credential-lease.sock";
 impl Client {
+    pub fn peer_pid(&self) -> io::Result<i32> {
+        Ok(
+            rustix::net::sockopt::socket_peercred(self.reader.get_ref())?
+                .pid
+                .as_raw_nonzero()
+                .get(),
+        )
+    }
     pub fn connect(path: &Path) -> io::Result<Self> {
         let stream = UnixStream::connect(path)?;
         let cred = rustix::net::sockopt::socket_peercred(&stream)?;
         if cred.uid != rustix::process::geteuid() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        Self::from_stream(stream)
+    }
+
+    pub fn credential_lease() -> io::Result<Self> {
+        let stream = UnixStream::connect(CREDENTIAL_LEASE)?;
+        let cred = rustix::net::sockopt::socket_peercred(&stream)?;
+        if !cred.uid.is_root() || cred.pid.as_raw_nonzero().get() != 1 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Self::from_stream(stream)
+    }
+
+    fn from_stream(stream: UnixStream) -> io::Result<Self> {
         stream.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
         stream.set_write_timeout(Some(std::time::Duration::from_secs(1)))?;
         Ok(Self {

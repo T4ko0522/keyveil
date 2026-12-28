@@ -1,92 +1,78 @@
+//! Assuan stays on the agent's original pipes. Each dialog must be separately
+//! authorized by the GPG worker that observed PINENTRY_LAUNCHED.
+mod caller;
 use keyveil_credentials::{
-    display::{RuneUi, SigningPanel},
+    managed::{
+        Role,
+        dialog::{self, Answer, Dialog, Receipt},
+    },
+    memory,
     pinentry::{self, Prompt, Ui},
-    signing::Listener,
 };
 use rune_edit::SecretString;
-use std::{io, os::unix::net::UnixStream, process::ExitCode, sync::Arc};
+use std::{io, process::ExitCode};
 
 struct Session {
-    ui: RuneUi,
-    listener: Option<Listener>,
-    stream: Option<Arc<UnixStream>>,
-    panel: Option<SigningPanel>,
+    caller: Option<caller::Caller>,
+    pending: Option<Receipt>,
 }
 
 impl Session {
-    fn reset(&mut self) {
-        self.listener = None;
-        if let Some(panel) = self.panel.take() {
-            panel.cancel();
-        }
+    fn dialog(&mut self, request: Dialog) -> Option<Answer> {
+        self.pending.take();
+        let caller = self.caller.as_ref()?;
+        caller.validate().ok()?;
+        let (answer, receipt) = dialog::request(Role::Gpg, request).ok()?;
+        caller.validate().ok()?;
+        self.pending = Some(receipt);
+        Some(answer)
     }
 }
+
 impl Ui for Session {
     fn response_sent(&mut self) {
-        if self.panel.is_none() {
-            self.ui.response_sent();
+        if let Some(receipt) = self.pending.take() {
+            receipt.sent();
         }
     }
     fn input(&mut self, prompt: Prompt) -> Option<SecretString> {
-        if let Some(stream) = self.listener.take().and_then(Listener::accept) {
-            // gpg-agent waits for its direct child to exit before signing. The child
-            // inherits the Assuan pipes and owns the panel through SIG_CREATED.
-            // SAFETY: only the first dialog can take the listener, before Rune or
-            // any worker threads start. The parent exits without flushing shared IO.
-            unsafe {
-                match libc::fork() {
-                    -1 => return None,
-                    0 => {
-                        libc::setsid();
-                    }
-                    _ => libc::_exit(0),
-                }
-            }
-            self.stream = Some(Arc::new(stream));
+        match self.dialog(Dialog::Input(prompt))? {
+            Answer::Input(pin) => Some(pin),
+            _ => None,
         }
-        self.reset();
-        let Some(stream) = &self.stream else {
-            return self.ui.input(prompt);
-        };
-        let (pin, panel) = self.ui.signing_input(prompt, stream.clone());
-        self.panel = Some(panel);
-        pin
-    }
-    fn message(&mut self, prompt: Prompt) -> bool {
-        self.reset();
-        self.ui.message(prompt)
     }
     fn confirm(&mut self, prompt: Prompt) -> bool {
-        self.reset();
-        self.ui.confirm(prompt)
+        matches!(self.dialog(Dialog::Confirm(prompt)), Some(Answer::Accepted))
+    }
+    fn message(&mut self, prompt: Prompt) -> bool {
+        let ok = matches!(self.dialog(Dialog::Message(prompt)), Some(Answer::Accepted));
+        if ok {
+            self.response_sent();
+        }
+        ok
     }
     fn blocked(&mut self, prompt: Prompt) {
-        self.reset();
-        self.ui.blocked(prompt);
+        let _ = self.dialog(Dialog::Blocked(prompt));
+        self.response_sent();
     }
 }
 
 fn main() -> ExitCode {
-    if keyveil_credentials::memory::protect().is_err() {
+    if memory::protect().is_err() {
         return ExitCode::FAILURE;
     }
-    let Ok(ui) = RuneUi::load() else {
-        return ExitCode::FAILURE;
-    };
+    let caller = Role::Gpg
+        .require_owner()
+        .and_then(|()| caller::Caller::capture(caller::Source::Pinentry))
+        .ok();
     let mut session = Session {
-        ui,
-        listener: Listener::bind().ok(),
-        stream: None,
-        panel: None,
+        caller,
+        pending: None,
     };
-    let Ok(mut response) = keyveil_credentials::memory::response_file() else {
+    let Ok(mut out) = memory::response_file() else {
         return ExitCode::FAILURE;
     };
-    let result = pinentry::run(io::stdin().lock(), &mut response, &mut session, || None);
-    if let Some(panel) = session.panel {
-        panel.wait();
-    }
-    match result {
+    match pinentry::run(io::stdin().lock(), &mut out, &mut session, || None) {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
     }

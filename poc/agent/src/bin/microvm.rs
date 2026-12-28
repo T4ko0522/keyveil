@@ -1,6 +1,10 @@
 //! Guest entry points for the disposable microvm.nix machine.
 #[path = "microvm/cases.rs"]
 mod cases;
+#[path = "microvm/display.rs"]
+mod display;
+#[path = "microvm/nh.rs"]
+mod nh;
 #[path = "microvm/polkit.rs"]
 mod polkit;
 #[path = "microvm/samples.rs"]
@@ -9,37 +13,23 @@ mod samples;
 mod secrets;
 #[path = "microvm/session.rs"]
 mod session;
+#[path = "microvm/status.rs"]
+mod snapshot;
 #[path = "../../../virtual_pointer.rs"]
 mod virtual_pointer;
-use serde_json::{Value, json};
 #[cfg(test)]
 use session::allowed;
 use session::{LIMIT, OBSERVE, Process, SW, Session, WORK, guest_uid, wait_for};
+use snapshot::{socket, status};
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Write},
+    io::Write,
     os::unix::fs::PermissionsExt,
-    os::unix::net::UnixStream,
-    path::{Path, PathBuf},
+    path::Path,
     process::ExitCode,
     thread,
     time::{Duration, Instant},
 };
-
-fn socket() -> PathBuf {
-    PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join("keyveil/daemon.sock")
-}
-
-fn status() -> Value {
-    let mut stream = UnixStream::connect(socket()).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .unwrap();
-    writeln!(stream, "{}", json!({"Status":{"watch":false}})).unwrap();
-    let mut reply = String::new();
-    BufReader::new(stream).read_line(&mut reply).unwrap();
-    serde_json::from_str(&reply).unwrap()
-}
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -51,8 +41,20 @@ fn main() -> ExitCode {
     };
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [mode] if mode == "display-driver" && euid == "1100" => {
+            display::driver();
+            ExitCode::SUCCESS
+        }
+        [mode] if mode == "display-check" && euid == "1301" => {
+            display::check();
+            ExitCode::SUCCESS
+        }
         [mode] if mode == "local" && euid == "1100" => local("cases"),
         [mode] if mode == "local-sudo" && euid == "1100" => local("sudo-cases"),
+        [mode] if mode == "local-nh" && euid == "1100" => {
+            nh::run();
+            ExitCode::SUCCESS
+        }
         [mode] if mode == "local-approval" && euid == "1100" => local("approval"),
         [mode] if mode == "local-secrets" && euid == "1100" => local("secrets"),
         [mode] if mode == "secrets" && euid == "1100" => {

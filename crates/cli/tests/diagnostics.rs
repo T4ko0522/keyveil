@@ -25,6 +25,10 @@ fn doctor_is_read_only_and_never_prints_configuration_or_prompts() {
     assert_eq!(report["wayland.layer_shell"], "unavailable");
     assert_eq!(report["ssh.askpass"], "unavailable");
     assert_eq!(report["sudo.askpass"], "unset");
+    assert!(matches!(
+        report["sudo.ai.broker"].as_str(),
+        Some("socket" | "unavailable")
+    ));
     assert!(report["pam.u2f"].is_string());
     assert!(!report.to_string().contains("private-marker"));
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
@@ -61,10 +65,22 @@ fn integrations_distinguishes_existing_handlers_without_starting_them() {
         .unwrap();
     assert!(out.status.success());
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["ssh.askpass"], "configured");
+    assert_eq!(report["ssh.askpass"], "unmanaged");
+    assert!(matches!(
+        report["ssh.broker"].as_str(),
+        Some("socket" | "unavailable")
+    ));
+    assert!(matches!(
+        report["git.broker"].as_str(),
+        Some("socket" | "unavailable")
+    ));
     assert_eq!(report["git.askpass"], "other");
     assert_eq!(report["git.signing"], "configured");
-    assert_eq!(report["gpg.pinentry"], "configured");
+    assert_eq!(report["gpg.pinentry"], "unmanaged");
+    assert!(matches!(
+        report["gpg.broker"].as_str(),
+        Some("socket" | "unavailable")
+    ));
     assert!(report.get("daemon").is_none());
     assert!(!home.join(".local").exists());
 }
@@ -145,7 +161,7 @@ fn git_askpass_reports_the_effective_prompt_helper_in_order() {
         "[core]\naskPass = keyveil-git-askpass\n",
     )
     .unwrap();
-    assert_eq!(status(&mut command), "configured");
+    assert_eq!(status(&mut command), "unmanaged");
     assert_eq!(status(command.env("GIT_ASKPASS", "missing")), "unavailable");
     assert_eq!(status(command.env("GIT_ASKPASS", "")), "disabled");
 }

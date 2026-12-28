@@ -1,10 +1,14 @@
 # Niri
 
-[セッション共通の準備](common.md)を実施してください。ディスプレイマネージャーの Niri セッション、またはログイン済み TTY から `niri-session` で起動すると systemd と連携します。現在の構成が直接 `niri` を起動している場合は、承認後に起動方法を変更してください。[Niri の systemd 設定](https://github.com/niri-wm/niri/blob/main/docs/wiki/Example-systemd-Setup.md)
+[セッション共通の準備](common.md)に沿って、既存の起動方法を確認してください。[Niri の systemd 連携](https://niri-wm.github.io/niri/Example-systemd-Setup.html)を使う場合は、ディスプレイマネージャーの Niri セッション、またはログイン済み TTY から `niri-session` で起動します。既存のシステムサービスをユーザーサービスに置き換えないでください。
 
-`NIRI_SOCKET` が対象セッションのソケットを指し、`niri msg outputs` で有効な出力を取得できることを確認してください。環境変数の引き継ぎは Niri のセッション連携を優先し、独自の起動処理を追加する前に再ログインして確認してください。
+`NIRI_SOCKET` が対象セッションのソケットを指し、`niri msg outputs` で有効な出力を取得できることを確認してください。環境変数の引き継ぎには既存のセッション連携を優先してください。
 
-Keyveil 導入後、設定の管理元で `config.kdl` の `binds` ブロックへ、空いているキーに合わせて統合してください。[Niri のキーバインド](https://github.com/niri-wm/niri/blob/main/docs/wiki/Configuration%3A-Key-Bindings.md)
+## Keyveil 導入後
+
+フォーカスキーと表示先モニターは個別に任意です。希望がない項目は追加・変更しません。表示先を固定する場合だけ、`niri msg outputs` で確認した接続中の出力名を利用者に選んでもらいます。Home Manager では `services.keyveil.settings.overlay.output = "DP-1";` の出力名を置き換えて再適用します。手動管理では `config.toml` の `[overlay]` に `output` を指定します。`keyveil config check`、`keyveil reload` の順に実行し、実際の表示先を確認してください。
+
+[キーバインド](https://niri-wm.github.io/niri/Configuration:-Key-Bindings.html)を追加する場合は、使用中の `config.kdl` の `binds` に空いているキーを選んで統合します。
 
 ```kdl
 binds {
@@ -12,4 +16,4 @@ binds {
 }
 ```
 
-`niri validate` で設定を確認してください。導入後は `keyveil doctor` の `compositor.config` が `niri` であることと、[共通のフォーカス確認](common.md)を実施してください。
+`niri validate` で検証します。別の設定ファイルを使う場合は `niri validate --config ファイル名` で起動時と同じファイルを指定してください。反映後は[共通の診断・フォーカス確認](common.md#導入後の自動起動とフォーカス)を実施してください。

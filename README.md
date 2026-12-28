@@ -35,47 +35,9 @@ Introduction: https://github.com/T4ko0522/keyveil/blob/main/install.md
 
 ### NixOS と Home Manager
 
-以下は Home Manager を単独で使う場合の例です。NixOS に組み込んでいる場合は、[組み込み構成の手順](prompts/distribution/nixos.md#keyveil-の導入)を参照してください。
+[Flake に Keyveil を追加](prompts/distribution/nixos.md#keyveil-の導入)したら、Home Manager の管理方法に応じて[単独構成](prompts/distribution/nixos.md#home-manager-単独構成)または [NixOS 組み込み構成](prompts/distribution/nixos.md#nixos-組み込み構成)の手順に進んでください。
 
-既存の `flake.nix` に入力を追加します。
-
-```nix
-inputs.keyveil.url = "github:T4ko0522/keyveil";
-```
-
-`outputs` の引数に `keyveil` を追加し、対象ユーザーの `homeManagerConfiguration` の `modules` に次のように追記します。
-
-```nix
-modules = [
-  ./home.nix
-  keyveil.homeManagerModules.default
-  { services.keyveil.enable = true; }
-];
-```
-
-<details>
-<summary>バイナリキャッシュを使う場合（任意）</summary>
-
-`x86_64-linux` の標準パッケージは、ビルド結果がキャッシュにあればダウンロードできます。`nix.t4ko.pet` の署名鍵を信頼する場合は、初回の `home-manager switch` の前に次の設定を NixOS のシステム構成に追加して反映してください。この鍵の信頼は Keyveil 以外のパッケージにも及びます。
-
-```nix
-{
-  nix.settings = {
-    extra-substituters = [ "https://nix.t4ko.pet" ];
-    extra-trusted-public-keys = [
-      "nix.t4ko.pet-1:0eRO18L1/5diWYWboKKPTejQGhGCHNITwELiUaX7Kps="
-    ];
-  };
-}
-```
-
-</details>
-
-`home-manager switch` で本体と常駐サービスを導入し、Wayland セッションで `keyveil doctor` を実行します。
-
-[認証連携](docs/phase-6-desktop/desktop.md#home-manager-の個別設定)は既定で無効です。たとえば、sudo のパスワードを Keyveil で入力するには、NixOS で通常の sudo 用の認可サービスを設定し、`keyveil integrations` で `sudo.broker` が `socket` になったことを確認します。
-
-次に、`home.nix` に `services.keyveil.sudoAskpass = true;` を追加して再適用し、新しい端末で `sudo -A` を使います。[Bash、Zsh、Fish で `-A` を省略する設定](docs/phase-6-desktop/desktop.md#端末での-sudo)もあります。
+AI Sudo、`sudo -A`、OpenPGP、SSH、Git HTTPS には、コンポジターが対象ユーザーの権限でシステムサービスの主プロセスとして動作する必要があります。[認可条件](prompts/distribution/nixos.md#認可サービスの設定)を満たさない連携は `false` にし、既存の認証先を維持してください。
 
 ### その他の Linux 環境
 
@@ -96,7 +58,7 @@ AppImage の通常起動では認可サービスは導入されません。`keyv
 
 ### AI sudo
 
-> OpenCode（`deepseek-v4.1-flash-free`）が OS 名を確認する場面です。
+> OpenCode（`deepseek-v4.1-flash-free`）が OS 名を確認する場面
 
 ![OpenCode 経由の DeepSeek で uname -s を実行するときの認証から、完了表示が消えるまで](assets/opencode-deepseek.gif)
 
@@ -111,7 +73,7 @@ AppImage の通常起動では認可サービスは導入されません。`keyv
 ![nh プラグインのプレビューでパッケージ差分を開き、追加・削除と Neovim の更新を確認する様子](assets/nh-preview.gif)
 
 普段の `ssh` で Keyveil を使うには、 **[SSH プラグイン](plugin/ssh/README.md) の有効化をおすすめします**。\
-NixOS で [SSH 用の認可サービスと接続先、鍵を設定](docs/phase-5-credentials/credentials.md#ssh-の応答先)し、Home Manager で `services.keyveil.plugins.ssh.enable = true;` を指定します。
+NixOS で [SSH 用の認可サービスと接続先、鍵を設定](docs/phase-5-credentials/credentials.md#ssh-の応答先)し、Home Manager で `services.keyveil.settings.plugins.ssh.enable = true;` を指定します。
 
 > プラグインを有効にすると、`ssh user@別名` の対話ログインでパスフレーズの入力から接続完了までを Keyveil が表示します。`ssh host ls` や Git、rsync は従来どおり OpenSSH を使います。
 

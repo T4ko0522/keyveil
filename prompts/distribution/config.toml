@@ -1,0 +1,57 @@
+[plugins]
+ssh.enable = false
+age.enable = false
+pkcs11.enable = false
+nh.enable = false # AppImage には未収録
+
+[overlay]
+# 固定する場合は、接続中の出力名に置き換えます。
+# output = "DP-1"
+follow_active_output = false # 要求開始時の作業モニターを選ぶ
+hide_on_fullscreen = false
+
+# モニターごとに変える場合は、見出しと変更する項目のコメントを外します。
+# [overlay.monitors."DP-1"]
+# scale = 1.0
+# width = 604.0
+# font_size = 11.0
+# hide_on_fullscreen = false
+
+[touch]
+openpgp_detector = false
+# pam-u2f の待機ファイルを確認し、常駐開始前に用意できる場合だけ指定します。
+# waiting_file = "/run/user/1000/pam-u2f-authpending"
+
+[notifications]
+desktop = true
+sound = false # canberra-gtk-play が必要
+speech = false # spd-say が必要
+# タッチ待ちとキーの抜き忘れを知らせるまでの秒数。省略時はそれぞれ無効です。
+# waiting_after_seconds = 15
+# key_left_after_seconds = 120
+
+[theme]
+scale = 1.0
+font_size = 11.0
+width = 604.0
+background = [0.0, 0.0, 0.0, 1.0]
+foreground = [0.93, 0.95, 0.98, 1.0]
+radius = 32.0
+animation = true
+
+[logging]
+level = "info"
+
+[audit]
+enabled = true
+retention_days = 30
+max_size_mb = 50
+include_arguments = false
+include_cwd = false
+include_impact = false
+
+[agent_sudo]
+use_auth_cache = false
+mcp = false
+# sudo と PAM の認証条件に合わせて指定します。yubikey はパスワード入力を拒否します。
+# auth_mode = "yubikey"

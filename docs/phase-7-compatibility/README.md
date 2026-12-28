@@ -1,6 +1,16 @@
 # Phase 7　対応環境の拡張
 
-[AppImage の自動公開](compatibility.md#appimage-の作成)を追加。actionlint と GitHub CLI を模擬した新規作成・更新・下書き公開・チェックサム不一致の試験が通過した。実際の公開は次のタグ発行時に確認する。
+[AppImage 用の設定例](../../prompts/distribution/config.toml)を現行の全 35 項目と照合した。初期設定とコメントを外した例は現行実装と配布版 v0.1.0 で読み込みに成功。標準・変更後の保存先でファイルの欠落と不正な設定を検出し、初期状態で全プラグインが無効になることを確認した。
+
+NixOS の手動導入と AI 経由の導入を[フル構成](../../prompts/distribution/nixos.md)に一本化し、不要な項目は `false` で残す。単独・組み込みの両構成で追加連携を無効にした場合も評価が通り、認可ソケット、待機ファイル指定、Claude Code のフックが生成されないことを確認した。
+
+x86_64-linux で Home Manager の単独・組み込み構成を評価し、生成した TOML の 4 プラグインとタッチ通知、Claude Code の 3 フック、システム側のソケット定義を確認した。実機での表示・認証は未確認。
+
+NixOS 以外の[導入案内](../../install.md)を更新。Sway 1.12、Niri 26.04、Hyprland 0.57.2 で設定例の構文を検証した。AppImage v0.1.0 の展開実行で導入計画、systemd と Git の設定出力、プラグインの有効化・解除を確認。[AI Sudo のパスワード入力 #112](https://github.com/T4ko0522/keyveil/issues/112)に必要なファイルは未収録。実機の認証は未検証。
+
+[NixOS の導入手順](../../prompts/distribution/nixos.md)に組み込み構成の例と別 Flake 間のリビジョン指定を追加し、README の SSH 設定を修正した。x86_64-linux で Home Manager の単独・組み込み両構成を評価し、組み込み構成で認可 5 経路のソケット定義を確認した。実機には未適用。
+
+[AppImage の自動公開](compatibility.md#appimage-の作成)を追加。actionlint と GitHub CLI を模擬した新規作成・更新・下書き公開・チェックサム不一致の試験が通過した。[v0.1.0 の公開](https://github.com/T4ko0522/keyveil/actions/runs/52332484076)と x86_64 版の SHA-256 の一致を確認した。
 
 [AppImage からの認可サービス導入と撤去](../../prompts/distribution/appimage.md#認可サービスの設定)に対応。[配布版の検証](compatibility.md#検証範囲)を完了。実機の Wayland セッションでの認証成功は未確認。
 

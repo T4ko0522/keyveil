@@ -1,13 +1,15 @@
 # Hyprland
 
-[セッション共通の準備](common.md)を実施してください。既に UWSM または Home Manager でセッションを管理していれば、その起動方法を維持してください。systemd 連携がない場合は、OS が提供する UWSM を導入し、ディスプレイマネージャーの UWSM 対応 Hyprland セッション、またはログイン済み TTY から `uwsm start hyprland.desktop` で起動する構成を提案してください。デスクトップファイル名はインストールされたものを確認してください。[Hyprland の systemd 起動](https://wiki.hypr.land/0.51.0/Useful-Utilities/Systemd-start/)
+[セッション共通の準備](common.md)に沿って、既存の起動方法と `hyprctl version` を確認してください。現行版は [systemd のセッション連携](https://wiki.hypr.land/configuring/extra/systemd/)を内蔵しています。`graphical-session.target` が連動していれば手動の target や起動処理は追加しません。[UWSM](https://wiki.hypr.land/useful-utilities/uwsm/) を使用中なら既存の管理方法を維持します。
 
-`HYPRLAND_INSTANCE_SIGNATURE` が対象のインスタンスを示し、`hyprctl monitors` で有効な出力を取得できることを確認してください。UWSM の環境引き継ぎを確認し、不足する場合は共通手順で識別変数も渡してください。
+新しく TTY から起動する場合は、[公式の起動手順](https://wiki.hypr.land/getting-started/master-tutorial/)に従い、対象ユーザーで `start-hyprland` を使います。`HYPRLAND_INSTANCE_SIGNATURE` が対象のインスタンスを示し、`hyprctl monitors` で有効な出力を取得できることを確認してください。
 
-Keyveil 導入後、使用中のバージョンと設定形式を確認してください。以下は `hyprland.conf` 形式の例です。空いているキーを選び、設定の管理元に反映してください。[Hyprland のキーバインド](https://wiki.hypr.land/0.51.0/Configuring/Binds/)
+## Keyveil 導入後
 
-```ini
-bind = SUPER SHIFT, K, exec, keyveil focus
+フォーカスキーを追加する場合は、空いているキーを選びます。次は [Lua のキーバインド](https://wiki.hypr.land/configuring/core/binds/)（`hyprland.lua`）の例です。既存の `hyprland.conf` に Lua のコードを追記しないでください。
+
+```lua
+hl.bind("SUPER + SHIFT + K", hl.dsp.exec_cmd("keyveil focus"))
 ```
 
-`hyprctl reload` の結果を確認してください。Keyveil は layer-shell を使うため、通常のウィンドウに対するフォーカスルールを追加する前に既定動作を確認してください。導入後は `keyveil doctor` の `compositor.config` が `hyprland` であることと、[共通のフォーカス確認](common.md)を実施してください。
+`Hyprland --verify-config --config ファイル名` で対象の設定を検証します。反映後は `hyprctl configerrors` と[共通の診断・フォーカス確認](common.md#導入後の自動起動とフォーカス)で結果を確認してください。Keyveil は layer shell を使うため、通常のウィンドウ用ルールを追加する前に既定動作を確認します。

@@ -1,15 +1,21 @@
 # Ubuntu
 
-`ID=ubuntu` とバージョンを確認し、[AppImage 共通手順](appimage.md)の事前準備を実施してください。以下から選択機能に必要な未導入パッケージを選び、`apt-cache policy パッケージ名` で導入候補を確認してください。
+`ID=ubuntu` とバージョンを確認し、[AppImage 共通手順](appimage.md)に従ってください。以下から選んだ機能の不足分だけを `apt-cache policy パッケージ名` で確認します。
 
-| 用途 | パッケージ |
+| 用途 | パッケージ候補 |
 | --- | --- |
-| FUSE 2 が必要な AppImage | Ubuntu 22.04 は `libfuse2`、24.04 は `libfuse2t64` |
-| Git | `git` |
+| 表示と入力 | `libwayland-client0`、`libxkbcommon0`、`libfontconfig1`、`libvulkan1` |
+| 環境変数の引き継ぎ（`dbus-update-activation-environment`） | `dbus-bin` |
+| FUSE での起動（`fusermount3`） | `fuse3` |
+| Wayland ソケットの ACL 管理 | `acl` |
+| Git | `git`、HTTPS には `ca-certificates` |
 | GPG、既存の Pinentry | `gnupg`、`gpg-agent`、`pinentry-curses` |
+| OpenPGP カード | `scdaemon` |
 | SSH クライアントとエージェント | `openssh-client` |
-| sudo | `sudo` |
+| sudo | `sudo-rs` または `sudo`（対象リリースの提供元を確認） |
 | YubiKey の管理ツール | `yubikey-manager` |
 | PC/SC が必要な機能 | `pcscd`、`libccid` |
 
-承認後、`apt update`、`apt install パッケージ名...` を管理者権限で実行してください。既存の GUI Pinentry があれば維持してください。他の Ubuntu バージョンでは対象リリースのパッケージ名を確認してください。候補がなければ対象リリースの Universe 提供状況を確認し、リポジトリ追加を変更案に含めてください。[公式パッケージ検索](https://packages.ubuntu.com/)と [AppImage の FUSE 案内](https://docs.appimage.org/user-guide/troubleshooting/fuse.html)を参照してください。
+[Ubuntu 25.10 以降では sudo-rs が既定](https://documentation.ubuntu.com/release-notes/26.04/summary-for-lts-users/#sudo-rs)です。使用中の `/usr/bin/sudo` と `-A` の対応を確認し、導入のために既定の実装を切り替えないでください。
+
+[公式パッケージ検索](https://packages.ubuntu.com/)で対象リリースの提供状況を確認します。Universe の有効化が必要なら変更案に含めてください。承認後に管理者権限で `apt update`、`apt install パッケージ名...` を実行し、既存の GUI Pinentry は維持します。

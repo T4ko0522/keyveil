@@ -116,26 +116,13 @@
             in
             if config.targets.genericLinux.enable then packages.linux else packages.default
           );
-          services.keyveil.plugins.nh.package =
-            lib.mkDefault
-              self.packages.${pkgs.stdenv.hostPlatform.system}.keyveil-plugin-nh;
-          services.keyveil.plugins.ssh.package = lib.mkDefault (
-            pkgs.callPackage ./plugin/ssh/package.nix {
-              keyveil = config.services.keyveil.package;
-            }
-          );
-          services.keyveil.plugins.age.package =
-            lib.mkDefault
-              self.packages.${pkgs.stdenv.hostPlatform.system}.keyveil-plugin-age;
-          services.keyveil.plugins.pkcs11.package =
-            lib.mkDefault
-              self.packages.${pkgs.stdenv.hostPlatform.system}.keyveil-plugin-pkcs11;
         };
       packages = forLinux (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
           package = pkgs.callPackage ./nix/package.nix {
+            plugins = self.packages.${system};
             fontPaths = fonts pkgs;
             runtimeLibraryPath = runtimeLibraryPath pkgs;
           };
@@ -146,10 +133,7 @@
               hostPrograms pkgs
               // nixosPrograms
               // {
-                # Pin the exact optional presenter without pulling nh into every installation.
-                KEYVEIL_NH_PRESENTER = builtins.unsafeDiscardStringContext "${
-                  self.packages.${system}.keyveil-plugin-nh
-                }/bin/.keyveil-nh-wrapped";
+                KEYVEIL_NH_PRESENTER = "${self.packages.${system}.keyveil-plugin-nh}/bin/.keyveil-nh-wrapped";
               };
           };
           linux = package.override { programs = hostPrograms pkgs; };

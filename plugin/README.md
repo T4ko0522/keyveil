@@ -1,11 +1,35 @@
 # Keyveil のプラグイン
 
-プラグインはツールごとに導入する。常駐プロセスはプラグインを探索しない。
+AppImage と Nix パッケージは SSH、age、PKCS#11 を同梱する。NixOS 版には nh も含む。すべて既定で無効。使う機能の認可サービスや鍵は先に設定する。
 
 - [普段の ssh で接続完了を表示する](ssh/README.md)
 - [age と agenix の YubiKey 認証](age/README.md)
 - [PIV ・ PKCS#11 の PIN 入力とタッチ通知](pkcs11/README.md)
 - [nh のローカルシステム切り替え](nh/README.md)
+
+## 有効化と解除
+
+`~/.config/keyveil/config.toml` に使う機能を指定する。
+
+```toml
+[plugins]
+ssh.enable = true
+age.enable = false
+pkcs11.enable = false
+nh.enable = false
+```
+
+手動で管理する場合は、シェルの起動設定で次のディレクトリを PATH の先頭に追加する。
+
+```sh
+export PATH="${XDG_DATA_HOME:-$HOME/.local/share}/keyveil/current/bin:$PATH"
+```
+
+設定変更後と本体更新後に `keyveil plugins apply` を実行する。無効にするには項目を削除するか `false` にして再適用する。未対応の機能を有効にした場合は変更を適用しない。反映後は新しい端末で `command -v ssh` などを使って優先順位を確認する。
+
+`keyveil plugins list` は設定とリンクの状態を表示する。`pending` は未反映、`unsupported` は使用中の配布物で非対応を示す。`active` はリンクが有効な状態で、認証の成功までは確認しない。
+
+Home Manager は PATH の追加と適用を行う。従来の `services.keyveil.plugins.<名前>.enable` は `services.keyveil.settings.plugins.<名前>.enable` に移し、個別の `package` 指定は削除する。設定を手動管理する場合は `settings` を省略する。手動で SSH プラグインを有効にするときは、エイリアスが優先されるため Home Manager の `sshAskpass` は無効にする。
 
 ## 昇格用の Provider プラグイン
 

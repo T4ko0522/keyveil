@@ -5,7 +5,7 @@ Wayland セッションで [Home Manager](../../README.md) の次の設定を有
 ```nix
 services.keyveil = {
   enable = true;
-  plugins.pkcs11.enable = true;
+  settings.plugins.pkcs11.enable = true;
 };
 ```
 
@@ -19,9 +19,12 @@ services.keyveil = {
 `pkcs11-tool` で YubiKey の PIV を使うには、同梱の [YKCS11](https://developers.yubico.com/yubico-piv-tool/YKCS11/) を指定する。モジュールは PIN を受け取るため、信頼できるものだけを選ぶ。
 
 ```sh
+# Nix
 bin=$(dirname "$(readlink -f "$(command -v pkcs11-tool)")")
 pkcs11-tool --module "$bin/../lib/keyveil/libykcs11.so" --login --list-objects
 ```
+
+AppImage では `pkcs11-tool --module libykcs11.so --login --list-objects` で同梱版を使う。
 
 明示的に渡した PIN、PIV の標準入力指定、機器側での認証、管理者用の入力、PIN の変更やロック解除は元のツールが扱う。Keyveil で取り消した場合や表示できない場合は端末で再入力を求めない。残り 1 回またはロックが通知されたときは入力を止める。
 

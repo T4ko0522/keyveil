@@ -1,5 +1,7 @@
 # Phase 6　デスクトップ統合
 
+[同梱プラグイン](../../plugin/README.md) の設定と切り替えを実装。Nix なしの Debian 12（x86_64）で AppImage を展開実行し、SSH ・ age ・ PKCS#11 の個別の有効化と解除、nh の適用拒否と既存リンクの維持を確認。配布テスト 3 件、模擬トークンによる PIV ・ PKCS#11 の 7 件が成功。実機認証と FUSE 起動は未確認。
+
 [一般の sudo のエイリアス #99](https://github.com/T4ko0522/keyveil/issues/99) を[Home Manager](desktop.md#端末での-sudo) に追加。Bash、Zsh、Fish で各 14 条件を検証し、ローカルの Wayland 対話時だけ有効になることと、既存の定義を保つことを確認した。実際の sudo は起動していない。
 
 [Git SSH 署名の診断 #67](https://github.com/T4ko0522/keyveil/issues/67) を修正。SSH と OpenPGP の設定を分け、リポジトリ側の上書きと解除を含む 4 件で、選択した署名プログラムと設定元の表示を確認した。

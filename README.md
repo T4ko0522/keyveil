@@ -113,7 +113,7 @@ install.md に従って Keyveil を導入して
 
 ![nh プラグインのプレビュー。パッケージの追加と削除、Neovim の更新とサイズの変化を表示](assets/nh-preview.png)
 
-[SSH プラグイン](plugin/ssh/README.md)は、登録済みの接続先に `ssh user@別名` でログインすると、接続完了を表示します。[age と agenix](plugin/age/README.md)、[PIV と PKCS#11](plugin/pkcs11/README.md) の連携も[個別に導入](plugin/README.md)できます。
+[SSH プラグイン](plugin/ssh/README.md)は、登録済みの接続先に `ssh user@別名` でログインすると、接続完了を表示します。[age と agenix](plugin/age/README.md)、[PIV と PKCS#11](plugin/pkcs11/README.md) の連携も[設定ファイルで有効化](plugin/README.md)できます。
 
 ## 対応環境
 

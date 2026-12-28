@@ -16,8 +16,18 @@ jobs:
           cache: 'off'
       - name: Build Linux binaries on Debian 12
         run: |
-          docker run --rm -v "$PWD:/src" -w /src rust:bookworm \
+          sources=$(mktemp -d)
+          for pair in age:age-plugin-yubikey piv:yubico-piv-tool opensc:opensc; do
+            src=$(nix build --no-link --print-out-paths --impure --expr \
+              '((builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem}).'"${pair#*:}".src)
+            cp -r "$src" "$sources/${pair%:*}"
+          done
+          docker run --rm -v "$sources:/sources:ro" -v "$PWD:/src" -w /src rust:bookworm bash -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends libpcsclite-dev gengetopt check cmake libtool autoconf automake patchelf zlib1g-dev libssl-dev pkg-config
+            bash packaging/appimage/plugins.sh
             cargo build --locked --release -j 2 --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials
+          '
       - name: Package and test the AppImage
         run: |
           nix run .#appimage -- target/release

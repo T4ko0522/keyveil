@@ -42,6 +42,13 @@ writeShellApplication {
       }
       install -Dm755 "$bin/$name" "$app/usr/bin/$name"
     done
+    plugins="$bin/plugins"
+    for tool in ssh/bin/ssh age/bin/age-plugin-yubikey age/libexec/keyveil-plugin-age \
+        pkcs11/bin/{yubico-piv-tool,pkcs11-tool,keyveil-plugin-pkcs11}; do
+      test -x "$plugins/$tool"
+    done
+    mkdir -p "$app/usr/libexec/keyveil"
+    cp -r "$plugins" "$app/usr/libexec/keyveil/"
     install -m755 ${../packaging/appimage/AppRun} "$app/AppRun"
     install -m644 ${../packaging/appimage/keyveil.desktop} "$app/keyveil.desktop"
     install -m644 ${../assets/keyveil.svg} "$app/keyveil.svg"

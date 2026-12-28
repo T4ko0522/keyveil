@@ -61,34 +61,6 @@ in
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
     gnomeKeyring = lib.mkEnableOption "Keyveil GNOME Keyring system prompter (GCR 4)";
     systemdPasswordAgentSystemWide = lib.mkEnableOption "Keyveil for system-wide systemd password requests";
-    plugins.ssh = {
-      enable = lib.mkEnableOption "Keyveil wrapper for the ssh command";
-      package = lib.mkOption {
-        type = lib.types.package;
-        description = "Keyveil SSH plugin package providing ssh";
-      };
-    };
-    plugins.nh = {
-      enable = lib.mkEnableOption "Keyveil plugin for local nh os switch";
-      package = lib.mkOption {
-        type = lib.types.package;
-        description = "Keyveil nh plugin package with the supported nh executable";
-      };
-    };
-    plugins.age = {
-      enable = lib.mkEnableOption "Keyveil plugin for age-plugin-yubikey and agenix";
-      package = lib.mkOption {
-        type = lib.types.package;
-        description = "Keyveil age plugin package providing age-plugin-yubikey";
-      };
-    };
-    plugins.pkcs11 = {
-      enable = lib.mkEnableOption "Keyveil plugin for PIV and PKCS#11 tools";
-      package = lib.mkOption {
-        type = lib.types.package;
-        description = "Keyveil plugin package providing yubico-piv-tool and pkcs11-tool";
-      };
-    };
     package = lib.mkOption {
       type = lib.types.package;
       description = "Keyveil package containing keyveild and keyveil";
@@ -127,13 +99,14 @@ in
         }
       ]
     );
-    home.packages = [
-      cfg.package
-    ]
-    ++ lib.optional cfg.plugins.ssh.enable (lib.hiPrio cfg.plugins.ssh.package)
-    ++ lib.optional cfg.plugins.nh.enable (lib.hiPrio cfg.plugins.nh.package)
-    ++ lib.optional cfg.plugins.age.enable (lib.hiPrio cfg.plugins.age.package)
-    ++ lib.optional cfg.plugins.pkcs11.enable (lib.hiPrio cfg.plugins.pkcs11.package);
+    home.packages = [ cfg.package ];
+    home.sessionPath = [ "${config.xdg.dataHome}/keyveil/current/bin" ];
+    home.activation.keyveilPlugins = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+      if [[ -f "${config.xdg.configHome}/keyveil/config.toml" || -f "${config.xdg.dataHome}/keyveil/current/links.json" ]]; then
+        run env XDG_CONFIG_HOME=${lib.escapeShellArg config.xdg.configHome} XDG_DATA_HOME=${lib.escapeShellArg config.xdg.dataHome} \
+          ${cfg.package}/bin/keyveil plugins apply
+      fi
+    '';
     systemd.user.services = {
       keyveil-keyring = lib.mkIf cfg.gnomeKeyring {
         Unit = {
@@ -187,7 +160,7 @@ in
       {
         ssh-add = lib.mkDefault (lib.getExe' cfg.package "keyveil-ssh-add");
       }
-      // lib.optionalAttrs (!cfg.plugins.ssh.enable) {
+      // lib.optionalAttrs (!(cfg.settings.plugins.ssh.enable or false)) {
         ssh = lib.mkDefault (lib.getExe' cfg.package "keyveil-ssh");
       }
     );

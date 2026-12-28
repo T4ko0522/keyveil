@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+[AppImage の AI Sudo #112](https://github.com/T4ko0522/keyveil/issues/112) に着手。ヘルパーと照合用 unit が導入計画から漏れているため、AI Sudo 単独と通常の sudo 併用時の配置を検証する。
+
 [AppImage 用の設定例](../../prompts/distribution/config.toml)を現行の全 35 項目と照合した。初期設定とコメントを外した例は現行実装と配布版 v0.1.0 で読み込みに成功。標準・変更後の保存先でファイルの欠落と不正な設定を検出し、初期状態で全プラグインが無効になることを確認した。
 
 NixOS の手動導入と AI 経由の導入を[フル構成](../../prompts/distribution/nixos.md)に一本化し、不要な項目は `false` で残す。単独・組み込みの両構成で追加連携を無効にした場合も評価が通り、認可ソケット、待機ファイル指定、Claude Code のフックが生成されないことを確認した。

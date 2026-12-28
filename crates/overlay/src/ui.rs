@@ -453,6 +453,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .then(|| command_block(s, animate, body_font, width));
     const CODE_GAP: f32 = 8.;
     const FIELD_HEIGHT: f32 = 44.;
+    const FIELD_BOTTOM_INSET: f32 = 16.;
     let auth_hint = code.as_ref().and_then(|_| review::auth_hint(s));
     let confirmation = (s.expanded() && s.scene == Scene::Confirm)
         .then(|| confirm::actions(s, details_width, body_font, animate));
@@ -519,13 +520,10 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             + 32.
             + CODE_GAP
             + command_height
-            + 20.
             + if secret {
-                CODE_GAP + caption_height + FIELD_HEIGHT
-            } else if auth_hint.is_some() {
-                CODE_GAP + line_height.max(16.)
+                CODE_GAP + caption_height + FIELD_HEIGHT + FIELD_BOTTOM_INSET
             } else {
-                0.
+                20. + auth_hint.map_or(0., |_| CODE_GAP + line_height.max(16.))
             };
         if details.is_empty() {
             fixed
@@ -543,7 +541,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             } else {
                 0.
             }
-            + 16.
+            + FIELD_BOTTOM_INSET
             + caption_height
             + if pin_notice.is_some() {
                 notice_height + 8.

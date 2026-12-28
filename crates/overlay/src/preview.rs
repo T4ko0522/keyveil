@@ -475,6 +475,8 @@ mod tests {
     #[test]
     fn sudo_previews_keep_the_review_and_mask_askpass_input() {
         use SudoAuthMode::*;
+        // The code font determines how many lines the expanded nh command occupies.
+        let fonts = crate::ui::fonts().unwrap();
         for (mode, scene) in [
             (Password, Scene::Secret),
             (Both, Scene::Secret),
@@ -494,7 +496,9 @@ mod tests {
             assert!(state.japanese && !state.secret.is_revealed());
             assert!(state.command.contains("\"-A\""));
             let size = crate::ui::overlay_size(&state.theme);
-            let mut rt = rune::Runtime::new(state, view, size, rune::Env::new(true, 1.));
+            let text = rune::text::TextSystem::new(fonts, crate::ui::FONT_FAMILIES);
+            let mut rt =
+                rune::Runtime::with_text(state, view, size, rune::Env::new(true, 1.), text);
             rt.frame(0.);
             assert_eq!(rt.find("secret-field").is_some(), scene == Scene::Secret);
             assert!(rt.find("command-block").is_some());
@@ -514,7 +518,14 @@ mod tests {
                         .rect;
                     y + h
                 };
-                assert!(bottom("plan-text") <= bottom("details") + 1.);
+                let plan_end = bottom("plan-text");
+                let viewport_end = bottom("details");
+                assert!(
+                    plan_end <= viewport_end + 1.,
+                    "plan ends at {plan_end}, viewport ends at {viewport_end}"
+                );
+                assert!(bottom("secret-field") < bottom("body"));
+                assert!(bottom("body") <= size.1);
             } else {
                 assert!(rt.find("agent-model").is_some());
             }

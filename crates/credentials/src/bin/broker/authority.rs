@@ -2,7 +2,7 @@ use keyveil_credentials::managed::DENIED;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     net::sockopt::socket_peercred,
-    process::{Pid, PidfdFlags, geteuid, pidfd_open},
+    process::{Pid, PidfdFlags, Signal, geteuid, pidfd_open, pidfd_send_signal},
 };
 use std::{
     fs, io,
@@ -82,6 +82,11 @@ impl Process {
 
     pub(super) fn live(&self) -> bool {
         ready(&self.fd, PollFlags::IN).is_ok_and(|p| p.is_empty())
+    }
+
+    pub(super) fn notify_resize(&self) {
+        // A concurrent exit must still report the child's own status.
+        let _ = pidfd_send_signal(&self.fd, Signal::WINCH);
     }
 
     pub(super) fn matches(&self, stream: &UnixStream) -> bool {

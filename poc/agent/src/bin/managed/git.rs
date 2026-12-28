@@ -208,7 +208,16 @@ pub(super) fn test() {
     println!("GIT_REJECTED");
     fs::write("checkout/sample", b"after").unwrap();
     run(&["-C", "checkout", "commit", "-qam", "updated"], None, true);
-    let push = ["-C", "checkout", "push", "-q", "origin", "main"];
+    let push = [
+        "-C",
+        "checkout",
+        "push",
+        "-q",
+        "origin",
+        "main",
+        "HEAD:refs/heads/feature@work",
+        "HEAD:refs/tags/機能",
+    ];
     run(&push, Some(Action::Lock), false);
     println!("GIT_LOCK");
     run(&push, Some(Action::Disconnect), false);
@@ -223,7 +232,16 @@ pub(super) fn test() {
     let remote = run(&["-C", "checkout", "rev-parse", "origin/main"], None, true);
     let local = run(&["-C", "checkout", "rev-parse", "HEAD"], None, true);
     assert!(local == remote);
-    let actual = run(&["ls-remote", URL, "refs/heads/main"], submit, true);
-    assert!(actual.starts_with(local.trim_ascii_end()));
+    let actual = run(&["ls-remote", "--refs", URL], submit, true);
+    let actual = String::from_utf8(actual).unwrap();
+    let oid = String::from_utf8(local).unwrap();
+    for name in [
+        "refs/heads/main",
+        "refs/heads/feature@work",
+        "refs/tags/機能",
+    ] {
+        let expected = format!("{}\t{name}", oid.trim_end());
+        assert!(actual.lines().any(|line| line == expected));
+    }
     println!("GIT_FETCHED");
 }

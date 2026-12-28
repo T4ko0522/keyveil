@@ -2,17 +2,70 @@
 use super::{
     input::{Action, enter},
     samples,
-    session::{Process, SW, wait_for},
+    session::{LIMIT, Process, SW, wait_for},
     status,
+};
+use rustix::{
+    pty::{OpenptFlags, ioctl_tiocgptpeer, openpt, unlockpt},
+    termios::{Winsize, tcgetwinsize, tcsetwinsize},
 };
 use std::{
     env, fs,
-    io::{self, Read},
-    os::unix::net::UnixStream,
+    io::{self, BufRead, BufReader, IsTerminal, Read},
+    os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Command, Stdio},
     thread,
     time::Duration,
 };
+
+pub(super) fn payload() {
+    if io::stdin().is_terminal() {
+        let dimensions = || {
+            let size = tcgetwinsize(io::stdin()).unwrap();
+            (size.ws_row, size.ws_col)
+        };
+        assert_eq!(dimensions(), (24, 80));
+        println!("SSH_PTY_READY");
+        wait_for("remote PTY resize", || dimensions() == (40, 120));
+    }
+    println!("SSH_AUTHENTICATED");
+}
+
+fn resize() {
+    let flags = OpenptFlags::RDWR | OpenptFlags::CLOEXEC | OpenptFlags::NOCTTY;
+    let master = openpt(flags).unwrap();
+    unlockpt(&master).unwrap();
+    let input = ioctl_tiocgptpeer(&master, flags).unwrap();
+    let set_size = |ws_row, ws_col| {
+        tcsetwinsize(
+            &master,
+            Winsize {
+                ws_row,
+                ws_col,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )
+        .unwrap()
+    };
+    set_size(24, 80);
+    let (reader, output) = UnixStream::pair().unwrap();
+    reader.set_read_timeout(Some(LIMIT)).unwrap();
+    let mut child = Process(
+        Command::new(format!("{SW}/keyveil-ssh"))
+            .arg("fixture@loop")
+            .stdin(input)
+            .stdout(OwnedFd::from(output))
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let mut lines = BufReader::new(reader).lines();
+    assert!(lines.any(|line| line.unwrap() == "SSH_PTY_READY"));
+    set_size(40, 120);
+    assert!(child.wait("interactive SSH").success());
+    assert!(lines.any(|line| line.unwrap() == "SSH_AUTHENTICATED"));
+}
 
 pub(super) fn seed() {
     let output = Command::new(format!("{SW}/ssh-keygen"))
@@ -162,6 +215,8 @@ pub(super) fn test() {
     let response = run("keyveil-ssh", &login, None, true);
     assert!(response == b"SSH_AUTHENTICATED\n");
     println!("SSH_AGENT");
+    resize();
+    println!("SSH_RESIZED");
     fs::write(
         "allowed_signers",
         format!("fixture@example.invalid {public}"),

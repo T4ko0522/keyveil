@@ -134,6 +134,7 @@ fn managed_ssh_in_disposable_guest() {
             "SSH_PUBLIC",
             "SSH_WITHDRAWN",
             "SSH_AGENT",
+            "SSH_RESIZED",
             "SSH_SIGN_CACHED",
             "SSH_SIGN",
         ],

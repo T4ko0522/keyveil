@@ -45,7 +45,7 @@ fn main() -> ExitCode {
         ("1100", Some("git")) => git::test(),
         ("1303", Some("seed-ssh")) => ssh::seed(),
         ("1100", Some("ssh")) => ssh::test(),
-        ("1100", Some("ssh-payload")) => println!("SSH_AUTHENTICATED"),
+        ("1100", Some("ssh-payload")) => ssh::payload(),
         ("0", Some("distribution")) => distribution::test(),
         ("0", Some("pam")) => return sudo::pam(),
         ("0", Some("sudo-payload")) => sudo::payload(),

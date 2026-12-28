@@ -11,10 +11,14 @@ use keyveil_credentials::managed::{
     ssh::{Operation, Policy},
     wire,
 };
+use rustix::termios::{Winsize, tcgetwinsize};
 use std::{
     env,
     io::{self, Write},
-    os::unix::{net::UnixStream, process::ExitStatusExt},
+    os::{
+        fd::OwnedFd,
+        unix::{net::UnixStream, process::ExitStatusExt},
+    },
     path::{Path, PathBuf},
     process::{self, Command, Stdio},
     thread,
@@ -23,6 +27,39 @@ use std::{
 
 const HOME: &str = "/var/lib/keyveil-ssh";
 const AGENT: &str = "/run/keyveil-ssh/agent.sock";
+
+// The desktop foreground process group gets SIGWINCH. OpenSSH runs in
+// another session, but reads its window size from this same input terminal.
+struct Terminal {
+    input: OwnedFd,
+    size: Winsize,
+}
+
+impl Terminal {
+    fn watch(op: &Operation, input: &OwnedFd) -> io::Result<Option<Self>> {
+        if matches!(
+            op,
+            Operation::Connect {
+                tty: None | Some(true),
+                ..
+            }
+        ) && let Ok(size) = tcgetwinsize(input)
+        {
+            return Ok(Some(Self {
+                input: input.try_clone()?,
+                size,
+            }));
+        }
+        Ok(None)
+    }
+
+    fn resized(&mut self) -> bool {
+        let Ok(size) = tcgetwinsize(&self.input) else {
+            return false;
+        };
+        std::mem::replace(&mut self.size, size) != size
+    }
+}
 
 fn identity(key: &str) -> PathBuf {
     Path::new(HOME).join("keys").join(key)
@@ -126,11 +163,12 @@ pub(super) fn serve(
     mut caller: UnixStream,
     peer: Process,
     op: &Operation,
-    input: Stdio,
-    output: Stdio,
+    input: OwnedFd,
+    output: OwnedFd,
 ) -> io::Result<()> {
     let agent = Process::service("keyveil-ssh-agent.service")?;
-    let (mut program, label) = command(op, input, output)?;
+    let mut terminal = Terminal::watch(op, &input)?;
+    let (mut program, label) = command(op, input.into(), output.into())?;
     let deadline = Instant::now() + LIMIT;
     let mut display = Some(target.display()?);
     let mut listener = Some(Listener::bind(Role::Ssh)?);
@@ -165,6 +203,9 @@ pub(super) fn serve(
         }
         let Some(channel) = &listener else {
             // No further credential requests are possible once authenticated.
+            if terminal.as_mut().is_some_and(Terminal::resized) {
+                issuer.notify_resize();
+            }
             thread::sleep(Duration::from_millis(100));
             continue;
         };
@@ -205,4 +246,51 @@ pub(super) fn serve(
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn interactive_connections_track_terminal_size_changes() {
+    use rustix::termios::tcsetwinsize;
+    use std::fs::File;
+
+    let input: OwnedFd = File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/ptmx")
+        .unwrap()
+        .into();
+    let connect = |tty| Operation::Connect {
+        name: "work".into(),
+        user: None,
+        port: None,
+        tty,
+    };
+    let mut size = Winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    for tty in [None, Some(true)] {
+        tcsetwinsize(&input, size).unwrap();
+        let mut terminal = Terminal::watch(&connect(tty), &input).unwrap().unwrap();
+        assert!(!terminal.resized());
+        size.ws_col += 20;
+        tcsetwinsize(&input, size).unwrap();
+        assert!(terminal.resized());
+        assert!(!terminal.resized());
+    }
+    assert!(
+        Terminal::watch(&connect(Some(false)), &input)
+            .unwrap()
+            .is_none()
+    );
+    let sign = Operation::Sign { key: "main".into() };
+    assert!(Terminal::watch(&sign, &input).unwrap().is_none());
+    let (pipe, _writer) = io::pipe().unwrap();
+    assert!(
+        Terminal::watch(&connect(None), &pipe.into())
+            .unwrap()
+            .is_none()
+    );
 }

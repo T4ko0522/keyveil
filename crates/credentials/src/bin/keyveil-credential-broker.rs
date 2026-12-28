@@ -92,10 +92,10 @@ impl Target {
         if let (Role::Git, Operation::Git(op)) = (self.role, &operation) {
             return git::serve(self, caller, peer, op, input, output);
         }
-        let (input, output) = (input.into(), output.into());
         if let (Role::Ssh, Operation::Ssh(op)) = (self.role, &operation) {
             return ssh::serve(self, caller, peer, op, input, output);
         }
+        let (input, output) = (input.into(), output.into());
         if self.role != Role::Gpg {
             return Err(DENIED.into());
         }

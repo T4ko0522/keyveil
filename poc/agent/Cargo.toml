@@ -8,6 +8,7 @@ name = "ssh_guest"
 path = "vm/ssh.rs"
 
 [dependencies]
+rustix = { version = "1", features = ["pty", "termios"] }
 serde_json = "1"
 keyveil-agent = { path = "../../crates/agent" }
 keyveil-daemon = { path = "../../crates/daemon" }

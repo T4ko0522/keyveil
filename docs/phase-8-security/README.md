@@ -1,5 +1,7 @@
 # Phase 8　セキュリティ強化
 
+[対話 SSH の端末サイズ変更 #104](https://github.com/T4ko0522/keyveil/issues/104) を修正。隔離 NixOS VM で、接続先の端末が手元の 24 行 80 列から 40 行 120 列への変更に追従することを確認した。
+
 [PR #102](https://github.com/T4ko0522/keyveil/pull/102) で指摘された [Git HTTPS の参照名検証 #103](https://github.com/T4ko0522/keyveil/issues/103) を修正。隔離 NixOS VM で `main` と `feature@work` の両ブランチ、`機能` タグを一括送信し、送信先の参照名とコミット ID の一致を確認した。
 
 [認可移行の第 6 段階](../adr/0004-broker-trust-boundary.md)まで隔離環境で検証を完了した。[AI Sudo の表示と起動許可](security.md#起動照合)を専用 UID に移し、[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#専用-uid-の表示と起動許可)で CLI ・ MCP の認証キャッシュ、保留・取消、表示先の不一致、ロックによる失効、[nh の構成切り替え](../poc/p05-sudo-lifecycle/implementation.md#nh-による構成の切り替え)を確認した。

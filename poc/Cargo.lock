@@ -224,6 +224,7 @@ dependencies = [
  "keyveil-agent",
  "keyveil-daemon",
  "keyveil-overlay",
+ "rustix",
  "serde_json",
  "tempfile",
  "wayland-client",

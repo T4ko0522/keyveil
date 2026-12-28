@@ -72,9 +72,8 @@ fn queued_interaction() -> (tempfile::TempDir, thread::JoinHandle<()>) {
     })
 }
 
-#[test]
-fn standalone_askpass_holds_the_panel_until_the_answer_is_written() {
-    let (dir, server) = peer(|mut p| {
+fn continued_interaction() -> (tempfile::TempDir, thread::JoinHandle<()>) {
+    peer(|mut p| {
         let Command::Request { id, .. } = command(&mut p) else {
             panic!()
         };
@@ -93,7 +92,48 @@ fn standalone_askpass_holds_the_panel_until_the_answer_is_written() {
             reply(&mut p, Event::Granted { id: id.clone() });
         }
         reply(&mut p, Event::Idle);
-    });
+    })
+}
+
+#[test]
+fn age_keeps_the_pin_panel_until_the_card_reports_completion() {
+    let (dir, server) = continued_interaction();
+    let mut ui = RuneUi::new(
+        dir.path().join("daemon.sock"),
+        Theme::default(),
+        Default::default(),
+    );
+    ui.render = |mut state, _, signals, delivery| {
+        let delivery = delivery.unwrap();
+        assert_eq!(state.operation, Some(CredentialOperation::Age));
+        state.secret.insert("dummy!");
+        state.submit_credential();
+        assert_eq!(state.scene, Scene::Running);
+        assert!(signals.continue_notification());
+        delivery.answer.send(state.take_answer().unwrap()).unwrap();
+        delivery.sent.recv_timeout(Duration::from_secs(3)).unwrap();
+        let Feedback::Age(control) = delivery.feedback else {
+            panic!("PIN delivery alone must not acknowledge the card operation");
+        };
+        assert_eq!(status(&control), Status::Touch);
+        assert_eq!(status(&control), Status::Completed);
+        None
+    };
+    let (control, mut plugin) = UnixStream::pair().unwrap();
+    let remaining = control.try_clone().unwrap();
+    let pin = ui.age_pin(Prompt::default(), control).unwrap();
+    pin.expose_secret(|value| assert!(value == "dummy!"));
+    drop(pin);
+    plugin.write_all(b"TS").unwrap();
+    ui.response_sent();
+    // The worker must consume both events before returning the display lease.
+    assert_eq!(status(&remaining), Status::Waiting);
+    server.join().unwrap();
+}
+
+#[test]
+fn standalone_askpass_holds_the_panel_until_the_answer_is_written() {
+    let (dir, server) = continued_interaction();
     let mut ui = RuneUi::new(
         dir.path().join("daemon.sock"),
         Theme::default(),

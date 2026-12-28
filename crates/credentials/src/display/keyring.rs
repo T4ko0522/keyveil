@@ -116,7 +116,7 @@ impl Session {
                         ui.output.clone(),
                         signals,
                         Delivery {
-                            source: "GNOME Keyring".into(),
+                            feedback: Feedback::Acknowledge("GNOME Keyring".into()),
                             answer: reply,
                             sent: delivered,
                         },
@@ -212,30 +212,7 @@ fn render_dialog(
             && signals.continue_notification()
             && delivery.answer.send(answer).is_ok()
         {
-            let mut sent = false;
-            monitor(&signals.revoked, stopped, |snapshot| {
-                let mut acknowledge = None;
-                if !sent {
-                    match delivery.sent.try_recv() {
-                        Ok(()) => {
-                            sent = true;
-                            acknowledge = Some(delivery.source.clone());
-                        }
-                        Err(mpsc::TryRecvError::Empty) => (),
-                        Err(mpsc::TryRecvError::Disconnected) => {
-                            let _ = snapshot.send(DialogStatus::Finished(None));
-                            return;
-                        }
-                    }
-                }
-                handle.update_if(move |state, _| {
-                    if let Some(source) = &acknowledge {
-                        state.acknowledge(source);
-                    }
-                    let _ = snapshot.send(completion(state, false));
-                    acknowledge.is_some()
-                });
-            });
+            wait_for_delivery(handle, &signals, stopped, delivery);
         }
         None
     });

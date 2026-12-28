@@ -22,3 +22,4 @@ P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は�
 | P14 | [ログと秘密情報の分離](p14-logging/summary.md) | P0 | なし | 拒否・受理・返却・取消・切断を実 journal で確認 | [手順](p14-logging/implementation.md) |
 | P15 | [複数コンポジター互換性](p15-compatibility/summary.md) | P2 | P02 ・ P03 ・ P04 ・ P12 | 部分検証 | [手順](p15-compatibility/implementation.md) |
 | P16 | [デスクトップ認証エージェント](p16-desktop-agents/summary.md) | P1 | P10 | systemd ・ Polkit と GCR の秘密交換を隔離検証、GCR 複数モードで切断後の入力とロック時の破棄を確認 | [手順](p16-desktop-agents/implementation.md) |
+| P17 | [認可サービスの信頼境界](p17-broker/summary.md) | P0 | P04 ・ P10 ・ P12 | NixOS の隔離 VM で専用 UID の分離、許可の一回性と失効を確認 | [手順](p17-broker/implementation.md) |

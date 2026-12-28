@@ -1,5 +1,7 @@
 # Phase 8　セキュリティ強化
 
+[認可移行の 6 段階](../adr/0004-broker-trust-boundary.md)を決定。[P17](../poc/p17-broker/summary.md) で NixOS のサービス分離を確認した。次は AI Sudo の表示と起動許可を移す。
+
 [昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) で `7769582` に残っていた 7 件に対策を実装。実行対象の制限、Keyring の内部 UI の分離、[systemd のユーザー要求停止](../phase-6-desktop/desktop.md#systemd-password-agent)を確認した。[AI Sudo の起動承認](security.md#起動照合)と [AskPass ・ Pinentry の認証元照合](../phase-5-credentials/credentials.md#認証元との接続)は正規プロセスへの信頼が残る。対象試験と Clippy は成功。実機での昇格と秘密入力は未検証。
 
 [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html) に対応し、本体と PoC の `zbus` を 6.9.0 に更新。3 つの `Cargo.lock` を `cargo audit` で検査し、脆弱性と警告はともに 0 件。隔離した D-Bus で認証の取り消し、セッションの失効、通知の表示と取り消し、デーモンの再起動要求を確認した。

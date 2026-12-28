@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["logging","credentials","agent","daemon","overlay","desktop"]
+members = ["logging","credentials","agent","daemon","overlay","desktop","broker"]
 
 [workspace.dependencies]
 zbus = "6.9.0"

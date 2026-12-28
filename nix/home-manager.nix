@@ -51,7 +51,7 @@ in
       '';
     };
     gitSigning = lib.mkEnableOption "Keyveil for Git signing";
-    pinentry = lib.mkEnableOption "Keyveil Pinentry for GnuPG";
+    pinentry = lib.mkEnableOption "GnuPG clients for Keyveil managed Pinentry";
     sshAskpass = lib.mkEnableOption "Keyveil AskPass for SSH";
     claudePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Claude Code";
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
@@ -98,6 +98,7 @@ in
     xdg.dataFile."keyveil/skills/keyveil-sudo/SKILL.md" = lib.mkIf cfg.installSkill {
       source = "${cfg.package}/share/keyveil/skills/keyveil-sudo/SKILL.md";
     };
+    warnings = lib.optional cfg.pinentry "Keyveil Pinentry requires the system credential broker. Use keyveil-gpg for signing and decryption. The desktop gpg-agent is unchanged.";
     assertions = [
       {
         assertion = !cfg.claudePreToolUse || config.programs.claude-code.enable;
@@ -166,13 +167,6 @@ in
       ];
     };
     programs.gpg.enable = lib.mkIf (cfg.gitSigning || cfg.pinentry) true;
-    services.gpg-agent = lib.mkIf cfg.pinentry {
-      enable = true;
-      pinentry = {
-        package = lib.mkForce cfg.package;
-        program = "keyveil-pinentry";
-      };
-    };
     programs.bash.initExtra = sudoAliasInit;
     programs.zsh.initContent = sudoAliasInit;
     programs.fish.interactiveShellInit = lib.mkIf enableSudoAlias (

@@ -53,29 +53,14 @@ pub(super) fn askpass() {
 
 pub(super) fn pinentry() {
     println!("KEYVEIL_INPUT helper=keyveil-pinentry");
-    let key = super::keyboard();
-    let mut session = None;
-    for (action, text) in Action::sequence() {
-        let pin = session.get_or_insert_with(Pinentry::start);
-        pin.send("GETPIN");
-        super::wait_interaction(&mut pin.child);
-        super::type_input(action, text, &key);
-        match action {
-            Action::Submit => {
-                pin.expect(&format!("D {text}"));
-                pin.expect("OK");
-            }
-            Action::Cancel | Action::Lock => pin.expect("ERR 83886179 canceled"),
-            Action::Disconnect => {
-                let Pinentry { mut child, reply } = session.take().unwrap();
-                drop(reply);
-                assert!(!child.wait("disconnected Pinentry").success());
-                diagnostics(&mut child);
-            }
-        }
+    // The test harness isn't an agent. The adapter must refuse both a
+    // direct request and a second attempt on the same Assuan connection.
+    let mut pin = Pinentry::start();
+    for request in ["GETPIN", "CONFIRM", "GETPIN"] {
+        pin.send(request);
+        pin.expect("ERR 83886179 canceled");
         wait_idle();
     }
-    let mut pin = session.unwrap();
     pin.send("BYE");
     pin.expect("OK");
     assert!(pin.child.wait("Pinentry").success());

@@ -178,7 +178,12 @@ fn with_lease<T>(
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     );
     let spec = Spec::new(id, kind, deadline, POLL, POLL).ok()?;
-    let client = Client::connect(path).ok()?;
+    let client = if path == Path::new(keyveil_daemon::CREDENTIAL_LEASE) {
+        Client::credential_lease()
+    } else {
+        Client::connect(path)
+    }
+    .ok()?;
     if Instant::now() >= deadline || disconnected(&response) {
         return None;
     }

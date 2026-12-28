@@ -15,7 +15,7 @@ const HOME: &str = "/var/lib/keyveil-gpg";
 const OBS: &str = "/run/keyveil-origin-test/observed";
 const SEED: &str = "/run/keyveil-origin-test/seed";
 const UID: &str = "Keyveil VM <fixture@example.invalid>";
-const MESSAGE: &[u8] = b"offline guest\n";
+pub(super) const MESSAGE: &[u8] = b"offline guest\n";
 
 pub(super) fn private() {
     assert_eq!(
@@ -123,7 +123,7 @@ fn issued(output: &Output) {
     fs::remove_file(OBS).unwrap();
 }
 
-pub(super) fn test() {
+fn prepare(identities: &[(&str, &str)]) {
     assert!(
         fs::metadata(Path::new(HOME).join("S.gpg-agent"))
             .unwrap()
@@ -131,22 +131,24 @@ pub(super) fn test() {
             .is_socket()
     );
     fs::create_dir(SEED).unwrap();
-    let key = command(
-        SEED,
-        &[
-            "--pinentry-mode",
-            "loopback",
-            "--passphrase-fd",
-            "0",
-            "--quick-generate-key",
-            UID,
-            "default",
-            "default",
-            "0",
-        ],
-        format!("{}\n", samples::FIRST).as_bytes(),
-    );
-    assert!(key.status.success());
+    for &(identity, sample) in identities {
+        let key = command(
+            SEED,
+            &[
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase-fd",
+                "0",
+                "--quick-generate-key",
+                identity,
+                "default",
+                "default",
+                "0",
+            ],
+            format!("{sample}\n").as_bytes(),
+        );
+        assert!(key.status.success());
+    }
     let _ = Command::new(format!("{SW}/gpgconf"))
         .args(["--homedir", SEED, "--kill", "gpg-agent"])
         .status()
@@ -162,6 +164,27 @@ pub(super) fn test() {
         Path::new(HOME).join("pubring.kbx"),
     )
     .unwrap();
+}
+
+pub(super) fn seed() {
+    use std::os::unix::fs::PermissionsExt;
+    prepare(&[
+        (UID, samples::FIRST),
+        ("Second <encrypt@example.invalid>", samples::NEXT),
+    ]);
+    let key = command(HOME, &["--export", "fixture@example.invalid"], &[]);
+    let cipher = encrypt("encrypt@example.invalid");
+    for (name, data) in [("public", key), ("cipher", cipher)] {
+        assert!(data.status.success() && !data.stdout.is_empty());
+        let path = Path::new("/run/keyveil-sample").join(name);
+        fs::write(&path, data.stdout).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    println!("GPG_SEEDED");
+}
+
+pub(super) fn test() {
+    prepare(&[(UID, samples::FIRST)]);
     let sign = || command(HOME, &["--detach-sign", "--output", "-"], MESSAGE);
     let signed = sign();
     assert!(signed.status.success() && !signed.stdout.is_empty());
@@ -182,19 +205,7 @@ pub(super) fn test() {
     assert!(sign().status.success());
     assert!(!Path::new(OBS).exists());
     println!("AGENT_CACHED");
-    let encrypted = command(
-        HOME,
-        &[
-            "--trust-model",
-            "always",
-            "--recipient",
-            "fixture@example.invalid",
-            "--encrypt",
-            "--output",
-            "-",
-        ],
-        MESSAGE,
-    );
+    let encrypted = encrypt("fixture@example.invalid");
     assert!(encrypted.status.success());
     assert!(
         Command::new(format!("{SW}/gpgconf"))
@@ -208,4 +219,20 @@ pub(super) fn test() {
     assert!(plain.status.success() && plain.stdout == MESSAGE);
     issued(&plain);
     println!("AGENT_DECRYPTED");
+}
+
+fn encrypt(recipient: &str) -> Output {
+    command(
+        HOME,
+        &[
+            "--trust-model",
+            "always",
+            "--recipient",
+            recipient,
+            "--encrypt",
+            "--output",
+            "-",
+        ],
+        MESSAGE,
+    )
 }

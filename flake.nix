@@ -20,6 +20,7 @@
         KEYVEIL_GIT_PROGRAM = "${pkgs.gitMinimal}/bin/git";
         KEYVEIL_FULL_GIT_PROGRAM = "${pkgs.git}/bin/git";
         KEYVEIL_GPG_AGENT_PROGRAM = "${pkgs.gnupg}/bin/gpg-agent";
+        KEYVEIL_GPG_PROGRAM = "${pkgs.gnupg}/bin/gpg";
         KEYVEIL_SSH_PROGRAM = "${pkgs.openssh}/bin/ssh";
         KEYVEIL_SSH_ADD_PROGRAM = "${pkgs.openssh}/bin/ssh-add";
         KEYVEIL_SSH_KEYGEN_PROGRAM = "${pkgs.openssh}/bin/ssh-keygen";

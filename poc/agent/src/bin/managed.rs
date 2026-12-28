@@ -1,4 +1,8 @@
 //! Offline broker probes. No operation is enabled outside this guest.
+#[path = "microvm/secrets/input.rs"]
+mod input;
+#[path = "managed/openpgp.rs"]
+mod openpgp;
 #[path = "managed/origin.rs"]
 mod origin;
 #[path = "microvm/samples.rs"]
@@ -7,6 +11,10 @@ mod samples;
 #[path = "microvm/session.rs"]
 mod session;
 
+#[path = "microvm/status.rs"]
+mod snapshot;
+use session::{SW, wait_for};
+use snapshot::status;
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -15,6 +23,18 @@ fn main() -> ExitCode {
     };
     match (uid.as_str(), env::args().nth(1).as_deref()) {
         ("1100", Some("private")) => origin::private(),
+        ("1100", Some("managed")) => {
+            let session = session::Session::start("[touch]\nopenpgp_detector=true\n");
+            let result = session
+                .command(&env::current_exe().unwrap())
+                .arg("openpgp")
+                .status()
+                .unwrap();
+            assert!(result.success());
+            println!("MANAGED_OK");
+        }
+        ("1100", Some("openpgp")) => openpgp::test(),
+        ("1302", Some("seed")) => origin::seed(),
         ("1302", Some("origin")) => origin::test(),
         ("1302", _) => origin::pinentry(),
         _ => return ExitCode::FAILURE,

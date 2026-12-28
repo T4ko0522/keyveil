@@ -309,6 +309,7 @@ dependencies = [
  "libc",
  "rune-edit",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "zbus",

@@ -139,5 +139,22 @@ pub(super) fn pinentry() -> &'static str {
             (key == "pinentry-program").then(|| PathBuf::from(value.trim()))
         })
         .next_back();
-    handler(path, "keyveil-pinentry")
+    match handler(path, "keyveil-pinentry") {
+        "configured" => "unmanaged",
+        status => status,
+    }
+}
+
+/// Inventory only. Never connect to a socket or claim the remote UI is ready.
+pub(super) fn broker(role: &str) -> &'static str {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let uid = rustix::process::geteuid().as_raw();
+    if uid != 0
+        && std::fs::symlink_metadata(format!("/run/keyveil-{role}-{uid}.sock"))
+            .is_ok_and(|m| m.file_type().is_socket() && m.uid() == uid && m.mode() & 0o777 == 0o600)
+    {
+        "socket"
+    } else {
+        "unavailable"
+    }
 }

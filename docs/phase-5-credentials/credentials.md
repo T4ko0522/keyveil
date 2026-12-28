@@ -14,7 +14,11 @@ Rune Runtime で入力欄の Enter、確認ボタン、折りたたみと取消�
 
 ## 認証元との接続
 
-AskPass と Pinentry は秘密の入力前と返却前に、親プロセスの生存、配布時に指定した実行ファイル、応答パイプを照合する。Pinentry は要求パイプも確認する。sudo 用の AskPass では、ホストの実効 UID が 0 の親はその権限を信頼し、実行ファイルと親側の FD の照合を省く。標準の呼び出しには一回限りの認可情報がないため、正規の親プロセス内部で動くコードまでは認証できない。
+[ADR 0004](../adr/0004-broker-trust-boundary.md) の第 3 段階から、Pinentry は `keyveil-gpg` が依頼した署名・復号だけを扱う。鍵は `keyveil-gpg` 専用 UID の `/var/lib/keyveil-gpg` で管理する。デスクトップの鍵やキャッシュは共有しない。
+
+サービスは、管理下の GPG が専用の状態出力に通知した Pinentry の PID、専用ソケットの接続元、systemd が管理する agent の親子関係を照合する。Pinentry も両方の Assuan パイプと親の実行ファイルを確認する。応答は表示ごとに一度だけ元の接続へ返す。デスクトップには署名や復号結果と必要な進捗だけが届く。表示先の失効、ロック、依頼元の切断、期限切れで中止する。[隔離 VM での確認](../poc/p19-managed-agent/implementation.md#本体との統合)を参照。
+
+## 移行前の動作記録
 
 2026-12-20、隔離した Sway 1.12 と専用の keyveild で検証。一時ディレクトリの gpg-agent に `keyveil-pinentry` を指定し、[未対応コマンドへの応答](https://github.com/T4ko0522/keyveil/issues/21)を修正後、試験データの復号とキャッシュによる再復号、入力中の Esc による取消、確認画面の OK 応答を確認した。
 
@@ -28,7 +32,7 @@ OpenSSH 10.6p2 の専用 sshd をループバックに限定して起動。初�
 
 ## GPG 署名完了の表示
 
-`keyveild` の起動中に Git が `keyveil-gpg` の先頭引数に `--status-fd=2` を指定して署名すると、GPG が `SIG_CREATED` を返し正常終了したときだけ完了を表示する。先頭にこの指定がない検証などの呼び出しは、引数を変えずに GPG に渡す。Home Manager の [gitSigning](../phase-6-desktop/desktop.md) で配布版を指定する。リポジトリ固有の署名指定が優先されるため、移行前にその作業ツリーで `keyveil integrations` を確認する。既存の GPG ラッパーを使う場合は `KEYVEIL_GPG_PROGRAM` にそのパスを指定する。
+Git では Home Manager の [gitSigning](../phase-6-desktop/desktop.md) を使い、署名鍵にはフィンガープリントを指定する。`keyveil-gpg` は `BEGIN_SIGNING`、`SIG_CREATED`、正常終了を確認して完了を表示する。署名・復号は管理サービスがなければ失敗する。`KEYVEIL_GPG_PROGRAM` が選べるのは公開鍵の一覧・署名検証・バージョン照会用の GPG だけ。
 
 ## 実機の OpenPGP カード
 

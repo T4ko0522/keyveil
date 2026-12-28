@@ -7,27 +7,33 @@
 }:
 let
   cfg = config.services.keyveil;
+  display = {
+    user = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "Desktop user with a statically assigned UID for protected operations.";
+    };
+    compositorUnit = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "Trusted system service whose MainPID owns the user's Wayland compositor.";
+    };
+    waylandSocket = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "Absolute Wayland socket path accessible to the selected service accounts.";
+    };
+  };
+  credentials = cfg.credentialBroker;
 in
 {
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil system-wide package availability";
-    sudoBroker = {
+    credentialBroker = display // {
+      openpgp.enable = lib.mkEnableOption "Keyveil managed GPG agent and Pinentry";
+    };
+    sudoBroker = display // {
       enable = lib.mkEnableOption "Keyveil protected AI sudo display";
-      user = lib.mkOption {
-        type = lib.types.str;
-        default = "";
-        description = "Desktop user with a statically assigned UID for AI sudo requests.";
-      };
-      compositorUnit = lib.mkOption {
-        type = lib.types.str;
-        default = "";
-        description = "Trusted system service whose MainPID owns the user's Wayland compositor.";
-      };
-      waylandSocket = lib.mkOption {
-        type = lib.types.str;
-        default = "";
-        description = "Absolute Wayland socket path accessible to the keyveil-sudo user.";
-      };
     };
     systemdPasswordAgent.users = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -78,6 +84,14 @@ in
           };
         };
       }
+      (lib.mkIf credentials.openpgp.enable (
+        import ./credential-broker.nix {
+          inherit lib pkgs;
+          package = cfg.package;
+          inherit (credentials) user compositorUnit waylandSocket;
+          uid = config.users.users.${credentials.user}.uid or null;
+        }
+      ))
       (lib.mkIf cfg.sudoBroker.enable (
         import ./sudo-broker.nix {
           inherit lib;

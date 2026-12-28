@@ -17,3 +17,9 @@ fn nixos_leaves_startup_to_the_user() {
     assert_eq!(env!("SYSTEM_SERVICE"), "false");
     assert_eq!(env!("USER_SERVICE"), "false");
 }
+
+#[cfg(nixos)]
+#[test]
+fn protected_gpg_separates_the_public_listener_from_the_private_agent() {
+    assert_eq!(env!("GPG"), "true");
+}

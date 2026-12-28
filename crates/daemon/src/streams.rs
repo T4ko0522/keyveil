@@ -1,4 +1,4 @@
-//! Transfer the caller's output descriptors to the request worker.
+//! Transfer one ordered descriptor pair, separately from the request metadata.
 use rustix::net::{
     self, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags,
@@ -14,16 +14,21 @@ use std::{
 };
 
 fn invalid() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "invalid output descriptor message",
-    )
+    io::Error::new(io::ErrorKind::InvalidData, "invalid descriptor message")
 }
 
 pub fn send(socket: &UnixStream) -> io::Result<()> {
     let stdout = io::stdout();
     let stderr = io::stderr();
-    send_fds(socket, &[stdout.as_fd(), stderr.as_fd()], &[1])
+    send_pair(socket, stdout.as_fd(), stderr.as_fd())
+}
+
+pub fn send_pair(
+    socket: &UnixStream,
+    first: BorrowedFd<'_>,
+    second: BorrowedFd<'_>,
+) -> io::Result<()> {
+    send_fds(socket, &[first, second], &[1])
 }
 fn send_fds(socket: &UnixStream, fds: &[BorrowedFd<'_>], data: &[u8]) -> io::Result<()> {
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(8))];
@@ -50,7 +55,7 @@ pub fn receive(socket: &UnixStream) -> io::Result<(Stdio, Stdio)> {
     let (out, err) = receive_fds(socket)?;
     Ok((out.into(), err.into()))
 }
-fn receive_fds(socket: &UnixStream) -> io::Result<(OwnedFd, OwnedFd)> {
+pub fn receive_fds(socket: &UnixStream) -> io::Result<(OwnedFd, OwnedFd)> {
     let mut data = [0; 2];
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(3))];
     let mut control = RecvAncillaryBuffer::new(&mut space);

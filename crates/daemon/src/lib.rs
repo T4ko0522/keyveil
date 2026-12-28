@@ -7,6 +7,7 @@ pub use launch::{Launch, Presentation};
 pub mod logind;
 pub mod selection;
 mod status;
+pub mod streams;
 pub mod touch_hints;
 use serde::{Deserialize, Serialize};
 pub use status::*;
@@ -369,6 +370,8 @@ fn read_frame_checked<R: BufRead>(
 pub struct Client {
     reader: BufReader<UnixStream>,
 }
+/// The system socket forwards only display coordination to the desktop daemon.
+pub const CREDENTIAL_LEASE: &str = "/run/keyveil-credential-lease.sock";
 impl Client {
     pub fn peer_pid(&self) -> io::Result<i32> {
         Ok(
@@ -384,6 +387,19 @@ impl Client {
         if cred.uid != rustix::process::geteuid() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        Self::from_stream(stream)
+    }
+
+    pub fn credential_lease() -> io::Result<Self> {
+        let stream = UnixStream::connect(CREDENTIAL_LEASE)?;
+        let cred = rustix::net::sockopt::socket_peercred(&stream)?;
+        if !cred.uid.is_root() || cred.pid.as_raw_nonzero().get() != 1 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Self::from_stream(stream)
+    }
+
+    fn from_stream(stream: UnixStream) -> io::Result<Self> {
         stream.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
         stream.set_write_timeout(Some(std::time::Duration::from_secs(1)))?;
         Ok(Self {

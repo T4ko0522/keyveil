@@ -29,12 +29,21 @@ pub(super) fn system_display() -> (PathBuf, PathBuf) {
 }
 
 pub(crate) fn allow(path: &Path, mode: &str) {
-    assert!(
-        Command::new(format!("{SW}/setfacl"))
-            .args(["-m", &format!("u:keyveil-sudo:{mode}")])
-            .arg(path)
-            .status()
-            .unwrap()
-            .success()
-    );
+    let accounts = fs::read_to_string("/etc/passwd").unwrap();
+    for role in ["keyveil-sudo", "keyveil-gpg"] {
+        if !accounts
+            .lines()
+            .any(|row| row.split_once(':').is_some_and(|(name, _)| name == role))
+        {
+            continue;
+        }
+        assert!(
+            Command::new(format!("{SW}/setfacl"))
+                .args(["-m", &format!("u:{role}:{mode}")])
+                .arg(path)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
 }

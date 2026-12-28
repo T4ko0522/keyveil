@@ -22,7 +22,7 @@
 | `services.keyveil` の項目 | 有効にしたときの変更 |
 | --- | --- |
 | `gitSigning` | Git と GnuPG を有効化し、OpenPGP 用に `keyveil-gpg`、SSH 用に `keyveil-ssh-keygen` を指定する。自動署名は設定しない |
-| `pinentry` | GnuPG と gpg-agent を有効化し、Pinentry を `keyveil-pinentry` に変更する |
+| `pinentry` | GnuPG クライアントを有効化する。署名・復号はシステム側の `credentialBroker.openpgp.enable` と `keyveil-gpg` が必要。ユーザーの gpg-agent は変更しない |
 | `sshAskpass` | SSH の AskPass を指定し、利用を優先する |
 | `gitAskpass` | Git HTTPS 用に `GIT_ASKPASS` を設定する |
 | `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。AI Sudo は対象外 |

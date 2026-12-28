@@ -702,7 +702,7 @@ in {
         let case = &result[name];
         assert_eq!(case["packagePresent"], true);
         assert_eq!(case["git"], format!("{package}/bin/keyveil-gpg"));
-        assert_eq!(case["pinentry"], format!("{package}/bin/keyveil-pinentry"));
+        assert!(case["pinentry"].is_null());
         assert_eq!(
             case["askpass"],
             format!("{package}/bin/keyveil-ssh-askpass")
@@ -960,7 +960,7 @@ let
   programs.git.enable = true;
   programs.git.settings.gpg.program = "/existing/gpg";
   programs.git.settings.gpg.format = "ssh";
-  services.gpg-agent = pkgs.lib.mkIf (!pinentry) {
+  services.gpg-agent = {
    enable = true;
    pinentry.package = pkgs.pinentry-qt;
   };
@@ -1015,11 +1015,7 @@ in {
                 .contains(&format!("{package}/bin/keyveil-ssh-keygen").into()),
             case["gitSigning"] == true
         );
-        if case["pinentry"] == true {
-            assert_eq!(state["pinentry"], format!("{package}/bin/keyveil-pinentry"));
-        } else {
-            assert!(!state["pinentry"].as_str().unwrap().contains("keyveil"));
-        }
+        assert!(state["pinentry"].as_str().unwrap().contains("pinentry-qt"));
         assert_eq!(
             state["ssh"],
             if case["sshAskpass"] == true {

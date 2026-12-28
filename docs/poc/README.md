@@ -24,4 +24,4 @@ P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は�
 | P16 | [デスクトップ認証エージェント](p16-desktop-agents/summary.md) | P1 | P10 | systemd ・ Polkit と GCR の秘密交換を隔離検証、GCR 複数モードで切断後の入力とロック時の破棄を確認 | [手順](p16-desktop-agents/implementation.md) |
 | P17 | [認可サービスの信頼境界](p17-broker/summary.md) | P0 | P04 ・ P10 ・ P12 | NixOS の隔離 VM で専用 UID の分離、許可の一回性と失効を確認 | [手順](p17-broker/implementation.md) |
 | P18 | [AI Sudo の表示セッション](p18-sudo-display/summary.md) | P0 | P04 ・ P12 ・ P17 | 隔離 VM で専用 UID の提示、別プロセスの拒否とロック通知による失効を確認 | [手順](p18-sudo-display/implementation.md) |
-| P19 | [Pinentry の依頼元](p19-managed-agent/summary.md) | P1 | P11 ・ P17 | 専用 UID の agent で署名と復号の依頼元、キャッシュを確認 | [手順](p19-managed-agent/implementation.md) |
+| P19 | [Pinentry の依頼元](p19-managed-agent/summary.md) | P1 | P11 ・ P17 | 専用 UID で署名・復号、キャッシュ、失効、模擬タッチ待機を確認 | [手順](p19-managed-agent/implementation.md) |

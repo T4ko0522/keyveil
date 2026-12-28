@@ -19,7 +19,7 @@ pub struct Counter<'a> {
     pub remaining: u8,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Attempts {
     #[default]
     Unknown,

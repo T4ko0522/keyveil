@@ -105,7 +105,7 @@ fn unrelated_parent_cannot_request_secret_input() {
 }
 
 #[test]
-fn installed_gpg_agent_can_request_a_confirmation() {
+fn unmanaged_gpg_agent_cannot_request_a_confirmation() {
     let runtime = tempfile::tempdir().unwrap();
     let socket = daemon(&runtime);
     let agent = option_env!("KEYVEIL_GPG_AGENT_PROGRAM").unwrap_or("/usr/bin/gpg-agent");
@@ -134,11 +134,7 @@ fn installed_gpg_agent_can_request_a_confirmation() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        requested,
-        "gpg-agent must retain its confirmation flow: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(!requested, "an unmanaged agent reached the display");
 }
 
 #[test]

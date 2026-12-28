@@ -24,6 +24,16 @@ let
         {
           system.stateVersion = "26.05";
           services.keyveil.enable = true;
+          users.users.fixture = {
+            isNormalUser = true;
+            uid = 1100;
+          };
+          services.keyveil.credentialBroker = {
+            user = "fixture";
+            compositorUnit = "keyveil-compositor.service";
+            waylandSocket = "/run/keyveil-compositor/selected";
+            openpgp.enable = true;
+          };
         }
       ];
     }).config;
@@ -63,5 +73,12 @@ in
     PACKAGE = builtins.elem packages.default os.environment.systemPackages;
     SYSTEM_SERVICE = os.systemd.services ? keyveild;
     USER_SERVICE = os.systemd.user.services ? keyveild;
+    GPG =
+      os.systemd.services."keyveil-gpg@".serviceConfig.User == "keyveil-gpg"
+      && os.systemd.sockets.keyveil-gpg.socketConfig.SocketUser == "fixture"
+      && os.systemd.sockets.keyveil-gpg.socketConfig.MaxConnections == 1
+      && os.systemd.sockets.keyveil-gpg-agent.socketConfig.SocketUser == "keyveil-gpg"
+      && os.systemd.sockets.keyveil-gpg-agent.socketConfig.SocketMode == "0600"
+      && os.systemd.services.keyveil-credential-lease.serviceConfig.User == "fixture";
   };
 }

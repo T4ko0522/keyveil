@@ -64,7 +64,11 @@ fn integrations_distinguishes_existing_handlers_without_starting_them() {
     assert_eq!(report["ssh.askpass"], "configured");
     assert_eq!(report["git.askpass"], "other");
     assert_eq!(report["git.signing"], "configured");
-    assert_eq!(report["gpg.pinentry"], "configured");
+    assert_eq!(report["gpg.pinentry"], "unmanaged");
+    assert!(matches!(
+        report["gpg.broker"].as_str(),
+        Some("socket" | "unavailable")
+    ));
     assert!(report.get("daemon").is_none());
     assert!(!home.join(".local").exists());
 }

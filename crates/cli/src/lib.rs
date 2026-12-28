@@ -11,7 +11,7 @@ pub mod plugin;
 pub mod request;
 mod session;
 mod status;
-mod streams;
+use keyveil_daemon::streams;
 mod sudo;
 mod terminal;
 use keyveil_agent::{

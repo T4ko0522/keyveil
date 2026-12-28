@@ -1,5 +1,7 @@
 # Phase 8　セキュリティ強化
 
+[PR #102](https://github.com/T4ko0522/keyveil/pull/102) で指摘された [Git HTTPS の参照名検証 #103](https://github.com/T4ko0522/keyveil/issues/103) を修正。隔離 NixOS VM で `main` と `feature@work` の両ブランチ、`機能` タグを一括送信し、送信先の参照名とコミット ID の一致を確認した。
+
 [認可移行の第 6 段階](../adr/0004-broker-trust-boundary.md)まで隔離環境で検証を完了した。[AI Sudo の表示と起動許可](security.md#起動照合)を専用 UID に移し、[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#専用-uid-の表示と起動許可)で CLI ・ MCP の認証キャッシュ、保留・取消、表示先の不一致、ロックによる失効、[nh の構成切り替え](../poc/p05-sudo-lifecycle/implementation.md#nh-による構成の切り替え)を確認した。
 
 Pinentry を専用 UID の管理下へ移した。[P19 の統合試験](../poc/p19-managed-agent/implementation.md#本体との統合)で署名・復号、キャッシュ、Git 署名、模擬タッチ待機、取消・切断・ロックによる失効を確認した。

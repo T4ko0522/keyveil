@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+[表示セッションの照合 #101](https://github.com/T4ko0522/keyveil/issues/101) で、ホストの D-Bus 設定がない場合に [CI](https://github.com/T4ko0522/keyveil/actions/runs/52255053162) と同じ 11 件の失敗を再現した。[テスト専用の設定](../../crates/daemon/tests/private-session.conf)に切り替え、同じ隔離環境で 12 件すべてが通過した。
+
 [認可移行 #101](https://github.com/T4ko0522/keyveil/issues/101) の [PR #102](https://github.com/T4ko0522/keyveil/pull/102) で age が廃止済みの入力 API を参照していた。PIN 送信後も同じ画面でタッチとカード操作の完了を待つよう修正した。Clippy、関連する Rust 試験と age の Nix ビルドが通過し、隔離 VM で age の送信・取消・ロック・切断と直後の再入力を計 8 件確認した。
 
 [認可サービスの導入と復旧](compatibility.md#認可サービスの導入と復旧)を配布方法別に整理した。デスクトップへの AskPass と Pinentry の直接指定は廃止した。

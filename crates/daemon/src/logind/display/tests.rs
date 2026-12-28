@@ -135,17 +135,20 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let mut bus = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
+        let mut bus = Bus(Command::new("dbus-daemon")
+            .args([
+                "--config-file=tests/private-session.conf",
+                "--nofork",
+                "--print-address=1",
+            ])
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
             .spawn()
+            .unwrap());
+        let address = BufReader::new(bus.0.stdout.take().unwrap())
+            .lines()
+            .next()
+            .expect("private dbus-daemon exited before reporting its address")
             .unwrap();
-        let mut address = String::new();
-        BufReader::new(bus.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
-        let address = address.trim().to_owned();
         let state = Arc::new(State::default());
         state.pid.store(std::process::id(), Ordering::Release);
         state
@@ -165,7 +168,7 @@ impl Fixture {
         .unwrap();
         let (display, peer) = UnixStream::pair().unwrap();
         Self {
-            _bus: Bus(bus),
+            _bus: bus,
             address,
             state,
             server,

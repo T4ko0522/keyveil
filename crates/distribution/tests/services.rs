@@ -15,7 +15,7 @@ fn plan(config: &str) -> Output {
 }
 
 #[test]
-fn ai_sudo_plan_selects_only_the_protected_display_and_native_cli() {
+fn ai_sudo_plan_includes_its_own_askpass_and_verifier() {
     let out = plan(
         r#"{"uid":1000,"compositor_unit":"desktop.service","wayland_socket":"/run/display/wayland-0","ai_sudo":true}"#,
     );
@@ -24,12 +24,20 @@ fn ai_sudo_plan_selects_only_the_protected_display_and_native_cli() {
     for path in [
         "/opt/keyveil/bin/keyveil",
         "/opt/keyveil/bin/keyveild",
+        "/opt/keyveil/bin/keyveil-ai-askpass",
+        "/opt/keyveil/bin/keyveil-sudo-source",
         "/etc/systemd/system/keyveil-sudo.socket",
+        "/etc/systemd/system/keyveil-ai-sudo-source.socket",
+        "/etc/systemd/system/keyveil-ai-sudo-source@.service",
+        "/etc/systemd/system/sockets.target.wants/keyveil-ai-sudo-source.socket",
         "/etc/sysusers.d/keyveil.conf",
     ] {
         assert!(files.lines().any(|line| line == path), "{files}");
     }
     assert!(!files.contains("credential-broker"));
+    assert!(!files.contains("credential-lease"));
+    assert!(!files.contains("keyveil-sudo-askpass"));
+    assert!(!files.contains("keyveil-sudo-source.socket"));
 }
 
 #[test]
@@ -84,6 +92,7 @@ fn credentials_include_only_selected_dependencies() {
         assert!(files.lines().any(|line| line == path), "{files}");
     }
     assert!(!files.contains("keyveil-ssh") && !files.contains("keyveil-gpg"));
+    assert!(!files.contains("keyveil-ai-"));
 }
 
 #[test]

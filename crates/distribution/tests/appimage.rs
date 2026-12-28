@@ -1,7 +1,33 @@
 //! Exercise the release artifact without changing user settings.
 #[path = "support/standalone.rs"]
 mod standalone;
-use std::{fs, os::unix::fs::symlink, path::PathBuf, process::Command};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::PathBuf,
+    process::Command,
+};
+
+#[test]
+#[ignore = "requires KEYVEIL_TEST_IMAGE and a standard Linux host"]
+fn appimage_dispatches_with_ai_sudo_binaries() {
+    let image = fs::canonicalize(std::env::var_os("KEYVEIL_TEST_IMAGE").unwrap()).unwrap();
+    let dir = std::env::temp_dir().join(format!("keyveil-ai-sudo-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    for name in ["keyveil-ai-askpass", "keyveil-sudo-source"] {
+        let path = format!("usr/bin/{name}");
+        let out = Command::new(&image)
+            .args(["--appimage-extract", &path])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let binary = fs::symlink_metadata(dir.join("squashfs-root").join(&path))
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(binary.is_file() && binary.permissions().mode() & 0o111 != 0);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
 
 #[test]
 #[ignore = "requires KEYVEIL_TEST_IMAGE and a standard Linux host"]
@@ -40,17 +66,25 @@ fn appimage_dispatches_services_plan_without_installing() {
     let plan = String::from_utf8(out.stdout).unwrap();
     for file in [
         "/opt/keyveil/bin/keyveild",
+        "/opt/keyveil/bin/keyveil-ai-askpass",
         "/opt/keyveil/bin/keyveil-sudo-askpass",
         "/opt/keyveil/bin/keyveil-credential-broker",
         "/opt/keyveil/bin/keyveil-sudo-source",
         "/opt/keyveil/bin/keyveil-git-publish",
         "/etc/systemd/system/keyveil-sudo.socket",
+        "/etc/systemd/system/keyveil-ai-sudo-source.socket",
+        "/etc/systemd/system/keyveil-ai-sudo-source@.service",
+        "/etc/systemd/system/keyveil-sudo-source.socket",
         "/etc/systemd/system/keyveil-sudo-input.socket",
         "/etc/systemd/system/keyveil-gpg.socket",
         "/etc/systemd/system/keyveil-ssh.socket",
         "/etc/systemd/system/keyveil-git.socket",
     ] {
-        assert!(plan.contains(file), "missing {file} in {plan}");
+        assert_eq!(
+            plan.lines().filter(|line| *line == file).count(),
+            1,
+            "{file} in {plan}"
+        );
     }
 }
 

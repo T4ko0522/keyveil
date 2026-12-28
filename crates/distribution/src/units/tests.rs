@@ -8,7 +8,7 @@ fn config(roles: &str) -> Config {
 }
 
 #[test]
-fn ai_sudo_only_installs_the_dedicated_display() {
+fn ai_sudo_uses_a_private_verifier_separate_from_the_display() {
     let files = generate(&config(r#""ai_sudo":true"#), "").files;
     let socket = &files["/etc/systemd/system/keyveil-sudo.socket"];
     assert!(socket.contains("ListenStream=/run/keyveil-sudo-1001.sock\n"));
@@ -22,14 +22,23 @@ fn ai_sudo_only_installs_the_dedicated_display() {
     assert!(service.contains("RuntimeDirectory=keyveil-sudo\nRuntimeDirectoryMode=0700\n"));
     assert!(service.contains("ExecStart=/opt/keyveil/bin/keyveil sudo-broker 1001 desktop.service /run/desktop/wayland-0\n"));
     assert!(service.contains("CapabilityBoundingSet=\n"));
+    assert!(!service.contains("CAP_"));
+    assert!(service.contains("Requires=keyveil-ai-sudo-source.socket\n"));
+    assert!(service.contains("After=keyveil-ai-sudo-source.socket\n"));
     assert!(files["/etc/sysusers.d/keyveil.conf"].contains("u keyveil-sudo "));
-    assert_eq!(
-        files
-            .keys()
-            .filter(|p| p.starts_with("/etc/systemd/"))
-            .count(),
-        2
+    assert!(!files["/etc/sysusers.d/keyveil.conf"].contains("keyveil-ai-sudo-source"));
+
+    let source = &files["/etc/systemd/system/keyveil-ai-sudo-source.socket"];
+    assert!(source.contains("ListenStream=/run/keyveil-ai-sudo-source.sock\n"));
+    assert!(source.contains("SocketUser=keyveil-sudo\nSocketMode=0600\n"));
+    assert!(source.contains("Accept=yes\n"));
+    let verifier = &files["/etc/systemd/system/keyveil-ai-sudo-source@.service"];
+    assert!(verifier.contains("DynamicUser=yes\nUser=keyveil-ai-sudo-source\n"));
+    assert!(
+        verifier.contains("ExecStart=/opt/keyveil/bin/keyveil-sudo-source 1001 /usr/bin/sudo ai\n")
     );
+    assert!(verifier.contains("AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH\n"));
+    assert!(!verifier.contains("wayland-0"));
 }
 
 const PROXY: &str = "/usr/lib/systemd/systemd-socket-proxyd";

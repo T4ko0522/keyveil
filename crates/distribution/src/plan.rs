@@ -18,13 +18,16 @@ impl Plan {
         let mut text = units.files;
         let mut bins = Vec::new();
         if config.ai_sudo {
-            bins.extend(["keyveil", "keyveild"]);
+            bins.extend(["keyveil", "keyveild", "keyveil-ai-askpass"]);
         }
         if config.credentials() {
             bins.push("keyveil-credential-broker");
         }
+        if config.ai_sudo || config.sudo {
+            bins.push("keyveil-sudo-source");
+        }
         if config.sudo {
-            bins.extend(["keyveil-sudo-source", "keyveil-sudo-askpass"]);
+            bins.push("keyveil-sudo-askpass");
         }
         if config.openpgp {
             bins.push("keyveil-pinentry");

@@ -11,6 +11,12 @@
 
 同じ Sway 1.12 の仮想 2 出力で `poc/target/debug/wayland target/debug/keyveil-preview` を実行した。折りたたみ途中の高さ 20 px で、x=340 のクリックは背面の foot、x=640 はパネルに 6 組とも届いた。境界が通過する x=400 では、幅 524 px でパネル、448 px で foot が受信した。同一クライアント内で同じシリアルの押下は 1 回と数えた。幅は各クライアントの押下受信時刻に先立つ最後の入力領域更新から求めた。各フレームの実際の提示時刻とは照合していない。
 
+## 隔離 Sway でのヘッダー幅
+
+[展開幅の検査 #105](https://github.com/T4ko0522/keyveil/issues/105) を [Sway 1.12 の仮想 2 出力](../p03-input-region/implementation.md#仮想-2-出力での切替)と Nix 版プレビューで再現した。初回のクリック直前には y=4 のヘッダー入力領域をまだ観測できず、クリック 6 組の試験では幅 552〜554 px でポインターを外していた。観測した最大幅は 554 px だった。
+
+入力領域が展開時 564 px、折りたたみ時 340 px に達してから次の操作に進めた。`--basic` を 3 回、全画面切替を含む試験を 1 回実行し、毎回クリック 6 組と境界の検査が通った。x=400 では幅 518〜520 px でパネル、464 px で foot が受信した。
+
 ## 入力領域の連続測定
 
 `nix develop -c cargo test --locked --offline -p keyveil-overlay --features rune-ui --test motion_profile -- --ignored --nocapture` を 3 回実行。ヘッドレスの Agent 画面を 1 秒分進め、折りたたみ・ホバー展開・離脱・再展開を各 1 秒分、固定時間刻みで処理した。

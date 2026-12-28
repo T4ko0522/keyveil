@@ -1,11 +1,16 @@
 use super::*;
 use std::sync::{Arc, Mutex};
+
+// The default Agent panel has 20 px of padding on either side of the header.
+pub(super) const EXPANDED_WIDTH: i32 = 564;
+const COLLAPSED_WIDTH: i32 = 340;
+
 #[derive(Default)]
 pub(super) struct Data {
     pub rects: Vec<[i32; 4]>,
     pub commits: usize,
     pub enters: usize,
-    widths: Vec<(f64, i32)>,
+    widths: Vec<(f64, Option<i32>)>,
     panel_serials: std::collections::BTreeSet<u32>,
     background_serials: std::collections::BTreeSet<u32>,
     panel: Vec<f64>,
@@ -90,8 +95,10 @@ impl Trace {
                 }
                 if line.contains("set_input_region(") {
                     data.commits += 1;
-                    if let (Some(time), Some(width)) = (timestamp(&line), width) {
-                        data.widths.push((time, width));
+                    // A hidden or partially revealed panel can publish no header.
+                    let header = width.take();
+                    if let Some(time) = timestamp(&line) {
+                        data.widths.push((time, header));
                     }
                 }
                 if line.contains("wl_keyboard") && line.contains(".enter(") {
@@ -116,15 +123,26 @@ impl Trace {
             .unwrap()
             .widths
             .last()
-            .map(|(_, width)| *width)
+            .and_then(|(_, width)| *width)
+    }
+    fn expanded(&self) -> bool {
+        self.width() == Some(EXPANDED_WIDTH)
+    }
+    #[track_caller]
+    pub(super) fn wait_for_expansion(&self) {
+        await_value(|| self.expanded().then_some(()));
+    }
+    #[track_caller]
+    pub(super) fn wait_for_collapse(&self) {
+        await_value(|| self.width().filter(|width| *width == COLLAPSED_WIDTH));
     }
 }
-fn width_at(widths: &[(f64, i32)], time: f64) -> Option<i32> {
+fn width_at(widths: &[(f64, Option<i32>)], time: f64) -> Option<i32> {
     widths
         .iter()
         .rev()
         .find(|(when, _)| *when <= time)
-        .map(|(_, width)| *width)
+        .and_then(|(_, width)| *width)
 }
 fn await_click_value<T>(mut observe: impl FnMut() -> Option<T>) -> T {
     let started = Instant::now();
@@ -150,7 +168,7 @@ pub(super) fn exercise(trace: &Trace, offset: i64, msg: &impl Fn(&str)) {
     let mut successes = 0;
     for _ in 0..6 {
         move_to(640, 20);
-        await_click_value(|| trace.width().filter(|width| *width > 550));
+        trace.wait_for_expansion();
         move_to(50, 500);
         await_click_value(|| trace.width().filter(|width| (400..530).contains(width)));
         let (panel, background) = {
@@ -188,7 +206,7 @@ pub(super) fn exercise(trace: &Trace, offset: i64, msg: &impl Fn(&str)) {
         }
         drop(d);
         move_to(50, 500);
-        thread::sleep(Duration::from_millis(500));
+        trace.wait_for_collapse();
     }
     assert!(
         successes > 0,
@@ -197,7 +215,7 @@ pub(super) fn exercise(trace: &Trace, offset: i64, msg: &impl Fn(&str)) {
     let mut boundary_recipients = std::collections::BTreeSet::new();
     for range in [500..540, 400..470] {
         move_to(640, 20);
-        await_click_value(|| trace.width().filter(|width| *width > 550));
+        trace.wait_for_expansion();
         move_to(50, 500);
         await_click_value(|| trace.width().filter(|width| range.contains(width)));
         let (panel, background) = {
@@ -235,7 +253,7 @@ pub(super) fn exercise(trace: &Trace, offset: i64, msg: &impl Fn(&str)) {
         println!("sway_animation boundary_x=400 recipient={recipient} width={width}");
         drop(d);
         move_to(50, 500);
-        thread::sleep(Duration::from_millis(500));
+        trace.wait_for_collapse();
     }
     assert_eq!(
         boundary_recipients.len(),
@@ -248,6 +266,29 @@ pub(super) fn exercise(trace: &Trace, offset: i64, msg: &impl Fn(&str)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expansion_waits_for_the_full_header_input_region() {
+        let trace = Trace::default();
+        for (width, expanded) in [(554, false), (564, true), (340, false)] {
+            let log = format!(
+                "[123.500] -> wl_region#9.add(40, 4, {width}, 32)\n\
+                 [123.501] -> wl_surface#2.set_input_region(wl_region#9)\n"
+            );
+            trace.panel(std::io::Cursor::new(log)).join().unwrap();
+            assert_eq!(trace.expanded(), expanded, "header width {width}");
+        }
+    }
+
+    #[test]
+    fn a_region_without_a_header_clears_the_previous_expansion() {
+        let trace = Trace::default();
+        let log = "[123.500] -> wl_region#9.add(40, 4, 564, 32)\n\
+                   [123.501] -> wl_surface#2.set_input_region(wl_region#9)\n\
+                   [123.502] -> wl_surface#2.set_input_region(wl_region#10)\n";
+        trace.panel(std::io::Cursor::new(log)).join().unwrap();
+        assert!(!trace.expanded());
+    }
+
     #[test]
     fn duplicate_pointer_bindings_count_the_same_serial_once() {
         let trace = Trace::default();
@@ -268,7 +309,10 @@ mod tests {
             Some(123.5)
         );
         assert_eq!(
-            width_at(&[(120., 564), (122., 480), (124., 340)], 123.5),
+            width_at(
+                &[(120., Some(564)), (122., Some(480)), (124., Some(340))],
+                123.5
+            ),
             Some(480)
         );
     }

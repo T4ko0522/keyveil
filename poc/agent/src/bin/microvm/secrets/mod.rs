@@ -1,5 +1,5 @@
 //! Only the disposable guest's compositor and credentials receive these values.
-mod input;
+pub(super) mod input;
 use input::{Action, enter};
 mod helpers;
 mod plugins;

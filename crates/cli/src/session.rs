@@ -5,9 +5,10 @@ mod binding;
 pub(crate) mod boundary;
 mod grant;
 use crate::{streams, terminal};
-pub(crate) use approval::{broker_uid, deliver};
+pub(crate) use approval::{cancel_prompt, deliver};
 pub(crate) use binding::{Binding, PinFacts};
 use keyveil_agent::Invocation;
+pub(crate) use keyveil_credentials::managed::sudo::broker_uid;
 use rustix::{net::sockopt::socket_peercred, process::getuid};
 use std::{
     env, fs,
@@ -28,6 +29,9 @@ use std::{
 use keyveil_core::host::Program;
 const DENIED: io::ErrorKind = io::ErrorKind::PermissionDenied;
 const LIMIT: Duration = Duration::from_secs(120);
+// Linux wait statuses occupy the low 16 bits. A separate full frame lets
+// the caller distinguish an explicit prompt cancellation from a lost reply.
+pub(crate) const CANCELLED_PROMPT: [u8; 4] = *b"CANC";
 
 fn scope(cache: bool, id: &str, daemon: i32, sid: i32) -> String {
     if cache {
@@ -280,7 +284,7 @@ fn parse_invocation(argv: &str, cwd: PathBuf) -> io::Result<Invocation> {
 fn sudo_command(inv: &Invocation, cache: bool) -> Command {
     let mut cmd = Program::Sudo.command();
     cmd.args(inv.sudo_arguments(cache))
-        .env("SUDO_ASKPASS", Program::False.path())
+        .env("SUDO_ASKPASS", Program::AiAskpass.path())
         .current_dir(&inv.cwd)
         .stdin(Stdio::null());
     cmd
@@ -485,18 +489,25 @@ fn wait_for_sudo(
     let stop = || {
         let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
     };
-    socket
-        .write_all(b"S")
+    display
+        .write_all(&child.id().to_be_bytes())
+        .and_then(|()| socket.write_all(b"S"))
         .and_then(|()| socket.write_all(&child.id().to_ne_bytes()))
         .inspect_err(|_| stop())?;
     loop {
-        if !grant.active(socket)
-            || !approval::active(display)
-            || crate::now_ms() >= deadline
-            || start.elapsed() >= LIMIT
-        {
+        if !grant.active(socket) || crate::now_ms() >= deadline || start.elapsed() >= LIMIT {
             stop();
             return Err(DENIED.into());
+        }
+        match approval::monitor(display) {
+            approval::Display::Active => (),
+            state => {
+                stop();
+                if matches!(state, approval::Display::CancelledPrompt) {
+                    socket.write_all(&CANCELLED_PROMPT)?;
+                }
+                return Err(DENIED.into());
+            }
         }
         if let Some(status) = child.try_wait()? {
             return Ok(status);
@@ -619,7 +630,11 @@ mod tests {
             let cmd = sudo_command(&inv, cache);
             assert_eq!(cmd.get_program(), Program::Sudo.path());
             assert!(cmd.get_envs().any(|(name, value)| {
-                name == "SUDO_ASKPASS" && value == Some(Program::False.path().as_os_str())
+                name == "SUDO_ASKPASS"
+                    && value.is_some_and(|path| {
+                        let path = Path::new(path);
+                        path.is_absolute() && path.ends_with("keyveil-ai-askpass")
+                    })
             }));
             assert_eq!(
                 cmd.get_args().collect::<Vec<_>>(),

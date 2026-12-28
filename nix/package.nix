@@ -99,7 +99,7 @@ rustPlatform.buildRustPackage {
     done
   ''
   + lib.optionalString (!preview) ''
-    for program in keyveil keyveild git-remote-keyveil keyveil-git-publish keyveil-credential-broker keyveil-sudo-source keyveil-gpg keyveil-ssh-add keyveil-ssh-keygen keyveil-pinentry keyveil-ssh keyveil-ssh-sudo keyveil-keyring keyveil-{ssh,git,sudo}-askpass keyveil-{polkit,systemd}-agent; do
+    for program in keyveil keyveild git-remote-keyveil keyveil-git-publish keyveil-credential-broker keyveil-sudo-source keyveil-gpg keyveil-ssh-add keyveil-ssh-keygen keyveil-pinentry keyveil-ssh keyveil-ssh-sudo keyveil-keyring keyveil-{ssh,git,sudo,ai}-askpass keyveil-{polkit,systemd}-agent; do
       test -x "$out/bin/$program" || { echo "missing $program" >&2; exit 1; }
     done
     bundle="$out/libexec/keyveil/plugins"

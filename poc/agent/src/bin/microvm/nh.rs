@@ -1,10 +1,12 @@
 //! Two prebuilt guest generations. No host profile or network is visible.
-use super::{OBSERVE, SW, Session, status, wait_for};
+use super::{OBSERVE, Process, SW, Session, password, samples, status, wait_for};
 use serde_json::Value;
 use std::{
     fs,
     os::unix::fs::symlink,
     path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
 };
 
 fn events() -> Vec<Value> {
@@ -41,15 +43,25 @@ pub(super) fn run() {
             .success(),
         "guest Nix database is not ready"
     );
-    let switch = || {
-        let output = session
-            .command(&Path::new(SW).join("nh"))
-            .args(["os", "switch"])
-            .arg(&after)
-            .output()
-            .unwrap();
+    let password_auth = Path::new("/etc/keyveil-nh-password-test").is_file();
+    let switch = |submit: Option<bool>| {
+        let mut child = Process(
+            session
+                .command(&Path::new(SW).join("nh"))
+                .args(["os", "switch"])
+                .arg(&after)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        if let Some(submit) = submit {
+            password::prompt(&mut child, None);
+            password::enter(&session.display, samples::FIRST, submit);
+        }
+        let result = child.wait_with_limit("nh switch", Duration::from_secs(120));
         wait_for("idle after nh", || status()["state"] == "idle");
-        output.status
+        result
     };
     let auth = || {
         fs::read_to_string(Path::new(OBSERVE).join("auth"))
@@ -63,7 +75,7 @@ pub(super) fn run() {
 
     let original = fs::read_link(path).unwrap();
     fs::remove_file(path).unwrap();
-    assert!(!switch().success());
+    assert!(!switch(None).success());
     let rejected = events();
     assert_eq!(rejected.len(), 2);
     assert_eq!(rejected[0]["id"], rejected[1]["id"]);
@@ -76,6 +88,21 @@ pub(super) fn run() {
     symlink(original, path).unwrap();
     println!("NH_REJECTED");
 
+    if password_auth {
+        assert!(!switch(Some(false)).success());
+        assert_eq!(current.canonicalize().unwrap(), before);
+        assert_eq!(profile.canonicalize().ok(), original_profile);
+        assert!(!Path::new("/etc/keyveil-nh-applied").exists());
+        let cancelled = events();
+        assert_eq!(cancelled.len(), 4);
+        assert_ne!(cancelled[0]["id"], cancelled[2]["id"]);
+        assert_eq!(cancelled[2]["id"], cancelled[3]["id"]);
+        assert_eq!(cancelled[2]["event"]["stage"], "received");
+        assert_eq!(cancelled[3]["event"]["stage"], "finished");
+        assert_eq!(cancelled[3]["event"]["result"], "cancelled");
+        assert_eq!(cancelled[3]["event"]["reason"], "user");
+        println!("NH_PASSWORD_CANCELLED");
+    }
     let display = std::os::unix::net::UnixStream::connect(path).unwrap();
     let guard = keyveil_daemon::logind::DisplaySession::verify(
         &display,
@@ -83,13 +110,21 @@ pub(super) fn run() {
         "keyveil-compositor.service",
     )
     .unwrap();
-    let result = switch();
+    let result = switch(password_auth.then_some(true));
     assert!(
         guard.active(),
         "display session was revoked during activation"
     );
     assert!(result.success());
-    assert_eq!(auth(), 1);
+    if password_auth {
+        assert_eq!(auth(), 0);
+        assert!(samples::clean(
+            &fs::read("/home/fixture/.local/state/keyveil/audit.jsonl").unwrap()
+        ));
+        println!("NH_PASSWORD_SUCCESS");
+    } else {
+        assert_eq!(auth(), 1);
+    }
     println!("NH_SWITCHED");
     assert_eq!(current.canonicalize().unwrap(), after);
     assert_eq!(profile.canonicalize().unwrap(), after);
@@ -101,13 +136,14 @@ pub(super) fn run() {
     assert!(!current.join("sw/bin/tree").exists());
     println!("NH_PROFILE_VERIFIED");
     let history = events();
-    assert_eq!(history.len(), 4);
-    assert_ne!(history[0]["id"], history[2]["id"]);
-    assert_eq!(history[2]["id"], history[3]["id"]);
-    assert_eq!(history[2]["use_auth_cache"], false);
-    assert_eq!(history[2]["event"]["stage"], "received");
-    assert_eq!(history[3]["event"]["stage"], "finished");
-    assert_eq!(history[3]["event"]["result"], "success");
-    assert_eq!(history[3]["event"]["exit_code"], 0);
+    assert_eq!(history.len(), if password_auth { 6 } else { 4 });
+    let success = &history[history.len() - 2..];
+    assert_ne!(history[0]["id"], success[0]["id"]);
+    assert_eq!(success[0]["id"], success[1]["id"]);
+    assert_eq!(success[0]["use_auth_cache"], false);
+    assert_eq!(success[0]["event"]["stage"], "received");
+    assert_eq!(success[1]["event"]["stage"], "finished");
+    assert_eq!(success[1]["event"]["result"], "success");
+    assert_eq!(success[1]["event"]["exit_code"], 0);
     println!("NH_HISTORY_VERIFIED");
 }

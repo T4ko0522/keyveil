@@ -242,6 +242,9 @@ symbol!(
 pub(super) fn elapsed_icon(side: f32) -> El {
     rune::icon(&CLOCK, side).key("provider-clock")
 }
+pub(super) fn sudo_auth_icon() -> El {
+    rune::icon(&LOCK, 14.).key("sudo-auth-icon")
+}
 symbol!(
     ERROR,
     "M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2M8.5 8.5L15.5 15.5M8.5 15.5L15.5 8.5"

@@ -41,6 +41,8 @@ nix develop -c cargo run -p keyveil-overlay --features rune-ui --bin keyveil-pre
 
 scene は touch、check、agent、secret、confirm、collapsed、countdown、running、success、error、unknown、english、long、expanded。認証やコマンドは起動しない。[AI Sudo](assets/agent-cpu.png) と [30 引数の日英混在文](assets/long-cpu.png) を CPU 描画し、視覚確認した。開発シェル外の Nix パッケージの結果は [P13](../poc/p13-performance/implementation.md) を参照。通常の UI は IBM Plex Sans JP Regular、コマンドは OpenMono Regular を使う。開発シェルと Nix パッケージがそれぞれ `KEYVEIL_FONT` と `KEYVEIL_CODE_FONT` にフォントファイルを設定し、プレビューとネイティブで共有する。
 
+`keyveil preview --scene agent-password` で AI Sudo の入力欄を確認できる。方式の行を省く YubiKey 専用画面は `agent-yubikey`、どちらか一方は `agent-either`、両方の案内と nh の入力欄は `nh-password` を指定する。いずれも[表示設定](../phase-4-agent-sudo/agent-sudo.md#認証方式の表示と入力)ごとの模擬画面で、実際の認証は行わない。
+
 ## 実装と制約
 
 カプセルは状態に応じて高さが変わり、Rune の spring motion を適用する。指紋とチェックは SVG。回答の送信、カード操作の完了、タッチ確認、通常の sudo の待機終了は青いチェックと「完了」を表示する。カウントダウンと実行中の経過秒を更新し、[結果の表示時間](../../spec.md#完了マークの使い分け)に合わせて退場する。PIN ロックなどの警告は手動で閉じる。

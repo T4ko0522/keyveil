@@ -2,6 +2,7 @@
 use super::{
     super::{Snapshot, TICK, status},
     gate::Gate,
+    password::{self, Password, Response},
     submission::Submission,
     wire::{self, Reply, Request},
 };
@@ -10,7 +11,7 @@ use crate::{
     session,
 };
 use keyveil_daemon::{Launch, logind::DisplaySession};
-use keyveil_overlay::{Scene, ui};
+use keyveil_overlay::{CredentialAnswer, Scene, ui};
 use rustix::{
     net::sockopt::socket_peercred,
     process::{getsid, getuid},
@@ -58,6 +59,7 @@ fn check_owner(client: &UnixStream, uid: &str) -> io::Result<u32> {
 }
 
 pub(crate) fn serve(uid: &str, unit: &str) -> io::Result<()> {
+    keyveil_credentials::memory::protect()?;
     let mut client = UnixStream::from(io::stdout().as_fd().try_clone_to_owned()?);
     let user = check_owner(&client, uid)?;
     let display = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
@@ -67,14 +69,17 @@ pub(crate) fn serve(uid: &str, unit: &str) -> io::Result<()> {
     let sid = getsid(Some(peer.pid))?.as_raw_nonzero().get();
     client.set_read_timeout(Some(Duration::from_secs(2)))?;
     client.set_write_timeout(Some(Duration::from_secs(1)))?;
-    let (launch, state) =
-        wire::read::<Submission>(&mut client)?.open(crate::now_ms(), presenter, sid)?;
+    let submission = wire::read::<Submission>(&mut client)?;
+    let expected = submission.sudo_invocation();
+    let (launch, state) = submission.open(crate::now_ms(), presenter, sid)?;
+    let password = Password::new(expected, state.allows_sudo_password());
     let mut broker = Broker {
         user,
         origin: Instant::now(),
         gate: Gate::new(launch.cache),
         launch,
         delivered: None,
+        password: Some(password),
         finished: false,
     };
     with_panel(state, Default::default(), move |open, panels| {
@@ -97,6 +102,7 @@ struct Broker {
     gate: Gate,
     launch: Launch,
     delivered: Option<UnixStream>,
+    password: Option<Password>,
     finished: bool,
 }
 
@@ -135,7 +141,7 @@ impl Broker {
             // A silent or stalled submitter must not keep a dismissed UI's
             // connection to the terminal alive.
             if !self.finished && last_inspection.elapsed() >= TICK {
-                self.inspect(&panel, None)?;
+                self.inspect(&panel, None, || valid() && password::connected(client))?;
                 last_inspection = Instant::now();
             }
             if events.is_empty() {
@@ -145,7 +151,7 @@ impl Broker {
             let reply = match request {
                 Request::Inspect(update) => {
                     last_inspection = Instant::now();
-                    self.inspect(&panel, update)?
+                    self.inspect(&panel, update, || valid() && password::connected(client))?
                 }
                 Request::Present(g) if self.reviewing() => self.present(&panel, g)?,
                 Request::Commit {
@@ -159,7 +165,9 @@ impl Broker {
                     if committed {
                         self.launch.generation = generation;
                         self.launch.terminal = terminal;
-                        self.delivered = Some(session::deliver(self.user, &self.launch)?);
+                        let terminal = session::deliver(self.user, &self.launch)?;
+                        terminal.set_nonblocking(true)?;
+                        self.delivered = Some(terminal);
                     }
                     Reply::Committed(committed)
                 }
@@ -168,9 +176,11 @@ impl Broker {
                     Reply::Rendered
                 }
                 Request::Running if self.delivered.is_some() && !self.finished => {
+                    self.password.take();
                     let (sent, rx) = mpsc::channel();
                     panel.update(move |s, tx| {
                         if !s.closed {
+                            s.end_sudo_password();
                             s.scene = Scene::Running;
                             s.collapsed = true;
                             tx.after_presented(
@@ -188,9 +198,11 @@ impl Broker {
                 }
                 Request::Finished(view) if self.delivered.is_some() && !self.finished => {
                     self.finished = true;
+                    self.password.take();
                     self.delivered.take();
                     panel.update(move |s, _| {
                         if !s.closed {
+                            s.end_sudo_password();
                             view.display(s)
                         }
                     });
@@ -213,6 +225,7 @@ impl Broker {
         &mut self,
         panel: &ui::Panel,
         update: Option<keyveil_daemon::Status>,
+        valid: impl Fn() -> bool,
     ) -> io::Result<Reply> {
         let (tx, rx) = mpsc::channel();
         panel.update_if(move |s, _| {
@@ -220,13 +233,38 @@ impl Broker {
             if let Some(update) = update {
                 status::apply(s, Some(update));
             }
-            let _ = tx.send(Snapshot::capture(s));
+            let cancelled =
+                s.closed && matches!(s.take_answer(), Some(CredentialAnswer::Cancelled));
+            let _ = tx.send((Snapshot::capture(s), s.has_answer(), cancelled));
             changed
         });
-        let mut snapshot = rx.recv_timeout(TIMEOUT).map_err(|_| DENIED)?;
+        let (mut snapshot, submitted, mut cancelled) =
+            rx.recv_timeout(TIMEOUT).map_err(|_| DENIED)?;
+        if !snapshot.closed
+            && let (Some(terminal), Some(password)) = (&self.delivered, &mut self.password)
+        {
+            if submitted {
+                cancelled = matches!(
+                    password.submit(terminal, self.launch.terminal, panel, valid)?,
+                    Response::Cancelled
+                );
+                snapshot.closed = cancelled;
+            } else {
+                password.poll(terminal, self.user, self.launch.terminal, panel)?;
+            }
+        }
         if snapshot.closed {
             self.finished = true;
+            if self.password.as_ref().is_some_and(Password::pending)
+                && let Some(terminal) = &mut self.delivered
+            {
+                if !cancelled {
+                    return Err(DENIED.into());
+                }
+                session::cancel_prompt(terminal)?;
+            }
             self.delivered.take();
+            self.password.take();
         }
         let generation = snapshot.generation;
         let remaining = self

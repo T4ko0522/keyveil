@@ -26,11 +26,11 @@
         KEYVEIL_SSH_KEYGEN_PROGRAM = "${pkgs.openssh}/bin/ssh-keygen";
         KEYVEIL_ID_PROGRAM = "${pkgs.coreutils}/bin/id";
         KEYVEIL_TIMEOUT_PROGRAM = "${pkgs.coreutils}/bin/timeout";
-        KEYVEIL_FALSE_PROGRAM = "${pkgs.coreutils}/bin/false";
       };
       nixosPrograms = {
         KEYVEIL_SYSTEMCTL_PROGRAM = "/run/current-system/sw/bin/systemctl";
         KEYVEIL_SUDO_PROGRAM = "/run/wrappers/bin/sudo";
+        KEYVEIL_AI_ASKPASS_PROGRAM = "/run/current-system/sw/bin/keyveil-ai-askpass";
         KEYVEIL_CHMOD_PROGRAM = "/run/current-system/sw/bin/chmod";
         KEYVEIL_CHOWN_PROGRAM = "/run/current-system/sw/bin/chown";
         KEYVEIL_CHGRP_PROGRAM = "/run/current-system/sw/bin/chgrp";

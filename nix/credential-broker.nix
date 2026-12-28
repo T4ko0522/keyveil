@@ -14,6 +14,15 @@
 }:
 let
   home = "/var/lib/keyveil-gpg";
+  source = import ./sudo-source.nix {
+    inherit
+      lib
+      package
+      sudoPackage
+      uid
+      ;
+    ai = false;
+  };
   roles =
     lib.optional openpgp.enable "keyveil-gpg"
     ++ lib.optional sudo.enable "keyveil-sudo-input"
@@ -215,40 +224,7 @@ lib.mkMerge [
   })
   (lib.mkIf sudo.enable (broker "keyveil-sudo-input" "sudo" [ "keyveil-sudo-source.socket" ]))
   (lib.mkIf sudo.enable {
-    # Only the metadata check needs access to privileged /proc entries.
-    # It cannot read the prompt or the reply and never opens a display.
-    systemd.sockets.keyveil-sudo-source = {
-      wantedBy = [ "sockets.target" ];
-      listenStreams = [ "/run/keyveil-sudo-source.sock" ];
-      socketConfig = {
-        Accept = true;
-        SocketUser = "keyveil-sudo-input";
-        SocketMode = "0600";
-        RemoveOnStop = true;
-        MaxConnections = 4;
-      };
-    };
-    systemd.services."keyveil-sudo-source@" = {
-      description = "Check the privileged sudo reader of one AskPass pipe";
-      unitConfig.CollectMode = "inactive-or-failed";
-      serviceConfig = sandbox // {
-        DynamicUser = true;
-        User = "keyveil-sudo-source";
-        ExecStart = "${lib.getExe' package "keyveil-sudo-source"} ${toString uid} ${sudoPackage}/bin/sudo";
-        StandardInput = "socket";
-        StandardOutput = "null";
-        StandardError = "null";
-        PrivateDevices = true;
-        ProtectHome = true;
-        ProcSubset = "pid";
-        RuntimeMaxSec = 3;
-        CapabilityBoundingSet = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH";
-        AmbientCapabilities = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH";
-        SystemCallFilter = [
-          "@system-service"
-          "~ptrace process_vm_readv process_vm_writev pidfd_getfd"
-        ];
-      };
-    };
+    systemd.sockets.keyveil-sudo-source = source.socket;
+    systemd.services."keyveil-sudo-source@" = source.service;
   })
 ]

@@ -1,6 +1,22 @@
-use crate::{GitContext, OverlayState, PlanTone, ProviderSummary, ReviewPlan, Scene, ui::view};
+use crate::{GitContext, OverlayState, PlanTone, ProviderSummary, ReviewPlan, Scene};
+use keyveil_core::SudoAuthMode;
 use rune::{AppSpec, Color, Cx, El, col, row, spacer, text};
 use std::time::Duration;
+
+fn view(state: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
+    let panel = crate::ui::view(state, cx);
+    if state.sudo_review.is_none() {
+        return panel;
+    }
+    // There is no presenter in a preview. Dismiss before the field can submit an answer.
+    panel.on_key_preview(|s: &mut OverlayState, event, _| {
+        if event.key != rune::Key::Enter || !s.secret.is_focused() {
+            return false;
+        }
+        s.end_sudo_password();
+        true
+    })
+}
 
 fn bar_preview(state: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     let bar = row()
@@ -56,6 +72,47 @@ fn agent_preview(s: &mut OverlayState) {
 
 fn nh_preview(s: &mut OverlayState) {
     nh_changes(s, false);
+}
+
+fn sudo_auth_preview(s: &mut OverlayState, mode: SudoAuthMode) {
+    s.japanese = true;
+    s.sudo_auth_mode = Some(mode);
+    if matches!(mode, SudoAuthMode::Password | SudoAuthMode::Both) && s.begin_sudo_password() {
+        s.secret = rune::SecretInput::new("••••••••");
+        s.secret.set_focused(true);
+        s.focused = true;
+    }
+}
+
+fn agent_auth_preview(s: &mut OverlayState, mode: SudoAuthMode) {
+    agent_preview(s);
+    s.heading = Some("申告 GPT-5.5".into());
+    if let Some((harness, provider)) = &mut s.sources {
+        harness.prefix = "申告 ";
+        provider.prefix = "申告 ";
+    }
+    s.details = "管理者権限で実行したときのユーザー ID を確認します".into();
+    s.directory = Some("/home/demo/project".into());
+    s.command = r#"sudo "-k" "-A" "--" "/run/current-system/sw/bin/id" "-u""#.into();
+    sudo_auth_preview(s, mode);
+}
+
+fn nh_password_preview(s: &mut OverlayState) {
+    nh_preview(s);
+    s.heading = Some("申告 nh os switch".into());
+    s.sources = None;
+    s.details = "NixOS の構成を現在のシステムと次回起動に適用します".into();
+    // The broker keeps the literal sudo invocation and appends the plugin command to the plan.
+    if let (Some(plan), Some(command)) = (&mut s.plan, s.provider_command.take()) {
+        plan.summary = "パッケージ差分 2 件".into();
+        if let Some(provider) = &mut plan.provider {
+            provider.note = "Provider · nh os switch · 取得後に変わる場合があります".into();
+        }
+        plan.push(PlanTone::Source, "\n元のコマンド · ");
+        plan.push(PlanTone::Plain, &command);
+    }
+    s.event(crate::Event::ToggleCommand);
+    sudo_auth_preview(s, SudoAuthMode::Both);
 }
 
 fn nh_changes(s: &mut OverlayState, version: bool) {
@@ -273,7 +330,11 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             ("touch", |s| s.scene = Scene::Touch),
             ("check", |s| s.event(crate::Event::TouchConfirmed)),
             ("agent", agent_preview),
+            ("agent-password", |s| agent_auth_preview(s, SudoAuthMode::Password)),
+            ("agent-yubikey", |s| agent_auth_preview(s, SudoAuthMode::Yubikey)),
+            ("agent-either", |s| agent_auth_preview(s, SudoAuthMode::Either)),
             ("nh", nh_preview),
+            ("nh-password", nh_password_preview),
             ("nh-version", |s| nh_changes(s, true)),
             ("nh-flake", |s| {
                 nh_preview(s);
@@ -383,6 +444,93 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::{Event, Touch};
+
+    #[test]
+    fn sudo_previews_discard_input_on_enter_without_storing_an_answer() {
+        for plugin in [false, true] {
+            let mut state = OverlayState::new(Scene::Touch);
+            state.theme.animation = false;
+            if plugin {
+                nh_password_preview(&mut state);
+            } else {
+                agent_auth_preview(&mut state, SudoAuthMode::Password);
+            }
+            let size = crate::ui::overlay_size(&state.theme);
+            let mut rt = rune::Runtime::new(state, view, size, rune::Env::new(true, 1.));
+            rt.frame(0.);
+            let (x, y) = rt.find("secret").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            rt.key(rune::KeyEvent::from(rune::Key::Enter));
+            rt.frame(0.04);
+            assert!(!rt.state.has_answer());
+            assert!(rt.state.secret.is_empty());
+            assert_eq!(rt.state.scene, Scene::Agent);
+            assert!(rt.find("secret-field").is_none());
+            assert!(rt.find("command-block").is_some());
+        }
+    }
+
+    #[test]
+    fn sudo_previews_keep_the_review_and_mask_askpass_input() {
+        use SudoAuthMode::*;
+        // The code font determines how many lines the expanded nh command occupies.
+        let fonts = crate::ui::fonts().unwrap();
+        for (mode, scene) in [
+            (Password, Scene::Secret),
+            (Both, Scene::Secret),
+            (Yubikey, Scene::Agent),
+            (Either, Scene::Agent),
+        ] {
+            let mut state = OverlayState::new(Scene::Touch);
+            state.theme.animation = false;
+            if mode == Both {
+                nh_password_preview(&mut state);
+            } else {
+                agent_auth_preview(&mut state, mode);
+            }
+            assert_eq!(state.sudo_auth_mode, Some(mode));
+            assert_eq!(state.scene, scene);
+            assert_eq!(state.secret.is_empty(), scene != Scene::Secret);
+            assert!(state.japanese && !state.secret.is_revealed());
+            assert!(state.command.contains("\"-A\""));
+            let size = crate::ui::overlay_size(&state.theme);
+            let text = rune::text::TextSystem::new(fonts, crate::ui::FONT_FAMILIES);
+            let mut rt =
+                rune::Runtime::with_text(state, view, size, rune::Env::new(true, 1.), text);
+            rt.frame(0.);
+            assert_eq!(rt.find("secret-field").is_some(), scene == Scene::Secret);
+            assert!(rt.find("command-block").is_some());
+            assert_eq!(rt.find("sudo-auth-mode").is_some(), mode != Yubikey);
+            assert_eq!(rt.find("sudo-auth-icon").is_some(), mode != Yubikey);
+            if mode == Both {
+                assert!(rt.state.provider_command.is_none());
+                assert!(rt.state.command.contains("__privileged"));
+                let plan = rt.state.plan.as_ref().unwrap();
+                assert!(plan.text.ends_with("元のコマンド · nh os switch"));
+                let elements = rt.elements();
+                let bottom = |key| {
+                    let [_, y, _, h] = elements
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .unwrap()
+                        .rect;
+                    y + h
+                };
+                let plan_end = bottom("plan-text");
+                let viewport_end = bottom("details");
+                assert!(
+                    plan_end <= viewport_end + 1.,
+                    "plan ends at {plan_end}, viewport ends at {viewport_end}"
+                );
+                assert!(bottom("secret-field") < bottom("body"));
+                assert!(bottom("body") <= size.1);
+            } else {
+                assert!(rt.find("agent-model").is_some());
+            }
+        }
+    }
 
     #[test]
     fn nh_metrics_follow_the_note_and_wrap_before_the_changes() {

@@ -10,6 +10,7 @@ pub(in crate::display::local) struct Submission {
     id: String,
     deadline: u64,
     cache: bool,
+    auth_mode: Option<keyveil_core::SudoAuthMode>,
     invocation: Invocation,
     identity: Identity,
     facts: PinFacts,
@@ -27,6 +28,13 @@ fn text(value: &str) -> bool {
 }
 
 impl Submission {
+    pub(super) fn sudo_invocation(&self) -> keyveil_credentials::managed::sudo::Invocation {
+        keyveil_credentials::managed::sudo::Invocation::new(
+            &self.invocation.cwd,
+            &self.invocation.sudo_arguments(self.cache),
+        )
+    }
+
     pub(in crate::display::local) fn new(
         id: String,
         deadline: u64,
@@ -40,6 +48,7 @@ impl Submission {
             id,
             deadline,
             cache,
+            auth_mode: state.sudo_auth_mode,
             invocation: inv,
             identity,
             facts,
@@ -155,6 +164,7 @@ impl Submission {
         let mut state =
             crate::display::agent(inv, &identity, self.cache, keyveil_core::Theme::default());
         state.git = self.git;
+        state.sudo_auth_mode = self.auth_mode;
         state.plan = self.plan;
         if let Some(command) = self.provider_command {
             if let Some(title) = self.provider_title {
@@ -238,6 +248,25 @@ mod tests {
     }
 
     #[test]
+    fn sudo_auth_mode_is_typed_and_does_not_change_the_launch() {
+        use keyveil_core::SudoAuthMode::*;
+        let (expected, state) = request(false).open(1, 12, 13).unwrap();
+        assert_eq!(state.sudo_auth_mode, None);
+        for mode in [Password, Yubikey, Either, Both] {
+            let mut submitted = request(false);
+            submitted.auth_mode = Some(mode);
+            let wire = serde_json::to_vec(&submitted).unwrap();
+            let received: super::Submission = serde_json::from_slice(&wire).unwrap();
+            let (launch, state) = received.open(1, 12, 13).unwrap();
+            assert_eq!(state.sudo_auth_mode, Some(mode));
+            assert_eq!(launch, expected);
+        }
+        let mut wire = serde_json::to_value(request(false)).unwrap();
+        wire["auth_mode"] = serde_json::json!("custom prompt");
+        assert!(serde_json::from_value::<super::Submission>(wire).is_err());
+    }
+
+    #[test]
     fn wire_roundtrip_preserves_boundaries_and_digest_for_the_execution_binding() {
         for cache in [false, true] {
             let submitted = request(cache);
@@ -293,6 +322,7 @@ mod tests {
         )
         .unwrap();
         state.heading = Some("nh os switch".into());
+        state.sudo_auth_mode = Some(keyveil_core::SudoAuthMode::Both);
         state.sources = None;
         review::attach(
             &mut state,
@@ -317,6 +347,7 @@ mod tests {
         let (launch, ui) = received.open(1, 12, 13).unwrap();
         assert_eq!(launch, expected);
         assert_eq!(ui.command, command);
+        assert_eq!(ui.sudo_auth_mode, Some(keyveil_core::SudoAuthMode::Both));
         let title = ui.heading.unwrap();
         assert!(title == "申告 nh os switch" || title == "claimed nh os switch");
         let plan = ui.plan.unwrap();

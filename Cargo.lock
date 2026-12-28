@@ -272,6 +272,7 @@ version = "0.1.0"
 dependencies = [
  "keyveil-agent",
  "keyveil-core",
+ "keyveil-credentials",
  "keyveil-daemon",
  "keyveil-history",
  "keyveil-overlay",
@@ -311,6 +312,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "zbus",
  "zeroize",

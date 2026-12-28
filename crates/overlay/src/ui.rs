@@ -156,7 +156,8 @@ fn command_block(
     };
     let multiline = text_height > line_height;
     let height = if multiline {
-        (text_height + 24.).clamp((side + 20.).max(48.), 144.)
+        let limit = if s.sudo_review.is_some() { 96. } else { 144. };
+        (text_height + 24.).clamp((side + 20.).max(48.), limit)
     } else {
         side + 8.
     };
@@ -321,7 +322,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .color(accent(s)),
         );
     }
-    if model_heading && s.scene != Scene::Agent {
+    if model_heading && s.scene != Scene::Agent && s.sudo_review.is_none() {
         let status = match s.scene {
             Scene::Countdown => format!("{} {}s", s.label(), s.countdown),
             Scene::Running => format!("{} {:.1}s", s.label(), s.elapsed_seconds),
@@ -339,7 +340,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         );
     }
     if let Some(plan) = &s.plan
-        && matches!(s.scene, Scene::Agent | Scene::Countdown)
+        && (matches!(s.scene, Scene::Agent | Scene::Countdown) || s.sudo_review.is_some())
         && !s.collapsed
     {
         header = header.child(control(
@@ -452,6 +453,8 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .then(|| command_block(s, animate, body_font, width));
     const CODE_GAP: f32 = 8.;
     const FIELD_HEIGHT: f32 = 44.;
+    const FIELD_BOTTOM_INSET: f32 = 16.;
+    let auth_hint = code.as_ref().and_then(|_| review::auth_hint(s));
     let confirmation = (s.expanded() && s.scene == Scene::Confirm)
         .then(|| confirm::actions(s, details_width, body_font, animate));
     let details = confirmation
@@ -480,7 +483,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             rune::text::measure(details, &[], body_font, Some(details_width)).1,
         )
     };
-    let details_height = if secret || confirmation.is_some() {
+    let mut details_height = if secret || confirmation.is_some() {
         measured_height
             .ceil()
             .min(if s.repeat_label.is_some() { 52. } else { 104. })
@@ -511,16 +514,23 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     });
     let height = if !s.expanded() {
         44.
-    } else if let Some((_, height)) = &code {
-        4. + 32.
+    } else if let Some((_, command_height)) = &code {
+        // Reserve the command, mode and field before sizing the scrollable plan.
+        let fixed = 4.
+            + 32.
             + CODE_GAP
-            + height
-            + 20.
-            + if details.is_empty() {
-                0.
+            + command_height
+            + if secret {
+                CODE_GAP + caption_height + FIELD_HEIGHT + FIELD_BOTTOM_INSET
             } else {
-                details_height + CODE_GAP
-            }
+                20. + auth_hint.map_or(0., |_| CODE_GAP + line_height.max(16.))
+            };
+        if details.is_empty() {
+            fixed
+        } else {
+            details_height = details_height.min(OVERLAY_SIZE.1 - fixed - CODE_GAP);
+            fixed + CODE_GAP + details_height
+        }
     } else if secret {
         // Top inset, header, gap, input, bottom inset.
         4. + 32.
@@ -531,7 +541,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             } else {
                 0.
             }
-            + 16.
+            + FIELD_BOTTOM_INSET
             + caption_height
             + if pin_notice.is_some() {
                 notice_height + 8.
@@ -651,6 +661,22 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     .transition_motion(enter, rune::Anim::INSTANT),
             );
         }
+        if !secret && let Some(hint) = auth_hint {
+            let color = fg.alpha(fg.a * 0.8);
+            body = body.child(
+                row()
+                    .items_center()
+                    .h(line_height.max(16.))
+                    .gap(6.)
+                    .child(sudo_auth_icon().color(color))
+                    .child(
+                        text(hint)
+                            .key("sudo-auth-mode")
+                            .font(body_font)
+                            .color(color),
+                    ),
+            );
+        }
         if s.operation.is_none() && !model_heading && s.scene == Scene::Running {
             body = body.child(
                 text(format!("{:.1}s", s.elapsed_seconds))
@@ -674,20 +700,29 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 );
             }
             if has_caption {
+                use keyveil_core::SudoAuthMode::{Both, Password};
+                let (label, key) = match auth_hint {
+                    Some(hint) => (hint, "sudo-auth-mode"),
+                    None => (s.secret_label.as_str(), "secret-label"),
+                };
                 let mut caption = row()
                     .w_full()
                     .items_center()
                     .h(line_height.max(16.))
-                    .gap(6.)
+                    .gap(6.);
+                if auth_hint.is_some() && matches!(s.sudo_auth_mode, Some(Password | Both)) {
+                    caption = caption.child(sudo_auth_icon().color(fg));
+                }
+                let caption = caption
                     .child(
-                        text(s.secret_label.clone())
-                            .key("secret-label")
+                        text(label.to_owned())
+                            .key(key)
                             .font(body_font)
                             .grow(1.)
                             .min_w(0.)
                             .truncate(),
-                    );
-                caption = caption.child(metadata());
+                    )
+                    .child(metadata());
                 body = body.child(caption);
             }
             let (key, icon, ja, en) = if s.secret.is_revealed() {
@@ -869,7 +904,7 @@ pub fn launch(
     let placement = placement::Placement::prepare(policy, &mut state);
     let output = placement.policy.output.clone();
     let hidden = state.hidden;
-    let secret = state.scene == Scene::Secret
+    let secret = matches!(state.scene, Scene::Secret | Scene::Agent | Scene::Countdown)
         || (state.await_delivery && matches!(state.scene, Scene::Information | Scene::Error));
     state.hyprland_secret = secret
         && keyveil_core::monitors::configured_compositor().is_ok_and(|name| name == "hyprland");

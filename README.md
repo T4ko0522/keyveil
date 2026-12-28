@@ -105,7 +105,9 @@ install.md に従って Keyveil を導入して
 
 ![OpenCode の DeepSeek が管理者権限を求めたときの Keyveil の認証画面](assets/opencode-deepseek.png)
 
-ファイルの権限変更など、[実行前プレビュー](docs/phase-4-agent-sudo/agent-sudo.md#実行前プレビュー)に対応する操作では、AI が申告した内容と Keyveil が確認した情報を見比べられます。ローカルの AI Sudo は[パスワード入力が必要な構成](prompts/authentication.md#sudo)では使えません。
+ファイルの権限変更など、[実行前プレビュー](docs/phase-4-agent-sudo/agent-sudo.md#実行前プレビュー)に対応する操作では、AI が申告した内容と Keyveil が確認した情報を見比べられます。
+
+ローカルの AI Sudo と nh プラグインは、[sudo がパスワードだけで認証できる環境](prompts/authentication.md#sudo)なら YubiKey なしで使えます。既定では sudo が入力を求めると、コマンドの確認画面に入力欄が表示されます。[パスワードと YubiKey の案内・入力設定](docs/phase-4-agent-sudo/agent-sudo.md#認証方式の表示と入力)は両者で共通です。
 
 ### プラグイン
 

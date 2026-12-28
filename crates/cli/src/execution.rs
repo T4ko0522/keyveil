@@ -3,7 +3,7 @@ mod lifecycle;
 mod preparation;
 #[cfg(test)]
 mod preparation_tests;
-use crate::sudo::Sudo;
+use crate::sudo::{Completion, Sudo};
 use keyveil_agent::{ExecutionState, Invocation, LaunchGate};
 use keyveil_core::Outcome;
 use keyveil_history::Reason;
@@ -261,8 +261,19 @@ impl Execution {
         let Some(child) = self.child.as_mut() else {
             return Ok(None);
         };
-        let Some(status) = child.try_wait().map_err(|_| Reason::SessionLost)? else {
-            return Ok(None);
+        let status = match child.try_wait().map_err(|_| Reason::SessionLost)? {
+            None => return Ok(None),
+            Some(Completion::Exited(status)) => status,
+            Some(Completion::CancelledPrompt) => {
+                // The verified AskPass request was still waiting for input.
+                // No application could have been started by this sudo yet.
+                let pending = self.gate.execution() == ExecutionState::LaunchRequested;
+                self.gate.cancel();
+                let stopped = child.cancel() && pending;
+                let _ = self.gate.observe_stopped(stopped);
+                self.child.take();
+                return Ok(Some(Report::interrupted(Reason::User, stopped)));
+            }
         };
         if self.gate.execution() == ExecutionState::LaunchRequested
             && status.code() == Some(1)
@@ -372,6 +383,22 @@ pub(crate) mod tests {
 
     fn launched_plugin(root: &std::path::Path) -> (Execution, std::os::unix::net::UnixStream) {
         launched(root, true)
+    }
+
+    #[test]
+    fn cancelling_a_verified_password_prompt_is_not_a_lost_session() {
+        use std::io::Write;
+        for plugin in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut exec, mut peer) = launched(tmp.path(), plugin);
+            peer.write_all(b"CANC").unwrap();
+            drop(peer);
+            let report = exec.poll_child().unwrap().unwrap();
+            assert_eq!(report.result, Outcome::Cancelled);
+            assert_eq!(report.reason, Some(Reason::User));
+            assert_eq!(report.code, None);
+            assert!(report.stopped);
+        }
     }
 
     #[test]

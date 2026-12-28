@@ -111,7 +111,13 @@ in
       && os.systemd.services."keyveil-sudo@".serviceConfig.CapabilityBoundingSet == ""
       && os.systemd.sockets.keyveil-sudo.listenStreams == [ "/run/keyveil-sudo-1100.sock" ]
       && os.systemd.sockets.keyveil-sudo.socketConfig.SocketUser == "fixture"
-      && os.systemd.sockets.keyveil-sudo.socketConfig.SocketMode == "0600";
+      && os.systemd.sockets.keyveil-sudo.socketConfig.SocketMode == "0600"
+      && os.systemd.sockets.keyveil-ai-sudo-source.socketConfig.SocketUser == "keyveil-sudo"
+      && os.systemd.sockets.keyveil-ai-sudo-source.socketConfig.SocketMode == "0600"
+      && os.systemd.services."keyveil-ai-sudo-source@".serviceConfig.DynamicUser
+      &&
+        os.systemd.services."keyveil-ai-sudo-source@".serviceConfig.ExecStart
+        == "${packages.default}/bin/keyveil-sudo-source 1100 ${os.security.sudo.package}/bin/sudo ai";
     SUDO_INPUT =
       os.systemd.services."keyveil-sudo-input@".serviceConfig.CapabilityBoundingSet == ""
       && os.systemd.sockets.keyveil-sudo-source.socketConfig.SocketUser == "keyveil-sudo-input"

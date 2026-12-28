@@ -24,6 +24,7 @@ fn flake_includes_every_credential_entry_point() {
     for name in [
         "keyveil-credential-broker",
         "keyveil-sudo-source",
+        "keyveil-ai-askpass",
         "keyveil-git-publish",
         "keyveil-ssh-add",
         "git-remote-keyveil",
@@ -60,8 +61,11 @@ fn packages_select_privileged_paths_at_build_time() {
             let p = (builtins.getFlake ("git+file://" + toString ./.)).packages.${builtins.currentSystem};
             in {
               sudo = p.default.KEYVEIL_SUDO_PROGRAM;
+              askpass = builtins.all (package:
+                package.KEYVEIL_AI_ASKPASS_PROGRAM == "/run/current-system/sw/bin/keyveil-ai-askpass")
+                [ p.default p.keyveil-plugin-nh ];
               standard = builtins.all (name: !(builtins.hasAttr ("KEYVEIL_" + name + "_PROGRAM") p.linux))
-                [ "SUDO" "SYSTEMCTL" "CHGRP" "CHOWN" "CHMOD" "RM" ];
+                [ "SUDO" "AI_ASKPASS" "SYSTEMCTL" "CHGRP" "CHOWN" "CHMOD" "RM" ];
               common = p.default.KEYVEIL_SYSTEMD_RUN_PROGRAM == p.linux.KEYVEIL_SYSTEMD_RUN_PROGRAM;
               helpers = builtins.all (name:
                 let key = "KEYVEIL_" + name + "_PROGRAM";
@@ -78,7 +82,14 @@ fn packages_select_privileged_paths_at_build_time() {
     assert!(output.status.success(), "nix eval failed");
     let profiles: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(profiles["sudo"], "/run/wrappers/bin/sudo");
-    for key in ["standard", "common", "helpers", "presenter", "distinct"] {
+    for key in [
+        "askpass",
+        "standard",
+        "common",
+        "helpers",
+        "presenter",
+        "distinct",
+    ] {
         assert_eq!(profiles[key], true, "{key}");
     }
 }

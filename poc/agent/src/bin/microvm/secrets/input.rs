@@ -22,9 +22,13 @@ pub(super) fn enter(action: Action, text: &str) {
 }
 
 pub(super) fn keyboard() -> impl Fn(u32) {
-    let runtime = env::var_os("XDG_RUNTIME_DIR").unwrap();
     let socket = env::var_os("WAYLAND_DISPLAY").unwrap();
-    let (connection, keyboard) = device::keyboard(Path::new(&socket), Path::new(&runtime));
+    keyboard_at(Path::new(&socket))
+}
+
+pub(crate) fn keyboard_at(socket: &Path) -> impl Fn(u32) + use<> {
+    let runtime = env::var_os("XDG_RUNTIME_DIR").unwrap();
+    let (connection, keyboard) = device::keyboard(socket, Path::new(&runtime));
     let start = Instant::now();
     move |code| {
         let ms = start.elapsed().as_millis() as u32;
@@ -96,14 +100,7 @@ pub(super) fn type_input(action: Action, text: &str, key: &impl Fn(u32)) {
 }
 
 fn frame() -> (usize, usize) {
-    // Inspect only the test compositor in memory. Leave no screenshot on disk.
-    let output = Command::new(format!("{SW}/grim"))
-        .args(["-o", "HEADLESS-1", "-t", "ppm", "-"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let pixels = output.stdout.splitn(4, |b| *b == b'\n').nth(3).unwrap();
-    assert_eq!(pixels.len(), 1280 * 720 * 3);
+    let pixels = screen(None);
     let rows = pixels.as_chunks::<3>().0.as_chunks::<1280>().0;
     let header = rows[..45]
         .iter()
@@ -116,4 +113,20 @@ fn frame() -> (usize, usize) {
         .filter(|p| p[0] > 170)
         .count();
     (header, field)
+}
+
+pub(crate) fn screen(display: Option<&Path>) -> Vec<u8> {
+    // Inspect only the test compositor in memory. Leave no screenshot on disk.
+    let mut command = Command::new(format!("{SW}/grim"));
+    if let Some(display) = display {
+        command.env("WAYLAND_DISPLAY", display);
+    }
+    let output = command
+        .args(["-o", "HEADLESS-1", "-t", "ppm", "-"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let pixels = output.stdout.splitn(4, |b| *b == b'\n').nth(3).unwrap();
+    assert_eq!(pixels.len(), 1280 * 720 * 3);
+    pixels.to_vec()
 }

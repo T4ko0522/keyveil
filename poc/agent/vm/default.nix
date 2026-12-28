@@ -4,6 +4,7 @@
   testApproval ? false,
   testProduct ? false,
   testSudoOnly ? false,
+  testPassword ? false,
 }:
 let
   inherit (project.inputs) nixpkgs;
@@ -37,47 +38,61 @@ let
         }:
         let
           programs =
-            pkgs.runCommand "keyveil-vm-programs"
-              {
-                nativeBuildInputs = [ pkgs.binutils ];
-                buildInputs = [
-                  pkgs.systemd
-                  pkgs.coreutils
-                  pkgs.stdenv.cc.cc.lib
-                ];
-              }
-              ''
+            if testPassword then
+              pkgs.runCommand "keyveil-vm-password-programs" { } ''
                 mkdir -p "$out/bin"
-                strip -o "$out/bin/keyveil" ${binary ../../../target/debug/keyveil}
-                strip -o "$out/bin/keyveild" ${binary ../../../target/debug/keyveild}
-                strip -o "$out/bin/keyveil-polkit-agent" ${binary ../../../target/debug/keyveil-polkit-agent}
-                strip -o "$out/bin/keyveil-vm-probe" ${binary ../../target/debug/microvm}
-                ${lib.optionalString (testSecrets || testApproval) ''
-                  strip -o "$out/bin/keyveil-ssh-askpass" ${binary ../../../target/debug/keyveil-ssh-askpass}
-                ''}
-                ${lib.optionalString testProduct ''
-                  strip -o "$out/bin/keyveil-ssh-sudo" ${binary ../../../target/debug/keyveil-ssh-sudo}
-                  # Keep the build-time executable paths in the guest store closure.
-                  mkdir -p "$out/libexec"
-                  ln -s ${pkgs.openssh}/bin/ssh "$out/libexec/ssh"
-                  ln -s ${pkgs.coreutils}/bin/id "$out/libexec/id"
-                ''}
-                ${lib.optionalString testSecrets ''
-                  strip -o "$out/bin/keyveil-pinentry" ${binary ../../../target/debug/keyveil-pinentry}
-                  strip -o "$out/bin/keyveil-git-askpass" ${binary ../../../target/debug/keyveil-git-askpass}
-                  strip -o "$out/bin/keyveil-sudo-askpass" ${binary ../../../target/debug/keyveil-sudo-askpass}
-                  strip -o "$out/bin/keyveil-systemd-agent" ${binary ../../../target/debug/keyveil-systemd-agent}
-                  mkdir -p "$out/libexec"
-                  strip -o "$out/libexec/keyveil-plugin-age" ${binary ../../../target/debug/keyveil-plugin-age}
-                  strip -o "$out/bin/keyveil-plugin-pkcs11" ${binary ../../../target/debug/keyveil-plugin-pkcs11}
-                  # The real input helpers check the path of their direct parent.
-                  for client in age-plugin-yubikey pkcs11-tool yubico-piv-tool; do
-                    cp "$out/bin/keyveil-vm-probe" "$out/bin/$client"
-                  done
-                  chmod 0555 "$out/libexec/keyveil-plugin-age"
-                ''}
-                chmod 0555 "$out/bin/"*
-              '';
+                for program in keyveil keyveild keyveil-polkit-agent keyveil-ai-askpass keyveil-sudo-source keyveil-vm-probe; do
+                  ln -s "/run/keyveil-test-bin/$program" "$out/bin/$program"
+                done
+                ln -s ${pkgs.glibc} "$out/glibc"
+                ln -s ${pkgs.stdenv.cc.cc.lib} "$out/gcc-libraries"
+              ''
+            else
+              pkgs.runCommand "keyveil-vm-programs"
+                {
+                  nativeBuildInputs = [ pkgs.binutils ];
+                  buildInputs = [
+                    pkgs.systemd
+                    pkgs.coreutils
+                    pkgs.stdenv.cc.cc.lib
+                  ];
+                }
+                ''
+                  mkdir -p "$out/bin"
+                  strip -o "$out/bin/keyveil" ${binary ../../../target/debug/keyveil}
+                  strip -o "$out/bin/keyveild" ${binary ../../../target/debug/keyveild}
+                  strip -o "$out/bin/keyveil-polkit-agent" ${binary ../../../target/debug/keyveil-polkit-agent}
+                  strip -o "$out/bin/keyveil-vm-probe" ${binary ../../target/debug/microvm}
+                  ${lib.optionalString testBroker ''
+                    strip -o "$out/bin/keyveil-ai-askpass" ${binary ../../../target/debug/keyveil-ai-askpass}
+                    strip -o "$out/bin/keyveil-sudo-source" ${binary ../../../target/debug/keyveil-sudo-source}
+                  ''}
+                  ${lib.optionalString (testSecrets || testApproval) ''
+                    strip -o "$out/bin/keyveil-ssh-askpass" ${binary ../../../target/debug/keyveil-ssh-askpass}
+                  ''}
+                  ${lib.optionalString testProduct ''
+                    strip -o "$out/bin/keyveil-ssh-sudo" ${binary ../../../target/debug/keyveil-ssh-sudo}
+                    # Keep the build-time executable paths in the guest store closure.
+                    mkdir -p "$out/libexec"
+                    ln -s ${pkgs.openssh}/bin/ssh "$out/libexec/ssh"
+                    ln -s ${pkgs.coreutils}/bin/id "$out/libexec/id"
+                  ''}
+                  ${lib.optionalString testSecrets ''
+                    strip -o "$out/bin/keyveil-pinentry" ${binary ../../../target/debug/keyveil-pinentry}
+                    strip -o "$out/bin/keyveil-git-askpass" ${binary ../../../target/debug/keyveil-git-askpass}
+                    strip -o "$out/bin/keyveil-sudo-askpass" ${binary ../../../target/debug/keyveil-sudo-askpass}
+                    strip -o "$out/bin/keyveil-systemd-agent" ${binary ../../../target/debug/keyveil-systemd-agent}
+                    mkdir -p "$out/libexec"
+                    strip -o "$out/libexec/keyveil-plugin-age" ${binary ../../../target/debug/keyveil-plugin-age}
+                    strip -o "$out/bin/keyveil-plugin-pkcs11" ${binary ../../../target/debug/keyveil-plugin-pkcs11}
+                    # The real input helpers check the path of their direct parent.
+                    for client in age-plugin-yubikey pkcs11-tool yubico-piv-tool; do
+                      cp "$out/bin/keyveil-vm-probe" "$out/bin/$client"
+                    done
+                    chmod 0555 "$out/libexec/keyveil-plugin-age"
+                  ''}
+                  chmod 0555 "$out/bin/"*
+                '';
           probe = "${programs}/bin/keyveil-vm-probe";
         in
         {
@@ -86,6 +101,7 @@ let
             (import ../../../nix/sudo-broker.nix {
               inherit lib;
               package = programs;
+              sudoPackage = config.security.sudo.package;
               user = "fixture";
               uid = 1100;
               compositorUnit = "keyveil-compositor.service";
@@ -93,13 +109,26 @@ let
             })
           ];
           networking.hostName = "keyveil-test";
+          # Keep the password guest image independent of the binaries under test.
+          # The read-only share contains only the staged fixture executables.
+          # The root-owned copies live in /run, a tmpfs sized from guest RAM.
+          microvm.mem = lib.mkIf testPassword 3072;
+          microvm.shares = lib.optionals testPassword [
+            {
+              tag = "password-programs";
+              source = credentialDir;
+              mountPoint = "/run/keyveil-test-input";
+              readOnly = true;
+              proto = "9p";
+            }
+          ];
           environment.etc."keyveil-microvm-test".text = "keyveil-test-v1\n";
           environment.systemPackages = [
             programs
           ]
           ++ lib.optionals (!testBroker) [ pkgs.sway-unwrapped ]
           ++ (
-            if testSecrets || testApproval || testProduct then
+            if testSecrets || testApproval || testProduct || testPassword then
               [
                 pkgs.grim
                 pkgs.libxkbcommon
@@ -117,7 +146,7 @@ let
             uid = 1100;
             group = "fixture";
             # Public test input, valid only inside this guest.
-            initialPassword = if testSecrets then "917346" else "aaaaa";
+            initialPassword = if testSecrets || testPassword then "917346" else "aaaaa";
           };
           users.groups.fixture.gid = 1100;
           security.polkit = {
@@ -146,9 +175,9 @@ let
               }
             ];
           };
-          # Keyveil intentionally has no interactive password input on this path.
           # A guest-only PAM event stands in for touching a security key.
-          security.pam.services.sudo.rules.auth.keyveil-probe = lib.mkIf (!testSecrets) {
+          # Use stock PAM password authentication for the password suite.
+          security.pam.services.sudo.rules.auth.keyveil-probe = lib.mkIf (!testSecrets && !testPassword) {
             order = 1;
             control = if testProduct then "[success=done default=die]" else "sufficient";
             modulePath = "${pkgs.pam}/lib/security/pam_exec.so";
@@ -194,7 +223,7 @@ let
             };
           };
           systemd.services.keyveil-local = {
-            path = lib.optional testSecrets pkgs.libxkbcommon;
+            path = lib.optional (testSecrets || testPassword) pkgs.libxkbcommon;
             wantedBy = [ "multi-user.target" ];
             wants = lib.optional testSSH sshService;
             after = [
@@ -229,6 +258,16 @@ let
               PAMName = "login";
               Type = "oneshot";
               TimeoutStartSec = if testSecrets then 210 else 150;
+              ExecStartPre = lib.optionals testPassword [
+                "+${pkgs.coreutils}/bin/install -d -m0755 /run/keyveil-test-bin"
+                (
+                  "+${pkgs.coreutils}/bin/install -m0555 "
+                  + " /run/keyveil-test-input/keyveil /run/keyveil-test-input/keyveild"
+                  + " /run/keyveil-test-input/keyveil-polkit-agent /run/keyveil-test-input/keyveil-ai-askpass"
+                  + " /run/keyveil-test-input/keyveil-sudo-source /run/keyveil-test-bin/"
+                )
+                "+${pkgs.coreutils}/bin/install -m0555 /run/keyveil-test-input/microvm /run/keyveil-test-bin/keyveil-vm-probe"
+              ];
               ExecStart = "${probe} ${
                 if testSecrets then
                   "local-secrets"
@@ -236,14 +275,19 @@ let
                   "local-approval"
                 else if testProduct then
                   "local-product"
+                else if testPassword then
+                  "local-password"
                 else if testSudoOnly then
                   "local-sudo"
                 else
                   "local"
               }";
-              ExecStopPost = lib.optional testSecrets "-+${probe} logs" ++ [
-                "+${pkgs.systemd}/bin/systemctl --no-block poweroff"
-              ];
+              ExecStopPost =
+                lib.optional testSecrets "-+${probe} logs"
+                ++ lib.optional testPassword "-+${probe} password-logs"
+                ++ [
+                  "+${pkgs.systemd}/bin/systemctl --no-block poweroff"
+                ];
               StandardOutput = "journal+console";
               StandardError = "journal+console";
               LimitCORE = if testSecrets then "0:infinity" else "0";
@@ -255,4 +299,5 @@ let
   };
 in
 assert !(testApproval && testSudoOnly);
+assert (!testPassword || (testSudoOnly && credentialDir != null));
 machine.config.microvm.declaredRunner

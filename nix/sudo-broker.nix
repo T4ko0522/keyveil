@@ -1,11 +1,23 @@
 {
   lib,
   package,
+  sudoPackage,
   user,
   uid,
   compositorUnit,
   waylandSocket,
 }:
+let
+  source = import ./sudo-source.nix {
+    inherit
+      lib
+      package
+      sudoPackage
+      uid
+      ;
+    ai = true;
+  };
+in
 {
   assertions = [
     {
@@ -33,6 +45,8 @@
     group = "keyveil-sudo";
   };
   users.groups.keyveil-sudo = { };
+  systemd.sockets.keyveil-ai-sudo-source = source.socket;
+  systemd.services."keyveil-ai-sudo-source@" = source.service;
   systemd.sockets.keyveil-sudo = {
     wantedBy = [ "sockets.target" ];
     listenStreams = [ "/run/keyveil-sudo-${toString uid}.sock" ];
@@ -46,6 +60,8 @@
   };
   systemd.services."keyveil-sudo@" = {
     description = "Keyveil protected sudo display";
+    requires = [ "keyveil-ai-sudo-source.socket" ];
+    after = [ "keyveil-ai-sudo-source.socket" ];
     unitConfig.CollectMode = "inactive-or-failed";
     environment.XDG_RUNTIME_DIR = "/run/keyveil-sudo";
     serviceConfig = {

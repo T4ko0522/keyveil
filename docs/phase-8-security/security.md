@@ -35,7 +35,7 @@
 
 ### 入力プロセス
 
-Pinentry、SSH ・ Git ・ sudo AskPass、Polkit、systemd（中継を含む）、age ・ PKCS#11 の UI ヘルパーは起動時に dumpable と core の両上限をゼロにする。失敗時は入力前に終了する。AI Sudo の CLI と実行サービスには適用しない。隔離した Rust 子プロセスで設定値、再設定、親の exe 参照を確認した（未定義で失敗後に成功）。参考は [Psst の MPL-2.0](https://github.com/phisch/psst/blob/851c599c599e1dbaba48c6336ff41971f210826e/LICENSE)。実装は独自。
+Pinentry、SSH ・ Git ・ sudo AskPass、Polkit、systemd（中継を含む）、age ・ PKCS#11 の UI ヘルパーは起動時に dumpable と core の両上限をゼロにする。失敗時は入力前に終了する。AI Sudo では専用表示サービスと AskPass に適用し、CLI と実行サービスには適用しない。隔離した Rust 子プロセスで設定値、再設定、親の exe 参照を確認した（未定義で失敗後に成功）。参考は [Psst の MPL-2.0](https://github.com/phisch/psst/blob/851c599c599e1dbaba48c6336ff41971f210826e/LICENSE)。実装は独自。
 
 - Rune の所有領域と描画要素の消去範囲は [P10](../poc/p10-secret-input/summary.md) のとおり。全フレーム・ IME ・外部ライブラリは未確認。ロック上限は 8 MiB、再配置される複製を網羅できないため mlock は採用しない。
 - Pinentry ・ AskPass は応答を直接 FD に出し、標準出力の行バッファに残さない。Polkit の C 応答用複製は送信直後、systemd 中継と PKCS#11 FFI は Zeroizing の破棄時に消去する。

@@ -70,6 +70,16 @@ fn complete(serial: &str) -> bool {
 #[test]
 #[ignore = "boots two NixOS generations in one disposable guest using KVM"]
 fn nh_switch_in_disposable_guest() {
+    nh_switch(false);
+}
+
+#[test]
+#[ignore = "boots two NixOS generations with password-only sudo in a disposable guest"]
+fn nh_password_switch_in_disposable_guest() {
+    nh_switch(true);
+}
+
+fn nh_switch(test_password: bool) {
     let packaged = std::env::var("KEYVEIL_TEST_PACKAGED").as_deref() == Ok("1");
     let inputs = microvm::stage(env!("CARGO_BIN_EXE_microvm"), &[]);
     let serial = microvm::run(
@@ -78,11 +88,23 @@ fn nh_switch_in_disposable_guest() {
             "--arg".as_ref(),
             "packaged".as_ref(),
             if packaged { "true" } else { "false" }.as_ref(),
+            "--arg".as_ref(),
+            "testPassword".as_ref(),
+            if test_password { "true" } else { "false" }.as_ref(),
             "--argstr".as_ref(),
             "probeDir".as_ref(),
             inputs.path().as_os_str(),
         ],
     );
+    if test_password {
+        assert!(
+            samples::clean(serial.as_bytes()),
+            "input reached the guest console"
+        );
+        assert!(microvm::has_marker(&serial, "NH_PASSWORD_CANCELLED"));
+        assert!(microvm::has_marker(&serial, "NH_PASSWORD_SUCCESS"));
+        assert!(microvm::has_marker(&serial, "AI_PASSWORD_LOGS_CLEAN"));
+    }
     let failed = serial.lines().find_map(|line| {
         line.split_once("panicked at agent/src/bin/microvm/nh.rs:")?
             .1
@@ -151,7 +173,13 @@ fn cli_mcp_and_ssh_in_disposable_guest() {
 fn sudo_requests_in_disposable_guest() {
     let inputs = microvm::stage(
         env!("CARGO_BIN_EXE_microvm"),
-        &["keyveil", "keyveild", "keyveil-polkit-agent"],
+        &[
+            "keyveil",
+            "keyveild",
+            "keyveil-polkit-agent",
+            "keyveil-ai-askpass",
+            "keyveil-sudo-source",
+        ],
     );
     let serial = microvm::run(
         "./poc/agent/vm/default.nix",
@@ -186,6 +214,63 @@ fn sudo_requests_in_disposable_guest() {
         microvm::has_marker(&serial, "KEYVEIL_VM_SELECTION_SUCCESS"),
         "missing real sudo selection check"
     );
+}
+
+#[test]
+#[ignore = "boots an isolated guest with password-only sudo and the AI Sudo display"]
+fn ai_sudo_password_in_disposable_guest() {
+    let inputs = microvm::stage(
+        env!("CARGO_BIN_EXE_microvm"),
+        &[
+            "keyveil",
+            "keyveild",
+            "keyveil-polkit-agent",
+            "keyveil-ai-askpass",
+            "keyveil-sudo-source",
+        ],
+    );
+    let serial = microvm::run(
+        "./poc/agent/vm/default.nix",
+        &[
+            "--arg".as_ref(),
+            "testSudoOnly".as_ref(),
+            "true".as_ref(),
+            "--arg".as_ref(),
+            "testPassword".as_ref(),
+            "true".as_ref(),
+            "--argstr".as_ref(),
+            "credentialDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    assert!(
+        samples::clean(serial.as_bytes()),
+        "input reached the guest console"
+    );
+    let failed = serial.lines().find_map(|line| {
+        line.split_once("panicked at agent/src/bin/microvm/password.rs:")?
+            .1
+            .split(':')
+            .next()?
+            .parse::<u32>()
+            .ok()
+    });
+    for marker in [
+        "AI_PASSWORD_SUCCESS",
+        "AI_YUBIKEY_PASSWORD_REJECTED",
+        "AI_PASSWORD_RETRIED",
+        "AI_PASSWORD_CANCELLED",
+        "AI_EITHER_PASSWORD_SUCCESS",
+        "AI_BOTH_PASSWORD_SUCCESS",
+        "AI_PASSWORD_LOGS_CLEAN",
+        "KEYVEIL_VM_LOCAL_SUCCESS",
+    ] {
+        assert!(
+            microvm::has_marker(&serial, marker),
+            "missing {marker}, guest line {failed:?}"
+        );
+        println!("{marker}");
+    }
 }
 
 #[test]

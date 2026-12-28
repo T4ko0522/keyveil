@@ -117,7 +117,7 @@ NixOS の `services.keyveil.credentialBroker.git` で `enable` を有効にし�
 
 一般の `sudo -A` では AskPass が sudo から継承した書き込み FD をサービスに渡す。専用 UID の画面が元のパイプへ直接答える。ユーザー側の AskPass が受け取るのは終了状態だけ。sudoers と PAM の設定は管理者が維持する。
 
-プロセスとパイプを照合する短命な `keyveil-sudo-source@` だけが、特権プロセスの procfs を調べるために `CAP_SYS_PTRACE` と `CAP_DAC_READ_SEARCH` を持つ。このサービスは表示も入力も扱わない。表示前と返却直前に、設定した sudo の実行ファイル、親子関係、ホストの実効 UID 0、root 所有で非公開の匿名パイプとその読み手を照合する。照合できなければ拒否する。
+プロセスとパイプの照合には、一般の sudo で `keyveil-sudo-source@`、[AI Sudo と nh](../phase-4-agent-sudo/agent-sudo.md#現行の起動条件) で `keyveil-ai-sudo-source@` を使う。この照合サービスだけが特権プロセスの procfs を調べるために `CAP_SYS_PTRACE` と `CAP_DAC_READ_SEARCH` を持ち、表示も入力も扱わない。表示前と返却直前に、設定した sudo の実行ファイル、親子関係、ホストの実効 UID 0、root 所有で非公開の匿名パイプとその読み手を照合する。照合できなければ拒否する。
 
 [隔離 VM](../../poc/agent/src/bin/managed/sudo.rs)で標準の sudo と試験用 PAM を使用した。直接の要求、Esc、ロックでは対象は起動しなかった。入力後とキャッシュ利用時に各 1 回実行し、`sudo -k` 後の `sudo -n` は拒否した。
 

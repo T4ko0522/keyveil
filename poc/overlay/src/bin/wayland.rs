@@ -309,18 +309,21 @@ fn main() {
         return edit::exercise(&root, &wayland, &client, frame);
     }
     let cursor = |x: i64, y: i64| msg(&format!("seat seat0 cursor set {} {y}", offset + x));
+    // The pixel threshold can be reached while the header is still sliding into place.
+    trace.wait_for_expansion();
     // With a 644px surface centered on the 1280px output the collapse control is at (862,20).
     cursor(862, 20);
-    thread::sleep(Duration::from_millis(100));
     msg("seat seat0 cursor press button1");
     msg("seat seat0 cursor release button1");
     cursor(50, 500);
     await_value(|| (frame() < 30000).then_some(()));
-    thread::sleep(Duration::from_millis(400));
+    trace.wait_for_collapse();
     cursor(640, 20);
     await_value(|| (frame() > 50000).then_some(()));
+    trace.wait_for_expansion();
     cursor(50, 500);
     await_value(|| (frame() < 30000).then_some(()));
+    trace.wait_for_collapse();
     click::exercise(&trace, output_x(&client), &msg);
     drop(panel);
     reader.join().unwrap();
@@ -336,7 +339,14 @@ fn main() {
         .filter(|r| r[1] == 4 && r[2] > 300)
         .map(|r| r[2])
         .collect();
-    assert!(widths.len() > 2 && widths.contains(&564) && widths.iter().any(|w| *w < 380));
+    assert!(
+        widths.len() > 2
+            && widths.contains(&click::EXPANDED_WIDTH)
+            && widths.iter().any(|w| *w < 380),
+        "observed header widths: {:?}..={:?}",
+        widths.first(),
+        widths.last()
+    );
     assert!(
         rects
             .iter()

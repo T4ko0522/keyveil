@@ -1,5 +1,7 @@
 # Phase 8　セキュリティ強化
 
+[認可移行 #101](https://github.com/T4ko0522/keyveil/issues/101) は [PR #102](https://github.com/T4ko0522/keyveil/pull/102) で修正済み。 `79d3134` で表示権とローカル・ SSH の起動照合を再検証し、ダミー要求の試験 15 件が通過した。認証ヘルパーの受付と拒否は [Rust CI](https://github.com/T4ko0522/keyveil/actions/runs/52300802005/job/161747252479) で確認した。
+
 [対話 SSH の端末サイズ変更 #104](https://github.com/T4ko0522/keyveil/issues/104) を修正。隔離 NixOS VM で、接続先の端末が手元の 24 行 80 列から 40 行 120 列への変更に追従することを確認した。
 
 [PR #102](https://github.com/T4ko0522/keyveil/pull/102) で指摘された [Git HTTPS の参照名検証 #103](https://github.com/T4ko0522/keyveil/issues/103) を修正。隔離 NixOS VM で `main` と `feature@work` の両ブランチ、`機能` タグを一括送信し、送信先の参照名とコミット ID の一致を確認した。

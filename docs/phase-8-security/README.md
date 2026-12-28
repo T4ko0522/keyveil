@@ -1,6 +1,8 @@
 # Phase 8　セキュリティ強化
 
-[認可移行の第 2 段階](../adr/0004-broker-trust-boundary.md)まで完了。[AI Sudo の表示と起動許可](security.md#起動照合)を専用 UID に移し、[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#専用-uid-の表示と起動許可)で CLI ・ MCP の認証キャッシュ、保留・取消、表示先の不一致、ロックによる失効、[nh の構成切り替え](../poc/p05-sudo-lifecycle/implementation.md#nh-による構成の切り替え)を確認した。次は Pinentry の依頼元と応答先を照合する。
+[認可移行の第 2 段階](../adr/0004-broker-trust-boundary.md)まで完了。[AI Sudo の表示と起動許可](security.md#起動照合)を専用 UID に移し、[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#専用-uid-の表示と起動許可)で CLI ・ MCP の認証キャッシュ、保留・取消、表示先の不一致、ロックによる失効、[nh の構成切り替え](../poc/p05-sudo-lifecycle/implementation.md#nh-による構成の切り替え)を確認した。
+
+第 3 段階に着手。[P19](../poc/p19-managed-agent/summary.md) で署名・復号時の Pinentry の PID、agent の実行元と応答パイプを確認した。この結果を使い、管理下の GPG が通知した要求に限って入力を許可する。
 
 [昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) では実行対象の制限、Keyring の内部 UI の分離、[systemd のユーザー要求停止](../phase-6-desktop/desktop.md#systemd-password-agent)を確認した。削除済みのユーザー用設定を参照していたモジュール試験を修正し、システム要求への応答が明示的な設定に限られることを再確認した。[AskPass ・ Pinentry の認証元照合](../phase-5-credentials/credentials.md#認証元との接続)は正規プロセスへの信頼が残る。実機での昇格と秘密入力は未検証。
 

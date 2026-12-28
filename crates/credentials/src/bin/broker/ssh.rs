@@ -3,6 +3,7 @@
 use super::{
     Child, Target,
     authority::{self, Process},
+    channel::Listener,
     render::Renderer,
 };
 use keyveil_credentials::managed::{
@@ -10,14 +11,10 @@ use keyveil_credentials::managed::{
     ssh::{Operation, Policy},
     wire,
 };
-use rustix::net::sockopt::socket_peercred;
 use std::{
-    env, fs,
-    io::{self, Read, Write},
-    os::unix::{
-        net::{UnixListener, UnixStream},
-        process::ExitStatusExt,
-    },
+    env,
+    io::{self, Write},
+    os::unix::{net::UnixStream, process::ExitStatusExt},
     path::{Path, PathBuf},
     process::{self, Command, Stdio},
     thread,
@@ -124,47 +121,6 @@ fn command(op: &Operation, input: Stdio, output: Stdio) -> io::Result<(Command, 
     Ok((program, label))
 }
 
-struct Listener(UnixListener, PathBuf);
-impl Listener {
-    fn bind() -> io::Result<Self> {
-        let path = Role::Ssh.private_channel(process::id());
-        if let Err(e) = fs::remove_file(&path)
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            return Err(e);
-        }
-        let listener = UnixListener::bind(&path)?;
-        listener.set_nonblocking(true)?;
-        Ok(Self(listener, path))
-    }
-
-    fn next(&self, issuer: &Process) -> io::Result<Option<(UnixStream, Process, u8)>> {
-        let (mut sock, _) = match self.0.accept() {
-            Ok(pair) => pair,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        if !issuer.issued(&sock)? {
-            return Err(DENIED.into());
-        }
-        let peer = Process::new(socket_peercred(&sock)?.pid.as_raw_nonzero().get() as u32)?;
-        let timeout = Some(Duration::from_secs(1));
-        sock.set_read_timeout(timeout)?;
-        sock.set_write_timeout(timeout)?;
-        let mut command = [0];
-        sock.read_exact(&mut command)?;
-        if !peer.matches(&sock) || !issuer.issued(&sock)? {
-            return Err(DENIED.into());
-        }
-        Ok(Some((sock, peer, command[0])))
-    }
-}
-impl Drop for Listener {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.1);
-    }
-}
-
 pub(super) fn serve(
     target: &Target,
     mut caller: UnixStream,
@@ -177,7 +133,7 @@ pub(super) fn serve(
     let (mut program, label) = command(op, input, output)?;
     let deadline = Instant::now() + LIMIT;
     let mut display = Some(target.display()?);
-    let mut listener = Some(Listener::bind()?);
+    let mut listener = Some(Listener::bind(Role::Ssh)?);
     let connected = || peer.live() && authority::connected(&caller);
     if !connected() || !agent.live() || !display.as_ref().is_some_and(|(_, guard)| guard.active()) {
         return Err(DENIED.into());

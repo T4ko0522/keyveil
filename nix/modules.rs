@@ -35,3 +35,9 @@ fn sudo_display_has_no_capabilities_and_the_reader_check_is_private() {
 fn protected_ssh_keeps_agent_and_key_selection_in_the_service() {
     assert_eq!(env!("SSH"), "true");
 }
+
+#[cfg(nixos)]
+#[test]
+fn git_transport_uses_a_private_service_and_registered_repositories() {
+    assert_eq!(env!("GIT"), "true");
+}

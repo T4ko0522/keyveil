@@ -1,4 +1,4 @@
-//! Executables admitted for pathname-based privileged launch.
+//! Root-managed paths for privileged launches and protected configuration.
 use std::{
     fs::{self, File},
     io,
@@ -10,13 +10,24 @@ use std::{
 /// an unprivileged local account. Root-managed symlinks are permitted only
 /// when every directory and destination also satisfies this policy.
 pub fn pin(path: &Path) -> io::Result<File> {
-    walk(path, 0)
+    walk(path, 0, Use::Execute)
+}
+
+/// Open a regular file after checking the ownership of its entire path.
+pub fn open_config(path: &Path) -> io::Result<File> {
+    walk(path, 0, Use::Read)
+}
+
+#[derive(Clone, Copy)]
+enum Use {
+    Execute,
+    Read,
 }
 
 fn denied<T>() -> io::Result<T> {
     Err(io::Error::new(
         io::ErrorKind::PermissionDenied,
-        "privileged launch requires a root-managed executable and path",
+        "file and path must be root-managed",
     ))
 }
 
@@ -26,7 +37,7 @@ fn directory(uid: u32, mode: u32) -> bool {
     uid == 0 && (mode & 0o022 == 0 || mode & 0o1000 != 0)
 }
 
-fn walk(path: &Path, links: usize) -> io::Result<File> {
+fn walk(path: &Path, links: usize, usage: Use) -> io::Result<File> {
     if !path.is_absolute() || links > 40 {
         return denied();
     }
@@ -57,25 +68,32 @@ fn walk(path: &Path, links: usize) -> io::Result<File> {
             for suffix in parts {
                 current.push(suffix);
             }
-            return walk(&current, links + 1);
+            return walk(&current, links + 1, usage);
         }
         if parts.peek().is_some() {
             if !metadata.is_dir() || !directory(metadata.uid(), metadata.mode()) {
                 return denied();
             }
         } else {
-            if !metadata.is_file() || metadata.mode() & 0o022 != 0 || metadata.mode() & 0o111 == 0 {
+            if !metadata.is_file()
+                || metadata.mode() & 0o022 != 0
+                || (matches!(usage, Use::Execute) && metadata.mode() & 0o111 == 0)
+            {
                 return denied();
             }
+            let flags = match usage {
+                Use::Execute => libc::O_PATH,
+                Use::Read => libc::O_NONBLOCK | libc::O_NOCTTY,
+            };
             let file = File::options()
                 .read(true)
-                .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+                .custom_flags(flags | libc::O_NOFOLLOW)
                 .open(current)?;
             let pinned = file.metadata()?;
             if !pinned.is_file()
                 || pinned.uid() != 0
                 || pinned.mode() & 0o022 != 0
-                || pinned.mode() & 0o111 == 0
+                || (matches!(usage, Use::Execute) && pinned.mode() & 0o111 == 0)
                 || (pinned.dev(), pinned.ino()) != (metadata.dev(), metadata.ino())
             {
                 return denied();
@@ -89,6 +107,16 @@ fn walk(path: &Path, links: usize) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_managed_data_is_readable_but_not_executable() {
+        use std::io::Read;
+        let path = Path::new("/etc/os-release");
+        assert!(pin(path).is_err());
+        let mut file = open_config(path).unwrap();
+        file.read_exact(&mut [0]).unwrap();
+        assert!(open_config(&std::env::current_exe().unwrap()).is_err());
+    }
 
     #[test]
     fn user_owned_executable_is_rejected() {

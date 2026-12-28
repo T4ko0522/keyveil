@@ -30,6 +30,19 @@ in
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil system-wide package availability";
     credentialBroker = display // {
+      git = {
+        enable = lib.mkEnableOption "Keyveil managed Git HTTPS transport";
+        repositories = lib.mkOption {
+          description = "Exact HTTPS repository URLs without credentials, queries or redirects.";
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+        };
+        caFile = lib.mkOption {
+          description = "Root-managed TLS CA bundle for Git HTTPS.";
+          type = lib.types.str;
+          default = "/etc/ssl/certs/ca-certificates.crt";
+        };
+      };
       ssh = {
         enable = lib.mkEnableOption "Keyveil managed OpenSSH client and agent";
         keys = lib.mkOption {
@@ -113,22 +126,31 @@ in
           };
         };
       }
-      (lib.mkIf (credentials.openpgp.enable || credentials.sudo.enable || credentials.ssh.enable) (
-        import ./credential-broker.nix {
-          inherit lib pkgs;
-          package = cfg.package;
-          inherit (credentials)
-            user
-            compositorUnit
-            waylandSocket
-            openpgp
-            ssh
-            sudo
-            ;
-          sudoPackage = config.security.sudo.package;
-          uid = config.users.users.${credentials.user}.uid or null;
-        }
-      ))
+      (lib.mkIf
+        (
+          credentials.openpgp.enable
+          || credentials.sudo.enable
+          || credentials.ssh.enable
+          || credentials.git.enable
+        )
+        (
+          import ./credential-broker.nix {
+            inherit lib pkgs;
+            package = cfg.package;
+            inherit (credentials)
+              user
+              compositorUnit
+              waylandSocket
+              git
+              openpgp
+              ssh
+              sudo
+              ;
+            sudoPackage = config.security.sudo.package;
+            uid = config.users.users.${credentials.user}.uid or null;
+          }
+        )
+      )
       (lib.mkIf cfg.sudoBroker.enable (
         import ./sudo-broker.nix {
           inherit lib;

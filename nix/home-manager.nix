@@ -55,7 +55,7 @@ in
     sshAskpass = lib.mkEnableOption "managed SSH and ssh-add aliases (requires the system credential broker)";
     claudePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Claude Code";
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
-    gitAskpass = lib.mkEnableOption "Keyveil AskPass for Git HTTPS";
+    gitAskpass = lib.mkEnableOption "managed Git HTTPS for registered repositories (requires the system credential broker)";
     sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
     sudoAlias = lib.mkEnableOption "a local interactive Wayland sudo -A alias with Keyveil sudoAskpass";
     polkitAgent = lib.mkEnableOption "Keyveil Polkit authentication agent";
@@ -155,16 +155,19 @@ in
         agent "systemd" " --system"
       );
     };
-    programs.git = lib.mkIf cfg.gitSigning {
+    programs.git = lib.mkIf (cfg.gitSigning || cfg.gitAskpass) {
       enable = true;
-      includes = lib.mkAfter [
-        {
+      includes = lib.mkAfter (
+        lib.optional cfg.gitAskpass {
+          contents.url."keyveil::https://".insteadOf = "https://";
+        }
+        ++ lib.optional cfg.gitSigning {
           contents.gpg = {
             openpgp.program = lib.getExe' cfg.package "keyveil-gpg";
             ssh.program = lib.getExe' cfg.package "keyveil-ssh-keygen";
           };
         }
-      ];
+      );
     };
     programs.gpg.enable = lib.mkIf (cfg.gitSigning || cfg.pinentry) true;
     programs.bash.initExtra = sudoAliasInit;
@@ -189,7 +192,6 @@ in
       }
     );
     home.sessionVariables = {
-      GIT_ASKPASS = lib.mkIf cfg.gitAskpass (lib.getExe' cfg.package "keyveil-git-askpass");
       SUDO_ASKPASS = lib.mkIf cfg.sudoAskpass sudoAskpass;
     };
     xdg.configFile = {

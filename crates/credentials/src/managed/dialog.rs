@@ -14,6 +14,8 @@ use zeroize::Zeroizing;
 
 #[derive(Serialize, Deserialize)]
 pub enum Dialog {
+    GitUsername,
+    GitPassword,
     Password(String),
     Confirmation(String),
     Notice(String),

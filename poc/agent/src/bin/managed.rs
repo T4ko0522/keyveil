@@ -1,4 +1,6 @@
 //! Offline broker probes. No operation is enabled outside this guest.
+#[path = "managed/git.rs"]
+mod git;
 #[path = "microvm/secrets/input.rs"]
 mod input;
 #[path = "managed/openpgp.rs"]
@@ -37,6 +39,8 @@ fn main() -> ExitCode {
             assert!(result.success());
             println!("MANAGED_OK");
         }
+        ("1305", Some("seed-git")) => git::seed(),
+        ("1100", Some("git")) => git::test(),
         ("1303", Some("seed-ssh")) => ssh::seed(),
         ("1100", Some("ssh")) => ssh::test(),
         ("1100", Some("ssh-payload")) => println!("SSH_AUTHENTICATED"),

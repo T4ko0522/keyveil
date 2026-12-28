@@ -28,37 +28,23 @@ impl Source {
     fn programs(self) -> Vec<PathBuf> {
         match self {
             Self::Git => {
-                let mut git = vec![keyveil_core::host::Program::Git.path().to_path_buf()];
-                if let Some(full) = option_env!("KEYVEIL_FULL_GIT_PROGRAM") {
-                    git.push(full.into());
-                }
-                let helpers = git
-                    .iter()
-                    .filter_map(|program| {
-                        let _installed = keyveil_core::executable::pin(program).ok()?;
-                        // Ask only the installed Git, without caller-supplied
-                        // GIT_EXEC_PATH, PATH, or loader environment.
-                        let output = std::process::Command::new(program)
+                let git = keyveil_core::host::Program::Git.path();
+                // Only Git's installed HTTPS transport, never git credential fill.
+                keyveil_core::executable::pin(git)
+                    .ok()
+                    .and_then(|_| {
+                        std::process::Command::new(git)
                             .env_clear()
                             .arg("--exec-path")
                             .output()
-                            .ok()?;
-                        if !output.status.success() {
-                            return None;
-                        }
-                        let directory = String::from_utf8(output.stdout).ok()?;
-                        let directory = Path::new(directory.trim_end_matches('\n'));
-                        directory.is_absolute().then(|| {
-                            [
-                                directory.join("git-remote-http"),
-                                directory.join("git-remote-https"),
-                            ]
-                        })
+                            .ok()
                     })
-                    .flatten()
-                    .collect::<Vec<_>>();
-                git.extend(helpers);
-                git
+                    .filter(|out| out.status.success())
+                    .and_then(|out| String::from_utf8(out.stdout).ok())
+                    .map(|path| Path::new(path.trim_end_matches('\n')).join("git-remote-https"))
+                    .filter(|path| path.is_absolute())
+                    .into_iter()
+                    .collect()
             }
             Self::Ssh => vec![
                 PathBuf::from(option_env!("KEYVEIL_SSH_PROGRAM").unwrap_or("/usr/bin/ssh")),

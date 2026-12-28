@@ -132,3 +132,28 @@ fn managed_ssh_in_disposable_guest() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires KVM, NixOS and scoped debug binaries"]
+fn managed_git_in_disposable_guest() {
+    suite(
+        "git",
+        &[
+            "git-remote-keyveil",
+            "keyveil-git-publish",
+            "keyveil-git-askpass",
+        ],
+        &[
+            "GIT_SEEDED",
+            "GIT_TARGET",
+            "GIT_CANCEL",
+            "GIT_CLONED",
+            "GIT_REJECTED",
+            "GIT_LOCK",
+            "GIT_DISCONNECT",
+            "GIT_WITHDRAWN",
+            "GIT_PUSHED",
+            "GIT_FETCHED",
+        ],
+    );
+}

@@ -66,6 +66,10 @@ fn integrations_distinguishes_existing_handlers_without_starting_them() {
         report["ssh.broker"].as_str(),
         Some("socket" | "unavailable")
     ));
+    assert!(matches!(
+        report["git.broker"].as_str(),
+        Some("socket" | "unavailable")
+    ));
     assert_eq!(report["git.askpass"], "other");
     assert_eq!(report["git.signing"], "configured");
     assert_eq!(report["gpg.pinentry"], "unmanaged");
@@ -153,7 +157,7 @@ fn git_askpass_reports_the_effective_prompt_helper_in_order() {
         "[core]\naskPass = keyveil-git-askpass\n",
     )
     .unwrap();
-    assert_eq!(status(&mut command), "configured");
+    assert_eq!(status(&mut command), "unmanaged");
     assert_eq!(status(command.env("GIT_ASKPASS", "missing")), "unavailable");
     assert_eq!(status(command.env("GIT_ASKPASS", "")), "disabled");
 }

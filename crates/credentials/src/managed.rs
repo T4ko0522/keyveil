@@ -1,6 +1,7 @@
 //! Protected credential clients. Public requests carry typed operations only.
 //! The private, per-dialog connection is never passed to the desktop caller.
 pub mod dialog;
+pub mod git;
 pub mod gpg;
 pub mod ssh;
 pub mod wire;
@@ -22,6 +23,7 @@ pub const LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Role {
+    Git,
     Gpg,
     Sudo,
     Ssh,
@@ -30,6 +32,7 @@ pub enum Role {
 impl Role {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Git => "keyveil-git",
             Self::Gpg => "keyveil-gpg",
             Self::Sudo => "keyveil-sudo-input",
             Self::Ssh => "keyveil-ssh",
@@ -85,6 +88,7 @@ impl Role {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Operation {
+    Git(git::Operation),
     Gpg(gpg::Operation),
     Ssh(ssh::Operation),
 }
@@ -92,6 +96,7 @@ pub enum Operation {
 impl Operation {
     fn role(&self) -> Role {
         match self {
+            Self::Git(_) => Role::Git,
             Self::Gpg(_) => Role::Gpg,
             Self::Ssh(_) => Role::Ssh,
         }

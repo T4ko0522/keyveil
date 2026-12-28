@@ -33,6 +33,10 @@ let
             compositorUnit = "keyveil-compositor.service";
             waylandSocket = "/run/keyveil-compositor/selected";
             openpgp.enable = true;
+            git = {
+              enable = true;
+              repositories = [ "https://example.invalid/test.git" ];
+            };
             sudo.enable = true;
             ssh = {
               enable = true;
@@ -83,6 +87,13 @@ in
     PACKAGE = builtins.elem packages.default os.environment.systemPackages;
     SYSTEM_SERVICE = os.systemd.services ? keyveild;
     USER_SERVICE = os.systemd.user.services ? keyveild;
+    GIT =
+      os.systemd.services."keyveil-git@".serviceConfig.User == "keyveil-git"
+      && os.systemd.sockets.keyveil-git.socketConfig.SocketUser == "fixture"
+      && os.systemd.sockets.keyveil-git.socketConfig.SocketMode == "0600"
+      &&
+        (builtins.fromJSON os.environment.etc."keyveil/git.json".text).repositories
+        == [ "https://example.invalid/test.git" ];
     SSH =
       os.systemd.services."keyveil-ssh@".serviceConfig.User == "keyveil-ssh"
       && os.systemd.services.keyveil-ssh-agent.serviceConfig.User == "keyveil-ssh"

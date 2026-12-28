@@ -1,13 +1,11 @@
-use keyveil_daemon::{Command, Event, Kind, read_frame};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
-    io::{BufReader, Write},
+    io::Write,
     os::unix::net::UnixListener,
     process::{Command as Process, Stdio},
 };
 
 #[test]
-fn git_https_credential_fill_stops_when_display_is_denied() {
+fn desktop_credential_fill_cannot_trigger_a_private_dialog() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("keyveil")).unwrap();
     let socket = UnixListener::bind(dir.path().join("keyveil/daemon.sock")).unwrap();
@@ -31,30 +29,18 @@ fn git_https_credential_fill_stops_when_display_is_denied() {
         .unwrap()
         .write_all(b"protocol=https\nhost=example.invalid\nusername=test\n\n")
         .unwrap();
-    let timeout = Timespec {
-        tv_sec: 5,
-        tv_nsec: 0,
-    };
-    let mut fds = [PollFd::new(&socket, PollFlags::IN)];
-    assert_eq!(poll(&mut fds, Some(&timeout)).unwrap(), 1);
-    let mut peer = BufReader::new(socket.accept().unwrap().0);
-    let frame = read_frame(&mut peer).unwrap();
-    assert!(!String::from_utf8_lossy(&frame).contains("example.invalid"));
-    let Command::Request {
-        id,
-        kind: Kind::Interaction,
-        ..
-    } = serde_json::from_slice(&frame).unwrap()
-    else {
-        panic!("expected a display request");
-    };
-    writeln!(
-        peer.get_mut(),
-        "{}",
-        serde_json::to_string(&Event::Revoked { id }).unwrap()
-    )
-    .unwrap();
-    drop(peer);
+    socket.set_nonblocking(true).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while git.try_wait().unwrap().is_none() {
+        if socket.accept().is_ok() {
+            let _ = git.kill();
+            let _ = git.wait();
+            panic!("credential fill requested a display");
+        }
+        assert!(std::time::Instant::now() < end);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(socket.accept().is_err());
     let output = git.wait_with_output().unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());

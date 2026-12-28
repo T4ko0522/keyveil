@@ -1,6 +1,10 @@
 //! A system-owned process manages a single operation and its private dialogs.
 #[path = "broker/authority.rs"]
 mod authority;
+#[path = "broker/channel.rs"]
+mod channel;
+#[path = "broker/git.rs"]
+mod git;
 #[path = "broker/gpg.rs"]
 mod gpg;
 #[path = "broker/render.rs"]
@@ -84,7 +88,11 @@ impl Target {
             return sudo::serve(self, caller, peer);
         }
         let operation = wire::read::<Operation>(&mut caller)?;
-        let (input, output) = streams::receive(&caller)?;
+        let (input, output) = streams::receive_fds(&caller)?;
+        if let (Role::Git, Operation::Git(op)) = (self.role, &operation) {
+            return git::serve(self, caller, peer, op, input, output);
+        }
+        let (input, output) = (input.into(), output.into());
         if let (Role::Ssh, Operation::Ssh(op)) = (self.role, &operation) {
             return ssh::serve(self, caller, peer, op, input, output);
         }
@@ -174,6 +182,7 @@ fn run() -> io::Result<()> {
     memory::protect()?;
     let args: Vec<_> = env::args().skip(1).collect();
     let role = |name: &str| match name {
+        "git" => Ok(Role::Git),
         "gpg" => Ok(Role::Gpg),
         "sudo" => Ok(Role::Sudo),
         "ssh" => Ok(Role::Ssh),

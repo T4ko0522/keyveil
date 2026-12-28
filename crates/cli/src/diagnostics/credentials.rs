@@ -55,7 +55,10 @@ pub(super) fn git() -> Git {
         if path.as_os_str().is_empty() {
             "disabled"
         } else {
-            handler(Some(path), "keyveil-git-askpass")
+            match handler(Some(path), "keyveil-git-askpass") {
+                "configured" => "unmanaged",
+                status => status,
+            }
         }
     };
     let unknown = Git {

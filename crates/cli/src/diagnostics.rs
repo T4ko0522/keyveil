@@ -60,6 +60,7 @@ fn integrations() -> Report {
     checks.insert("git.signing", git.signing);
     checks.insert("git.signing.scope", git.scope);
     checks.insert("git.askpass", git.askpass);
+    checks.insert("git.broker", credentials::broker("git"));
     checks.insert("gpg.pinentry", credentials::pinentry());
     checks.insert("gpg.broker", credentials::broker("gpg"));
     checks.insert("sudo.broker", credentials::broker("sudo-input"));

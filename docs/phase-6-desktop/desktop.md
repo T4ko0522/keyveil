@@ -24,7 +24,7 @@
 | `gitSigning` | Git と GnuPG を有効化し、OpenPGP 用に `keyveil-gpg`、SSH 用に `keyveil-ssh-keygen` を指定する。自動署名は設定しない |
 | `pinentry` | GnuPG クライアントを有効化する。署名・復号はシステム側の `credentialBroker.openpgp.enable` と `keyveil-gpg` が必要。ユーザーの gpg-agent は変更しない |
 | `sshAskpass` | [管理対象の SSH](../phase-5-credentials/credentials.md#ssh-の応答先) 用に `ssh` と `ssh-add` のエイリアスを設定する。プラグイン併用時は `ssh-add` のみ。既存の AskPass は変更しない |
-| `gitAskpass` | Git HTTPS 用に `GIT_ASKPASS` を設定する |
+| `gitAskpass` | Git の HTTPS URL をすべて[管理対象の転送](#git-https-の認証先)に切り替える。既存の `GIT_ASKPASS` は変更しない |
 | `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。システム側の `credentialBroker.sudo.enable` が必要。AI Sudo は対象外 |
 | `sudoAlias` | `sudoAskpass` と併用すると、ローカルの Wayland 対話シェルで `sudo` を `sudo -A` にする |
 | `polkitAgent` | グラフィカルセッションで `keyveil-polkit-agent` を起動する。既存のエージェントと登録が競合すると起動に失敗する |
@@ -81,7 +81,7 @@ cargo install --locked --path crates/credentials --bins
 
 ## 診断
 
-`keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。`ssh.broker` は管理用ソケットの有無、デスクトップの `keyveil-ssh-askpass` 指定は `unmanaged` として示す。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
+`keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。`ssh.broker` と `git.broker` は管理用ソケットの有無を示す。デスクトップに直接指定した `keyveil-ssh-askpass` と `keyveil-git-askpass` は `unmanaged` と表示する。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
 
 `git.signing.scope` は選択中の署名形式（OpenPGP または SSH）で使うプログラムの設定元を示す。例えば `local` はリポジトリ、`global` はユーザー設定。ほかの署名形式では、形式自体の設定元を示す。
 
@@ -94,6 +94,18 @@ cargo install --locked --path crates/credentials --bins
 ## セッション D-Bus
 
 `keyveild` はバス名とインターフェース名 `org.keyveil.Status1`、オブジェクト `/org/keyveil/Status1` の読み取り専用プロパティ `Snapshot` に [CLI と同じ JSON](../phase-3-daemon/daemon.md#状態購読と設定) を返す。`PropertiesChanged` を購読し、初回とサービスの所有者が変わったときに現在値を読み直す。要求の操作はできない。
+
+## Git HTTPS の認証先
+
+NixOS の `services.keyveil.credentialBroker.git` で `enable` を有効にし、`repositories` に認証情報を含まない HTTPS URL を登録する。ポートとリポジトリのパスを含めて完全一致が必要。末尾のスラッシュ、クエリ、URL エンコード、リダイレクトは受け付けない。TLS 検証には管理者が用意した `caFile`（既定はシステムの CA 証明書）を使う。
+
+個別に切り替える場合は `git clone keyveil::https://example.org/team/project.git` のように `keyveil::` を付ける。Home Manager の `gitAskpass` を有効にすると通常の `https://` も同じ経路になり、未登録のリポジトリは公開されていても取得できない。元の HTTPS に戻すにはこの設定を外し、明示した接頭辞をリモートの URL から取り除く。
+
+専用 UID の Git が要求したプロトコル、ホスト、ポートとパスを照合する。画面で取得・送信の別と URL を確認し、ユーザー名とパスワードまたはトークンを入力する。デスクトップの作業ツリー、設定、フックはサービスに渡さない。入力は同じ操作の HTTPS 転送でだけ利用し、デスクトップの `git credential fill` や AskPass の直接起動には返さない。
+
+操作ごとに `/run/keyveil-git` に一時 bare リポジトリを取得するため、転送にはリポジトリを収容する空き容量と 120 秒以内に処理できる通信環境が必要。送信はブランチとタグに限り、取得時の先端が変わっていた場合や、複数の更新を一括で受理できない場合は拒否する。
+
+[隔離 VM](../../poc/agent/src/bin/managed/git.rs)で TLS と認証を要求する Git サーバーに接続し、`clone`、`push`、`fetch` と送信後の先端の一致を確認した。未登録 URL、別名の証明書、リダイレクトは入力前に拒否した。サーバー側の削除拒否を呼び出し元へ伝え、入力取消・ロック・切断後は更新が残らないことと後続の送信成功を確認した。
 
 ## sudo の応答先
 

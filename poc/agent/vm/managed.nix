@@ -7,6 +7,7 @@ let
   inherit (project.inputs) nixpkgs;
   system = "x86_64-linux";
   shell = project.devShells.${system}.default;
+  git = suite == "git";
   gpg = suite == "openpgp";
   sudo = suite == "sudo";
   ssh = suite == "ssh";
@@ -30,6 +31,11 @@ let
             "keyveil"
             "keyveild"
             "keyveil-credential-broker"
+          ]
+          ++ lib.optionals git [
+            "git-remote-keyveil"
+            "keyveil-git-askpass"
+            "keyveil-git-publish"
           ]
           ++ lib.optionals gpg [
             "keyveil-gpg"
@@ -59,10 +65,11 @@ let
           };
         in
         {
+          imports = lib.optional git ./git.nix;
           networking.hostName = "keyveil-test";
           environment.etc."keyveil-microvm-test".text = "keyveil-test-v1\n";
           microvm = {
-            mem = lib.mkIf ssh 3072;
+            mem = lib.mkIf (ssh || git) 3072;
             shares = [
               {
                 tag = "probe";
@@ -193,6 +200,7 @@ let
             "d ${root} 0755 root root -"
           ]
           ++ lib.optional gpg "d /run/keyveil-sample 0755 keyveil-gpg keyveil-gpg -";
+          systemd.services."keyveil-git@" = lib.mkIf git { environment = display; };
           systemd.services."keyveil-sudo-input@" = lib.mkIf sudo { environment = display; };
           systemd.services."keyveil-gpg@" = lib.mkIf gpg { environment = display; };
           systemd.services.keyveil-gpg-agent = lib.mkIf gpg { environment = display; };
@@ -226,12 +234,14 @@ let
               "keyveil-managed-install.service"
             ]
             ++ lib.optional gpg "keyveil-managed-seed.service"
-            ++ lib.optional ssh "keyveil-managed-ssh.service";
+            ++ lib.optional ssh "keyveil-managed-ssh.service"
+            ++ lib.optional git "keyveil-managed-https.service";
             requires = [ "keyveil-compositor.service" ];
             after = [
               "keyveil-managed-install.service"
               "keyveil-managed-seed.service"
               "keyveil-managed-ssh.service"
+              "keyveil-managed-https.service"
               "keyveil-compositor.service"
               "systemd-user-sessions.service"
             ];
@@ -246,7 +256,7 @@ let
               PAMName = "login";
               ExecStart = "${probe} managed ${suite}";
               ExecStopPost = "+${pkgs.systemd}/bin/systemctl --no-block poweroff";
-              RuntimeMaxSec = 120;
+              RuntimeMaxSec = if git then 185 else 120;
             };
           };
         }

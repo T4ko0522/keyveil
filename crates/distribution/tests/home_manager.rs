@@ -763,6 +763,7 @@ let
   sudo = c.home.sessionVariables.SUDO_ASKPASS or null;
   ssh = c.home.sessionVariables.SSH_ASKPASS or null;
   gitEnabled = c.programs.git.enable;
+  transport = builtins.any (i: (i.contents.url."keyveil::https://".insteadOf or null) == "https://") c.programs.git.includes;
   gpgEnabled = c.programs.gpg.enable;
   agentEnabled = c.services.gpg-agent.enable;
   assertionsPassed = builtins.all (a: a.assertion) c.assertions;
@@ -775,6 +776,7 @@ in {
   result = evaluate enable git sudo false;
  }) bools) bools) bools;
  preserved = evaluate true false false true;
+ enabledPreserved = evaluate true true false true;
  disabledPreserved = evaluate false true true true;
 }
 "#;
@@ -791,24 +793,25 @@ in {
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let package = result["packagePath"].as_str().unwrap();
     for case in result["cases"].as_array().unwrap() {
-        for (key, binary) in [
-            ("git", "keyveil-git-askpass"),
-            ("sudo", "keyveil-sudo-askpass"),
-        ] {
-            let expected = if case["enable"] == true && case[key] == true {
-                serde_json::Value::String(format!("{package}/bin/{binary}"))
-            } else {
-                serde_json::Value::Null
-            };
-            assert_eq!(case["result"][key], expected, "{case}");
+        let git = case["enable"] == true && case["git"] == true;
+        assert_eq!(case["result"]["gitEnabled"], git);
+        assert_eq!(case["result"]["transport"], git);
+        assert!(case["result"]["git"].is_null());
+        if case["enable"] == true && case["sudo"] == true {
+            assert_eq!(
+                case["result"]["sudo"],
+                format!("{package}/bin/keyveil-sudo-askpass")
+            );
+        } else {
+            assert!(case["result"]["sudo"].is_null());
         }
         assert!(case["result"]["ssh"].is_null());
-        for key in ["gitEnabled", "gpgEnabled", "agentEnabled"] {
+        for key in ["gpgEnabled", "agentEnabled"] {
             assert_eq!(case["result"][key], false, "{case}");
         }
         assert_eq!(case["result"]["assertionsPassed"], true);
     }
-    for name in ["preserved", "disabledPreserved"] {
+    for name in ["preserved", "enabledPreserved", "disabledPreserved"] {
         assert_eq!(result[name]["git"], "/existing/git-askpass");
         assert_eq!(result[name]["sudo"], "/existing/sudo-askpass");
     }

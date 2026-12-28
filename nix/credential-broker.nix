@@ -7,6 +7,7 @@
   compositorUnit,
   waylandSocket,
   openpgp,
+  git,
   ssh,
   sudo,
   sudoPackage,
@@ -16,7 +17,8 @@ let
   roles =
     lib.optional openpgp.enable "keyveil-gpg"
     ++ lib.optional sudo.enable "keyveil-sudo-input"
-    ++ lib.optional ssh.enable "keyveil-ssh";
+    ++ lib.optional ssh.enable "keyveil-ssh"
+    ++ lib.optional git.enable "keyveil-git";
   settings = pkgs.writeText "keyveil-gpg-agent.conf" ''
     pinentry-program ${lib.getExe' package "keyveil-pinentry"}
     no-allow-loopback-pinentry
@@ -60,7 +62,13 @@ let
           SocketUser = user;
           SocketMode = "0600";
           RemoveOnStop = true;
-          MaxConnections = if mode == "ssh" then 16 else 1;
+          MaxConnections =
+            if mode == "ssh" then
+              16
+            else if mode == "git" then
+              4
+            else
+              1;
         };
       };
       systemd.services."${role}@" = {
@@ -77,7 +85,7 @@ let
           PrivateDevices = true;
           RuntimeMaxSec = if mode == "ssh" then "infinity" else 130;
           RestrictAddressFamilies =
-            if mode == "ssh" then "AF_UNIX AF_INET AF_INET6 AF_NETLINK" else "AF_UNIX";
+            if mode == "ssh" || mode == "git" then "AF_UNIX AF_INET AF_INET6 AF_NETLINK" else "AF_UNIX";
         };
       };
     };
@@ -148,6 +156,33 @@ lib.mkMerge [
         ExecStart = "${pkgs.gnupg}/bin/gpg-agent --homedir ${home} --options ${settings} --supervised";
         RestrictAddressFamilies = "AF_UNIX AF_NETLINK";
       };
+    };
+  })
+  (lib.mkIf git.enable (broker "keyveil-git" "git" [ ]))
+  (lib.mkIf git.enable {
+    assertions = [
+      {
+        assertion =
+          git.repositories != [ ]
+          && builtins.all (
+            url: builtins.match "https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._/-]+" url != null
+          ) git.repositories;
+        message = "services.keyveil.credentialBroker.git requires explicit HTTPS repositories without credentials.";
+      }
+      {
+        assertion = lib.hasPrefix "/" git.caFile;
+        message = "services.keyveil.credentialBroker.git.caFile must be an absolute path.";
+      }
+    ];
+    # Each accepted operation keeps its own repository and cache. Cleanup
+    # of a preceding instance must not remove the next one's directory.
+    systemd.services."keyveil-git@".serviceConfig = {
+      RuntimeDirectory = "keyveil-git/%i";
+      RuntimeDirectoryMode = "0700";
+    };
+    environment.etc."keyveil/git.json".text = builtins.toJSON {
+      inherit (git) repositories;
+      ca_file = git.caFile;
     };
   })
   (lib.mkIf ssh.enable (broker "keyveil-ssh" "ssh" [ "keyveil-ssh-agent.service" ]))

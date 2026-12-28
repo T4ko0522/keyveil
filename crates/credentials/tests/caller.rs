@@ -228,7 +228,7 @@ fn unmanaged_ssh_add_cannot_request_a_passphrase() {
 }
 
 #[test]
-fn installed_git_http_transport_can_request_credentials() {
+fn unmanaged_git_transport_cannot_request_credentials() {
     let mut programs = vec![keyveil_core::host::Program::Git.path()];
     if let Some(full) = option_env!("KEYVEIL_FULL_GIT_PROGRAM") {
         programs.push(std::path::Path::new(full));
@@ -282,11 +282,7 @@ fn installed_git_http_transport_can_request_credentials() {
             .unwrap();
         let (requested, output) = finish_with_denied_requests(child, socket);
         server.join().unwrap();
-        assert!(
-            requested,
-            "Git HTTP transport must retain its credential flow: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(!requested, "unmanaged Git requested a display");
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
     }

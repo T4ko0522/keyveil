@@ -14,10 +14,9 @@ use std::{
 };
 
 pub(super) fn settings<T: serde::de::DeserializeOwned>(path: &str) -> io::Result<T> {
-    use std::{io::Read, os::unix::fs::MetadataExt};
-    let file = fs::File::open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 || meta.len() > 1024 * 1024 {
+    use std::io::Read;
+    let file = keyveil_core::executable::open_config(std::path::Path::new(path))?;
+    if file.metadata()?.len() > 1024 * 1024 {
         return Err(DENIED.into());
     }
     Ok(serde_json::from_reader(file.take(1024 * 1024))?)
@@ -96,12 +95,47 @@ impl Process {
         if peer.uid != geteuid() {
             return Ok(false);
         }
-        let proc = fs::read_to_string(format!("/proc/{}/status", peer.pid.as_raw_nonzero()))?;
-        let parent = proc
-            .lines()
-            .find_map(|line| line.strip_prefix("PPid:")?.trim().parse::<u32>().ok());
-        Ok(parent == Some(self.id) && self.live())
+        Ok(parent(peer.pid.as_raw_nonzero().get() as u32)? == self.id && self.live())
     }
+
+    /// Git runs its HTTPS transport and pre-receive hook in child processes.
+    /// Walk only a bounded, still-live chain in this operation's service UID.
+    pub(super) fn descendant(&self, stream: &UnixStream) -> io::Result<bool> {
+        let peer = socket_peercred(stream)?;
+        if peer.uid != geteuid() {
+            return Ok(false);
+        }
+        let mut id = peer.pid.as_raw_nonzero().get() as u32;
+        let mut chain = Vec::new();
+        for _ in 0..8 {
+            chain.push(Self::new(id)?);
+            id = parent(id)?;
+            if id == self.id {
+                return Ok(self.live() && chain.iter().all(Process::live));
+            }
+            if id <= 1 {
+                break;
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn parent(id: u32) -> io::Result<u32> {
+    let proc = fs::read_to_string(format!("/proc/{id}/status"))?;
+    let uid = proc.lines().find_map(|l| {
+        l.strip_prefix("Uid:")?
+            .split_whitespace()
+            .nth(1)?
+            .parse::<u32>()
+            .ok()
+    });
+    if uid != Some(geteuid().as_raw()) {
+        return Err(DENIED.into());
+    }
+    proc.lines()
+        .find_map(|line| line.strip_prefix("PPid:")?.trim().parse::<u32>().ok())
+        .ok_or_else(|| DENIED.into())
 }
 
 /// A permit lives only on the renderer's private connection.

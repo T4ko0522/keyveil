@@ -33,6 +33,7 @@ pub(crate) fn allow(path: &Path, mode: &str) {
     for role in [
         "keyveil-sudo",
         "keyveil-gpg",
+        "keyveil-git",
         "keyveil-sudo-input",
         "keyveil-ssh",
     ] {

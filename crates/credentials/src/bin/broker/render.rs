@@ -53,6 +53,7 @@ impl Renderer {
             .args([
                 "render",
                 match target.role {
+                    Role::Git => "git",
                     Role::Gpg => "gpg",
                     Role::Sudo => "sudo",
                     Role::Ssh => "ssh",
@@ -133,6 +134,19 @@ pub(super) fn run(role: Role) -> io::Result<()> {
     }
     timeouts(&recipient)?;
     let answer = match (role, wire::read::<Dialog>(&mut recipient)?) {
+        (Role::Git, field @ (Dialog::GitUsername | Dialog::GitPassword)) if !title.is_empty() => {
+            let label = match field {
+                Dialog::GitUsername => "Username",
+                _ => "Password / token",
+            };
+            Answer::Input(
+                ui.askpass_input(
+                    keyveil_credentials::askpass::Source::Git,
+                    &format!("{title}\n{label}"),
+                )
+                .ok_or(DENIED)?,
+            )
+        }
         (Role::Ssh, Dialog::Password(prompt)) => Answer::Input(
             ui.askpass_input(
                 keyveil_credentials::askpass::Source::Ssh,

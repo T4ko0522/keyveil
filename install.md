@@ -10,7 +10,7 @@
 
 | /etc/os-release の ID | 導入方法 |
 | --- | --- |
-| [nixos](prompts/distribution/nixos.md) | Flake + Home Manager |
+| [nixos](prompts/distribution/nixos.md) | Flake + Home Manager、認可には NixOS モジュール |
 | [arch](prompts/distribution/arch.md) | AppImage |
 | [debian](prompts/distribution/debian.md) | AppImage |
 | [ubuntu](prompts/distribution/ubuntu.md) | AppImage |
@@ -29,6 +29,8 @@ KDE Plasma（KWin）、COSMIC、River、Wayfire、Labwc、GNOME（Mutter）な�
 ## 2. 利用する機能を選ぶ
 
 [認証の準備と連携](prompts/authentication.md)を読み、一般の sudo、AI Sudo、GPG、Git 署名、Git HTTPS、SSH のうち必要なものと、YubiKey を使う場面を確認してください。一般の sudo では、通常の `sudo` でのタッチ待ち表示と `sudo -A` でのパスワード入力を個別に選べます。希望が不明な場合はまとめて尋ねてください。セキュリティキーは任意です。
+
+AI Sudo、`sudo -A`、OpenPGP、SSH、Git HTTPS を選んだ場合は、[システム側の導入条件](prompts/distribution/nixos.md#認可サービスの設定)を確認してください。一般 Linux と AppImage の単独導入ではこれらの認証先は切り替えず、利用できる常駐・通知などの準備を進めてください。
 
 ## 3. Keyveil なしで事前準備する
 

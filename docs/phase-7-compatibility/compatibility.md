@@ -22,11 +22,17 @@
 
 NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linux` を選ぶ。Home Manager の `targets.genericLinux.enable` が有効なら `.#linux` が選ばれる。明示的に選ぶ場合は `services.keyveil.package = inputs.keyveil.packages.${pkgs.stdenv.hostPlatform.system}.linux;` を指定する。どちらも描画用ライブラリとフォントを配布し、ホストの sudo と管理対象コマンドの位置をビルド時に固定する。Nix を使わず Cargo でビルドする場合、これらの既定位置は `/usr/bin`。
 
-[Home Manager を使わない導入手順](../phase-6-desktop/desktop.md#home-manager-を使わない場合)と[診断方法](../phase-6-desktop/desktop.md#診断)を参照。
+### 認可サービスの導入と復旧
+
+| 配布 | 導入条件と切り戻し |
+| --- | --- |
+| NixOS | [システム側で対象の認可サービスを設定](../../prompts/distribution/nixos.md#認可サービスの設定)し、Home Manager で利用するクライアントを選ぶ。戻すときは処理を終了し、ユーザー設定を先に戻してからシステム側の許可を撤回する |
+| 一般 Linux | [ユーザーサービス](../phase-6-desktop/desktop.md#home-manager-を使わない場合)を個別に導入できる。認可サービスは自動設置されない。既存の認証先は維持し、撤去時は以前の unit を復元してユーザーマネージャーを再読み込みする |
+| AppImage | [チェックサムと固定リンク](../../prompts/distribution/appimage.md)を確認する。専用 UID やシステムの認可サービスは設置しない。旧版に戻すときは今回のサービスを止めてリンクと unit を復元する |
+
+[診断](../phase-6-desktop/desktop.md#診断)で対象の認可先を確認する。認可サービスや信頼できる表示先がない場合、AI Sudo、通常の sudo の AskPass、管理下の OpenPGP、SSH、Git HTTPS は拒否する。既存の端末入力やデスクトップの agent はそのまま使える。
 
 ### AppImage の作成
-
-一般ユーザーが展開した AppImage では、ローカルの [AI Sudo の起動条件](../phase-8-security/security.md#起動照合)を満たせない。AskPass と Pinentry も、起動元に配布時の指定と異なるプログラムや中継プロセスを使うと[入力を拒否する](../phase-5-credentials/credentials.md#認証元との接続)。
 
 標準の Linux 環境で `cargo build --locked --release --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials` を実行し、同じ CPU 向けの環境で `nix run .#appimage -- target/release` に渡す。Nix 用の実行ファイルは使えない。作業ディレクトリに AppImage と SHA-256 ファイルを出力する。
 
@@ -34,9 +40,11 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 ## 検証範囲
 
+[ADR 0004](../adr/0004-broker-trust-boundary.md) の配布回帰では、Debian 12 のネイティブ版と AppImage の展開実行で、認可先 5 件の不在、起動・応答の拒否、設定の出力と復元を[共通の Rust 試験](../../crates/distribution/tests/support/standalone.rs)で確認した。以下には認可移行前の検証も含む。
+
 | 対象 | 確認した範囲 |
 | --- | --- |
-| Git Flake | 認証関連のソース 13 件の収録、起動元のプログラムと nh プラグインの指定を確認 |
+| Git Flake | 認証用の実行ファイルと関連モジュールのソース一式の収録、起動元のプログラムと nh プラグインの指定を確認 |
 | Home Manager | 一般 Linux と NixOS のパッケージ選択、個別連携、配布版 unit の参照を評価。ホストには未適用 |
 | AppImage（x86_64） | [CI で FUSE 起動](https://github.com/T4ko0522/keyveil/actions/runs/51330341440)を確認。Debian 12 ・ Ubuntu 24.04.5 ・ Fedora 45 ・ Arch Linux のコンテナで展開実行し、CLI、Pinentry、固定リンク、Polkit ・ systemd への振り分けを確認。実セッションでの常駐と認証は未確認 |
 | Debian Bookworm | Nix のないコンテナでコマンド配置、実行前プレビュー、CLI、診断、デーモンの対象 50 件と隔離 D-Bus でのセッション試験が成功。実機 D-Bus 用 2 件は対象外 |
@@ -51,9 +59,9 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 | --- | --- |
 | 常駐と表示権 | 同一ユーザーの Unix ソケットと絶対パスの `XDG_RUNTIME_DIR` を使う。デーモンに対象の `XDG_SESSION_ID` が渡らない場合、または system bus で logind の状態を取得できない場合は要求を拒否する |
 | 表示と入力 | Wayland、layer shell、libwayland-client、libxkbcommon、フォントが必要。出力の追従・全画面判定・配列表示はコンポジターの IPC を使う。全画面時に隠す設定では状態不明でも隠す。Fcitx5 の入力方式とデスクトップ通知はセッションバスを使う |
-| AI Sudo | 時刻付きの表示確認、systemd ユーザーマネージャー、cgroup v2、procfs、制御端末、sudo が必要。取消に備え、専用サービスの `cgroup.events` を読めて `cgroup.kill` に書き込めることを起動前に確認する。PAM とキー登録はホストで管理する。認証拒否の判別とログ閲覧には journal の参照権限も必要 |
-| タッチと装置 | sudo は待機ファイルと inotify、[OpenPGP](../phase-3-daemon/daemon.md#openpgp-のタッチ待機) は外部検出器、[SSH](../phase-5-credentials/credentials.md#ssh-のタッチ待機) は OpenSSH の AskPass 通知を使う。USB の sysfs で確認した Yubico 製品の接続だけではタッチを確定しない |
-| 署名・接続 | Git、GnuPG とエージェント、OpenSSH の実行環境と各設定を使う。Git のローカル指定はユーザー設定より優先される |
+| AI Sudo | 専用 UID での時刻付きの表示確認、systemd ユーザーマネージャー、cgroup v2、procfs、制御端末、sudo が必要。取消に備え、専用サービスの `cgroup.events` を読めて `cgroup.kill` に書き込めることを起動前に確認する。PAM とキー登録はホストで管理する。認証拒否の判別とログ閲覧には journal の参照権限も必要 |
+| タッチと装置 | sudo は待機ファイルと inotify、[OpenPGP](../phase-3-daemon/daemon.md#openpgp-のタッチ待機) は外部検出器、[SSH](../phase-5-credentials/credentials.md#署名のタッチ待機) は OpenSSH の AskPass 通知を使う。USB の sysfs で確認した Yubico 製品の接続だけではタッチを確定しない |
+| 署名・接続 | [管理用の鍵と接続先](../phase-5-credentials/credentials.md#ssh-の応答先)、専用のエージェントが必要。Git のローカル指定はユーザー設定より優先される |
 | 実行元と差分 | procfs の祖先プロセスとハーネス別の設定・フックを参照する。`/nix/store` の照合は Nix ラッパーの識別に限る。識別できない場合は前回の引数を表示しない |
 
 配布版の Claude フックは同じパッケージの CLI を直接呼ぶ。ソースの設定をそのまま使う場合だけ、CLI を PATH から解決する。

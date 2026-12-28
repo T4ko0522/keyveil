@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+[認可サービスの導入と復旧](compatibility.md#認可サービスの導入と復旧)を配布方法別に整理した。デスクトップへの AskPass と Pinentry の直接指定は廃止した。
+
 残る[環境別・経路別の評価](compatibility.md)は初回リリース後に進める。これまでに確認した範囲は引き続き対応表に残す。
 
 [KeePassXC の GUI と連携先](compatibility.md#keepassxc-の-gui-と連携先)で、解除の中止と再試行、SSH 鍵の登録・削除・再登録、ブラウザ用プロキシの公開鍵交換と未関連付け時の拒否を確認した。
@@ -41,7 +43,7 @@
 
 NixOS Module の有効・無効と Home Manager の役割分担を評価した。[AppImage](compatibility.md#appimage-の作成) は Debian 12 で CLI と Pinentry の展開実行を確認。権限昇格禁止の環境で FUSE マウントが拒否されたため、常駐用 unit では展開実行を指定した。固定リンクの検証と systemd-analyze による unit の確認に成功。次は通常の FUSE 起動と実セッションでの常駐・認証を確認する。
 
-NixOS の[標準導入](../../prompts/distribution/nixos.md)を Home Manager 単独に変更した。README に最小構成を掲載した。構成評価 4 件でパッケージ選択、常駐設定、個別連携を確認した。実機には未適用。
+認可移行前の [NixOS への導入](../../prompts/distribution/nixos.md)では、Home Manager 単独の設定を確認した。README に最小構成を掲載した。構成評価 4 件でパッケージ選択、常駐設定、個別連携を確認した。実機には未適用。
 
 本体を Apache-2.0 とし、Nix と AppImage に本体と T3 Code のライセンスを追加した。Cargo 7 クレートと Nix 2 アーキテクチャのメタデータを確認し、テスト用 AppImage でライセンス原文との一致を確認した。
 

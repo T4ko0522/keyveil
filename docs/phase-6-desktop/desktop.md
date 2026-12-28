@@ -17,7 +17,7 @@
 
 ## Home Manager の個別設定
 
-`services.keyveil.enable` だけを有効にすると、パッケージと常駐サービスを導入する。以前の自動連携を引き続き使う場合は、必要な項目を明示的に有効にする。各項目は既定で無効。
+`services.keyveil.enable` だけを有効にすると、パッケージと常駐サービスを導入する。AI Sudo と以下の署名・認証連携は先に [NixOS の認可サービス](../../prompts/distribution/nixos.md#認可サービスの設定)を構成する。各項目は既定で無効。
 
 | `services.keyveil` の項目 | 有効にしたときの変更 |
 | --- | --- |
@@ -77,11 +77,13 @@ cargo install --locked --path crates/credentials --bins
 次のコマンドは CLI と同じディレクトリにある実行ファイルを絶対パスで指定し、設定を標準出力に書く。ファイルの変更やサービスの起動は行わない。
 
 - `keyveil export systemd` の出力先はユーザーの systemd 設定ディレクトリにある `keyveild.service`。既定は `~/.config/systemd/user/keyveild.service`。セッション情報をユーザーサービスに渡せることを確認し、配置後に `systemctl --user daemon-reload` と `systemctl --user enable --now keyveild.service` で有効化する。
-- `keyveil export git-signing` の出力を Git のユーザー設定に取り込むと、OpenPGP と SSH の署名プログラムを指定できる。自動署名、署名形式、Pinentry は変更しない。既存の一時サービスやリポジトリ固有の指定がある場合は[移行判断](../adr/0002-host-integration.md)を先に確認する。
+- 対象の認可サービスと鍵を準備した後、`keyveil export git-signing` の出力を Git のユーザー設定に取り込むと、OpenPGP と SSH の署名プログラムを指定できる。自動署名、署名形式、Pinentry は変更しない。既存の一時サービスやリポジトリ固有の指定がある場合は[移行判断](../adr/0002-host-integration.md)を先に確認する。
 
 ## 診断
 
-`keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。`ssh.broker` と `git.broker` は管理用ソケットの有無を示す。デスクトップに直接指定した `keyveil-ssh-askpass` と `keyveil-git-askpass` は `unmanaged` と表示する。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
+`keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。デスクトップに直接指定した `keyveil-pinentry`、`keyveil-ssh-askpass`、`keyveil-git-askpass` は `unmanaged` と表示する。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
+
+`sudo.ai.broker`（AI Sudo）、`sudo.broker`（通常の sudo）、`gpg.broker`、`ssh.broker`、`git.broker` は、対象ユーザー所有でモードが `0600` のソケットがあれば `socket`、それ以外は `unavailable` を示す。診断時には接続しない。操作時にシステムマネージャーと表示セッションを照合する。
 
 `git.signing.scope` は選択中の署名形式（OpenPGP または SSH）で使うプログラムの設定元を示す。例えば `local` はリポジトリ、`global` はユーザー設定。ほかの署名形式では、形式自体の設定元を示す。
 

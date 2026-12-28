@@ -36,7 +36,7 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 標準の Linux 環境で `cargo build --locked --release --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials -p keyveil-distribution` を実行し、同じ CPU 向けの環境で `nix run .#appimage -- target/release` に渡す。Nix 用の実行ファイルは使えない。作業ディレクトリに AppImage と SHA-256 ファイルを出力する。
 
-[配布用ワークフロー](../../.github/workflows/appimage.yml)は手動実行または `v*` タグで Debian 12 上の x86_64 版をビルドし、展開実行を検証し、FUSE を利用できるランナーでは通常起動も試して成果物を保存する。公開は別途行う。[導入と復旧](../../prompts/distribution/appimage.md)を参照。
+[配布用ワークフロー](../../.github/workflows/appimage.yml)は手動実行または `v*` タグで Debian 12 上の x86_64 版をビルドし、展開実行を検証し、FUSE を利用できるランナーでは通常起動も試して成果物を保存する。`v*` タグの push 時のみ、同じタグの GitHub Release を作成し、AppImage と SHA-256 ファイルを添付する。既存の Release では同名のファイルを上書きし、下書きなら公開する。[導入と復旧](../../prompts/distribution/appimage.md)を参照。
 
 ## 検証範囲
 

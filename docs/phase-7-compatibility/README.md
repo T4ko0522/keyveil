@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+[AppImage の自動公開](compatibility.md#appimage-の作成)を追加。actionlint と GitHub CLI を模擬した新規作成・更新・下書き公開・チェックサム不一致の試験が通過した。実際の公開は次のタグ発行時に確認する。
+
 [AppImage からの認可サービス導入と撤去](../../prompts/distribution/appimage.md#認可サービスの設定)に対応。[配布版の検証](compatibility.md#検証範囲)を完了。実機の Wayland セッションでの認証成功は未確認。
 
 [表示セッションの照合 #101](https://github.com/T4ko0522/keyveil/issues/101) で、ホストの D-Bus 設定がない場合に [CI](https://github.com/T4ko0522/keyveil/actions/runs/52255053162) と同じ 11 件の失敗を再現した。[テスト専用の設定](../../crates/daemon/tests/private-session.conf)に切り替え、同じ隔離環境で 12 件すべてが通過した。

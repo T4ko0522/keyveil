@@ -46,3 +46,29 @@ jobs:
           name: Keyveil-x86_64
           path: Keyveil-x86_64.AppImage*
           if-no-files-found: error
+
+  release:
+    needs: package
+    if: github.event_name == 'push' && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Keyveil-x86_64
+      - name: Publish AppImage to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -c Keyveil-x86_64.AppImage.sha256
+          assets=(Keyveil-x86_64.AppImage Keyveil-x86_64.AppImage.sha256)
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+            if [[ "$draft" == true ]]; then
+              gh release edit "$GITHUB_REF_NAME" --draft=false
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --generate-notes
+          fi

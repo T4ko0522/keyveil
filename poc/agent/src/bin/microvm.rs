@@ -5,6 +5,8 @@ mod cases;
 mod display;
 #[path = "microvm/nh.rs"]
 mod nh;
+#[path = "microvm/password.rs"]
+mod password;
 #[path = "microvm/polkit.rs"]
 mod polkit;
 #[path = "microvm/samples.rs"]
@@ -51,6 +53,11 @@ fn main() -> ExitCode {
         }
         [mode] if mode == "local" && euid == "1100" => local("cases"),
         [mode] if mode == "local-sudo" && euid == "1100" => local("sudo-cases"),
+        [mode] if mode == "local-password" && euid == "1100" => local("password"),
+        [mode] if mode == "password" && euid == "1100" => {
+            password::run();
+            ExitCode::SUCCESS
+        }
         [mode] if mode == "local-nh" && euid == "1100" => {
             nh::run();
             ExitCode::SUCCESS
@@ -59,6 +66,10 @@ fn main() -> ExitCode {
         [mode] if mode == "local-secrets" && euid == "1100" => local("secrets"),
         [mode] if mode == "secrets" && euid == "1100" => {
             secrets::run();
+            ExitCode::SUCCESS
+        }
+        [mode] if mode == "password-logs" && euid == "0" => {
+            password::logs();
             ExitCode::SUCCESS
         }
         [mode] if mode == "logs" && euid == "0" => {
@@ -177,7 +188,7 @@ fn local(suite: &str) -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
-    if matches!(suite, "cases" | "sudo-cases") {
+    if matches!(suite, "cases" | "sudo-cases" | "password") {
         println!("KEYVEIL_VM_LOCAL_SUCCESS");
     } else {
         println!("KEYVEIL_INPUT_SUCCESS");

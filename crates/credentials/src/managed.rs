@@ -4,6 +4,7 @@ pub mod dialog;
 pub mod git;
 pub mod gpg;
 pub mod ssh;
+pub mod sudo;
 pub mod wire;
 
 use rustix::{net::sockopt::socket_peercred, process::geteuid};

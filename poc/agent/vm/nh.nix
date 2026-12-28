@@ -2,6 +2,7 @@
   project ? builtins.getFlake ("git+file://" + toString ../../..),
   probeDir,
   packaged ? false,
+  testPassword ? false,
 }:
 let
   inherit (project.inputs) nixpkgs;
@@ -67,6 +68,7 @@ let
               flake-registry = "";
             };
             environment.etc."keyveil-microvm-test".text = "keyveil-test-v1\n";
+            environment.etc."keyveil-nh-password-test" = lib.mkIf testPassword { text = "enabled\n"; };
             environment.etc."keyveil-nh-target" = lib.mkIf (!switched) {
               text = "${(machine true).config.system.build.toplevel}\n";
             };
@@ -74,12 +76,18 @@ let
             environment.systemPackages = [
               plugin
               (if switched then pkgs.hello else pkgs.tree)
+            ]
+            ++ lib.optionals testPassword [
+              (lib.getBin pkgs.libxkbcommon)
+              pkgs.grim
             ];
             users.mutableUsers = false;
             users.allowNoPasswordLogin = true;
             users.users.fixture = {
               isNormalUser = true;
               uid = 1100;
+              # Disposable fixture password, valid only in the guest.
+              initialPassword = lib.mkIf testPassword "917346";
             };
             services.keyveil = {
               enable = true;
@@ -104,7 +112,7 @@ let
                 }
               ];
             };
-            security.pam.services.sudo.rules.auth.keyveil-probe = {
+            security.pam.services.sudo.rules.auth.keyveil-probe = lib.mkIf (!testPassword) {
               order = 1;
               control = "[success=done default=die]";
               modulePath = "${pkgs.pam}/lib/security/pam_exec.so";
@@ -138,7 +146,9 @@ let
                 PAMName = "login";
                 ExecStartPre = "+${pkgs.coreutils}/bin/install -m0555 /run/keyveil-tests/microvm ${probe}";
                 ExecStart = "${probe} local-nh";
-                ExecStopPost = "+${pkgs.systemd}/bin/systemctl --no-block poweroff";
+                ExecStopPost = lib.optional testPassword "-+${probe} password-logs" ++ [
+                  "+${pkgs.systemd}/bin/systemctl --no-block poweroff"
+                ];
                 RuntimeMaxSec = 150;
                 StandardOutput = "journal+console";
                 StandardError = "journal+console";

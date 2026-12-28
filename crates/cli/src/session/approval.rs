@@ -2,14 +2,10 @@
 use super::{DENIED, io};
 use rustix::net::sockopt::socket_peercred;
 use std::{
-    fs,
     io::{Read, Write},
     os::{
         linux::net::SocketAddrExt,
-        unix::{
-            fs::MetadataExt,
-            net::{SocketAddr, UnixListener, UnixStream},
-        },
+        unix::net::{SocketAddr, UnixListener, UnixStream},
     },
     thread,
     time::{Duration, Instant},
@@ -17,21 +13,6 @@ use std::{
 
 const BUDGET: Duration = Duration::from_secs(1);
 const MAX_MESSAGE: usize = 4096;
-
-pub(crate) fn broker_uid() -> io::Result<u32> {
-    let run = fs::symlink_metadata("/run")?;
-    let directory = fs::symlink_metadata("/run/keyveil-sudo")?;
-    if !run.is_dir()
-        || run.uid() != 0
-        || run.mode() & 0o022 != 0
-        || !directory.is_dir()
-        || directory.uid() == 0
-        || directory.mode() & 0o7777 != 0o700
-    {
-        return Err(DENIED.into());
-    }
-    Ok(directory.uid())
-}
 
 fn address(uid: u32, pid: i32) -> io::Result<SocketAddr> {
     if pid <= 0 {
@@ -131,7 +112,35 @@ fn read_until(socket: &mut UnixStream, mut bytes: &mut [u8], started: Instant) -
 }
 
 pub(super) fn active(socket: &mut UnixStream) -> bool {
-    matches!(socket.read(&mut [0]), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+    matches!(monitor(socket), Display::Active)
+}
+
+// Keep the unanswered pipe open until the terminal has sent its status
+// and dropped the connection. Otherwise sudo or a UI snapshot can win the
+// race and turn a cancelled plugin prompt into an unknown execution.
+pub(crate) fn cancel_prompt(socket: &mut UnixStream) -> io::Result<()> {
+    socket.write_all(b"C")?;
+    socket.set_nonblocking(false)?;
+    socket.set_read_timeout(Some(BUDGET))?;
+    if socket.read(&mut [0])? != 0 {
+        return Err(DENIED.into());
+    }
+    Ok(())
+}
+
+pub(super) enum Display {
+    Active,
+    CancelledPrompt,
+    Lost,
+}
+
+pub(super) fn monitor(socket: &mut UnixStream) -> Display {
+    let mut byte = [0];
+    match socket.read(&mut byte) {
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Display::Active,
+        Ok(1) if byte == *b"C" => Display::CancelledPrompt,
+        _ => Display::Lost,
+    }
 }
 
 #[cfg(test)]
@@ -225,21 +234,65 @@ mod tests {
     }
 
     #[test]
+    fn the_approved_display_learns_only_the_spawned_child_pid() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut grant = super::super::grant::Grant::open(file.path()).unwrap();
+        grant.claim().unwrap();
+        let (mut service, _caller) = UnixStream::pair().unwrap();
+        service.set_nonblocking(true).unwrap();
+        let (mut display, mut ui) = UnixStream::pair().unwrap();
+        display.set_nonblocking(true).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        super::super::wait_for_sudo(
+            &mut service,
+            &grant,
+            &mut child,
+            Instant::now(),
+            &mut display,
+            crate::now_ms() + 5_000,
+        )
+        .unwrap();
+        drop(display);
+        let mut bytes = Vec::new();
+        ui.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, pid.to_be_bytes());
+    }
+
+    #[test]
+    fn the_prompt_stays_alive_until_the_terminal_has_reported_cancellation() {
+        let (mut display, mut terminal) = UnixStream::pair().unwrap();
+        display.set_nonblocking(true).unwrap();
+        let task = thread::spawn(move || cancel_prompt(&mut display));
+        terminal.set_read_timeout(Some(BUDGET)).unwrap();
+        assert!(matches!(monitor(&mut terminal), Display::CancelledPrompt));
+        assert!(!task.is_finished());
+        drop(terminal);
+        task.join().unwrap().unwrap();
+    }
+
+    #[test]
     fn display_loss_and_expiry_stop_an_unprivileged_child() {
         const CHILD: &str = "KEYVEIL_TEST_APPROVAL_CHILD";
         if std::env::var_os(CHILD).is_some() {
             thread::sleep(Duration::from_secs(30));
             return;
         }
-        for expire in [false, true] {
+        for (expire, cancelled) in [(false, false), (true, false), (false, true)] {
             let file = tempfile::NamedTempFile::new().unwrap();
             let mut grant = super::super::grant::Grant::open(file.path()).unwrap();
             grant.claim().unwrap();
-            let (mut service, _caller) = UnixStream::pair().unwrap();
+            let (mut service, mut caller) = UnixStream::pair().unwrap();
             service.set_nonblocking(true).unwrap();
-            let (mut display, ui) = UnixStream::pair().unwrap();
+            let (mut display, mut ui) = UnixStream::pair().unwrap();
             display.set_nonblocking(true).unwrap();
-            if !expire {
+            if cancelled {
+                ui.write_all(b"C").unwrap();
+            } else if !expire {
                 ui.shutdown(std::net::Shutdown::Both).unwrap();
             }
             let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -262,6 +315,10 @@ mod tests {
             );
             assert!(result.is_err());
             assert!(!child.wait().unwrap().success());
+            drop(service);
+            let mut bytes = Vec::new();
+            caller.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes.ends_with(&super::super::CANCELLED_PROMPT), cancelled);
         }
     }
 }

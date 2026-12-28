@@ -189,7 +189,7 @@ fn inspect(checks: &mut Report) -> bool {
         ("systemd-run", Program::SystemdRun),
         ("systemctl", Program::Systemctl),
         ("sudo", Program::Sudo),
-        ("false", Program::False),
+        ("sudo.ai.askpass", Program::AiAskpass),
         ("timeout", Program::Timeout),
         ("journalctl", Program::Journalctl),
     ] {

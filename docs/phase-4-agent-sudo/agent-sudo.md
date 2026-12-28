@@ -23,7 +23,9 @@
 
 `keyveil sudo --impact 説明 -- /絶対パス [引数…]` は起動時の作業場所を保持し、引数を一つずつ引用して表示する。[実行元の判別](identity.md) では直近の既知ハーネスを検出し、環境マーカーと公開起動オプションを推定に使う。申告で検出を上書きしない。
 
-専用表示サービス、`keyveild`、CLI は同じ版を使う。展開した内容の時刻付き提示通知と表示権を確認し、systemd user service で sudo を起動する。起動先はビルド時に固定し、NixOS 用は `/run/wrappers/bin/sudo`、一般 Linux 用は `/usr/bin/sudo` を使う。既定は `-k -A --`。sudo の標準入力は閉じ、askpass はパスワードを返さない。認証案内を専用の制御端末で受け、標準出力と標準エラーは呼び出し元へ渡す。
+専用表示サービス、`keyveild`、CLI、nh プラグインは同じ版を使う。展開した内容の時刻付き提示通知と表示権を確認し、systemd user service で sudo を起動する。起動先はビルド時に固定し、NixOS 用は `/run/wrappers/bin/sudo`、一般 Linux 用は `/usr/bin/sudo` を使う。既定は `-k -A --`。sudo の標準入力は閉じ、認証案内を専用の制御端末で受け、標準出力と標準エラーは呼び出し元へ渡す。
+
+sudo が `keyveil-ai-askpass` を呼ぶと、実行内容を表示したまま入力を受け付ける。専用表示サービスが[応答先](../phase-6-desktop/desktop.md#sudo-の応答先)に加えて、起動した sudo と親の PID、引数列、作業場所を照合し、元のパイプへ直接回答する。sudo が再度 AskPass を呼ぶと、同じ確認画面で再入力できる。認証の要否と方式は sudo と PAM が決める。
 
 `agent_sudo.use_auth_cache = true` の場合は表示確認から 3 秒待ち、`-k` を外す。同じ daemon と呼び出し元のセッション ID の組に限り、専用端末を再利用する。端末は要求終了後に 5 分間使われなければ閉じる。認証記録の有効性は sudo が判定する。
 

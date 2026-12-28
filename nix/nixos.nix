@@ -155,6 +155,7 @@ in
         import ./sudo-broker.nix {
           inherit lib;
           package = cfg.package;
+          sudoPackage = config.security.sudo.package;
           inherit (cfg.sudoBroker) user compositorUnit waylandSocket;
           uid = config.users.users.${cfg.sudoBroker.user}.uid or null;
         }

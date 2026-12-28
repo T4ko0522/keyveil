@@ -174,14 +174,18 @@ impl Panel {
                 panel.update_if(f);
                 return false;
             }
+            let sudo_input = state.sudo_review.is_some();
             let changed = f(state, tx);
             let pressed = std::mem::take(&mut state.remap_on_press);
             let Some(current) = panel.is_exclusive() else {
                 return false;
             };
+            // Return the keyboard when the response is handed to sudo. The
+            // next execution frame must be presented on the normal surface.
+            let answered = sudo_input && state.sudo_review.is_none();
             if exclusive
                 && current
-                && (state.collapsed || state.hidden || !interactive(state.scene))
+                && (answered || state.collapsed || state.hidden || !interactive(state.scene))
             {
                 panel.switch(state, false);
             } else if exclusive && state.closed {

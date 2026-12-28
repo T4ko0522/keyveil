@@ -51,11 +51,11 @@ Niri 実機で専用の daemon と履歴を使い、ユーザーの systemd ソ�
 x86_64 の NixOS、KVM、Nix を使う。リポジトリのルートで次を実行する。ビルド先は各 Cargo ワークスペースの既定を使う。
 
 ```sh
-nix develop -c cargo build -j1 -p keyveil-cli --bin keyveil -p keyveil-daemon --bin keyveild -p keyveil-credentials --bin keyveil-polkit-agent
+nix develop -c cargo build -j1 -p keyveil-cli --bin keyveil -p keyveil-daemon --bin keyveild -p keyveil-credentials --bin keyveil-polkit-agent --bin keyveil-ai-askpass --bin keyveil-sudo-source
 nix develop -c cargo test -j1 --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test microvm cli_mcp_and_ssh_in_disposable_guest -- --ignored --nocapture
 ```
 
-[ゲスト定義](../../../poc/agent/vm/default.nix)は外部ネットワーク、ホストの共有ディレクトリ、永続ボリュームを使わない。SSH の[接続先試験](../../phase-12-remote/remote.md#ssh部分検証済み非公開)もゲスト内で完結する。
+上記の試験では[ゲスト](../../../poc/agent/vm/default.nix)に外部ネットワーク、ホストの共有ディレクトリ、永続ボリュームを使わない。SSH の[接続先試験](../../phase-12-remote/remote.md#ssh部分検証済み非公開)もゲスト内で完結する。
 
 ヘッドレス Sway、logind、systemd ユーザーサービス、本体のデーモンと実 sudo を使用した。CLI と MCP ではセキュリティキーのタッチに相当する応答を試験用の PAM 処理から返した。昇格後の子で空引数、空白、改行、引用符と作業場所を検査し、両経路で終了コード 0 と 7 が履歴と一致した。同一接続での MCP 要求 ID の再利用は拒否された。
 
@@ -100,6 +100,19 @@ nix develop --command cargo test --locked --manifest-path poc/Cargo.toml -p keyv
 VM ではさらに、systemd による compositor の `MainPID` の再通知を受けて失効した。接続先のプロセスを `pidfd` で監視し、`MainPID` と `ActiveState` が照合済みの値に一致する通知を受けても、同じ接続とプロセスが生きている間は監視を継続する。値の変更と無効化では失効する。
 
 修正後は同じセッションを維持したまま `nh os switch` が終了コード 0 を返した。キャッシュを有効にした利用者設定でも、プラグインの履歴では無効で PAM の呼び出しは 1 回。`/run/current-system` と `/nix/var/nix/profiles/system` がどちらも切り替え先を指し、tree が外れ hello が入った。受理と終了の要求 ID が一致し、拒否した要求とは異なることも確認した。実機への適用、再起動後のブート、実際の秘密入力は対象外。
+
+### YubiKey なしのパスワード認証
+
+AI Sudo は上記の本体とヘルパーをビルドしてから、試験用バイナリだけを読み取り専用で共有する。2 行目は配布用 nh プラグインで再試験するためのコマンドで、今回は未実施。
+
+```sh
+nix develop -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test microvm ai_sudo_password_in_disposable_guest -- --ignored --nocapture
+nix develop -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test microvm nh_password_switch_in_disposable_guest -- --ignored --nocapture
+```
+
+実 sudo とヘッドレス Sway で、AI Sudo の入力後に root の処理が完了し、誤入力後に再入力しても成功した。Esc で取り消すと対象は起動せず、履歴は `cancelled` になった。試験用の入力値は CLI の出力、履歴、ゲストの journal に含まれなかった。
+
+nh は開発ビルドの本体とプラグインを読み取り専用でゲストに渡し、ゲスト内の root 所有の場所に配置して試験した。表示先がないときは適用を拒否し、入力中に Esc で取り消しても構成は変わらなかった。再実行してパスワードで認証すると `nh os switch` が成功した。稼働中の構成とシステムプロファイルの両方が 2 世代目を指し、履歴は終了コード 0 だった。タッチに相当する試験用 PAM でも切り替えを確認した。実機への適用は未実施。
 
 ### 昇格後の UI 応答遅延
 

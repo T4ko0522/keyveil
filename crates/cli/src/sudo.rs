@@ -12,6 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub enum Completion {
+    Exited(ExitStatus),
+    CancelledPrompt,
+}
+
 pub struct Sudo {
     socket: UnixStream,
     status: [u8; 4],
@@ -239,7 +244,7 @@ impl Sudo {
     pub(crate) fn has_partial_exit(&self) -> bool {
         self.received > 0 && self.received < self.status.len()
     }
-    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+    pub fn try_wait(&mut self) -> io::Result<Option<Completion>> {
         // Only after the spawn acknowledgement does the nonblocking status stream begin.
         if self.launched.is_none() {
             return Err(io::ErrorKind::NotConnected.into());
@@ -252,8 +257,13 @@ impl Sudo {
                 Err(e) => return Err(e),
             }
         }
+        if self.status == crate::session::CANCELLED_PROMPT {
+            return Ok(Some(Completion::CancelledPrompt));
+        }
         self.stopped = true;
-        Ok(Some(ExitStatus::from_raw(i32::from_ne_bytes(self.status))))
+        Ok(Some(Completion::Exited(ExitStatus::from_raw(
+            i32::from_ne_bytes(self.status),
+        ))))
     }
     pub fn cancel(&mut self) -> bool {
         if self.stopped {

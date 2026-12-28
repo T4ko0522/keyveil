@@ -158,6 +158,8 @@ pub struct OverlayState {
     pub await_delivery: bool,
     #[cfg(feature = "rune-ui")]
     answer: Option<CredentialAnswer>,
+    #[cfg(feature = "rune-ui")]
+    sudo_review: Option<Scene>,
     pub scene: Scene,
     pub touch: Touch,
     #[cfg(feature = "rune-ui")]
@@ -223,6 +225,46 @@ impl LaunchPermit {
     }
 }
 impl OverlayState {
+    /// The protected presenter requests input only after sudo calls AskPass.
+    #[cfg(feature = "rune-ui")]
+    pub fn begin_sudo_password(&mut self) -> bool {
+        if self.closed
+            || self.hidden
+            || self.output_lost
+            || self.command.is_empty()
+            || !matches!(self.scene, Scene::Agent | Scene::Countdown)
+        {
+            return false;
+        }
+        self.sudo_review = Some(self.scene);
+        self.scene = Scene::Secret;
+        self.secret_label = if self.japanese {
+            "sudo の認証情報"
+        } else {
+            "sudo credentials"
+        }
+        .into();
+        true
+    }
+
+    /// Withdraw the prompt and any answer the presenter has not yet taken.
+    #[cfg(feature = "rune-ui")]
+    pub fn end_sudo_password(&mut self) {
+        if let Some(review) = self.sudo_review.take() {
+            self.scene = review;
+            self.secret_label.clear();
+            self.secret.clear_and_hide();
+            self.answer = None;
+            self.keyboard.clear();
+            self.focused = false;
+        }
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub fn has_answer(&self) -> bool {
+        self.answer.is_some()
+    }
+
     #[cfg(feature = "rune-ui")]
     pub fn take_answer(&mut self) -> Option<CredentialAnswer> {
         self.answer.take()
@@ -234,14 +276,14 @@ impl OverlayState {
         self.event(Event::Close);
         if self.scene == Scene::Information && !self.await_delivery {
             self.answer = Some(CredentialAnswer::Confirmed);
-        } else if credential && self.report_password_cancellation {
+        } else if credential && (self.report_password_cancellation || self.sudo_review.is_some()) {
             self.answer = Some(CredentialAnswer::Cancelled);
         }
     }
 
     #[cfg(feature = "rune-ui")]
     pub fn submit_credential(&mut self) {
-        if self.closed || self.collapsed || self.hidden {
+        if self.closed || self.collapsed || self.hidden || self.has_answer() {
             return;
         }
         if self.scene == Scene::Secret && self.repeat_label.is_some() {
@@ -270,6 +312,10 @@ impl OverlayState {
         self.secret.clear_and_hide();
         self.pin_notice = None;
         self.keyboard.clear();
+        if self.sudo_review.is_some() {
+            // Keep the command visible until the presenter settles the prompt.
+            return;
+        }
         if self.await_delivery || (self.operation.is_some() && self.scene == Scene::Secret) {
             self.scene = Scene::Running;
             self.focused = false;
@@ -402,6 +448,8 @@ impl OverlayState {
             await_delivery: false,
             #[cfg(feature = "rune-ui")]
             answer: None,
+            #[cfg(feature = "rune-ui")]
+            sudo_review: None,
             touch: Touch::Waiting,
             #[cfg(feature = "rune-ui")]
             key_change: None,
@@ -547,6 +595,7 @@ impl OverlayState {
     }
     pub fn tick(&mut self, now: f64) {
         if self.sources.is_none()
+            && self.command.is_empty()
             && matches!(self.scene, Scene::Secret | Scene::Confirm)
             && self.operation != Some(CredentialOperation::Ssh)
         {

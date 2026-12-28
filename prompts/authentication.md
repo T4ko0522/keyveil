@@ -8,7 +8,9 @@
 
 一般のパスワード入力には sudo を用意し、利用者が端末で `sudo -v` を実行できることを確認してください。認証のキャッシュがある場合、入力の確認は保留してください。
 
-AI Sudo を使う場合は、[追加の前提](../docs/phase-7-compatibility/compatibility.md#機能ごとに残る依存)に従い、制御端末、cgroup v2、procfs、systemd ユーザーマネージャーを確認してください。パスワード入力が必要な構成では AI Sudo の認証は完了しません。導入のために sudoers を緩和したり、PAM を書き換えたりしないでください。
+AI Sudo を使う場合は、[追加の前提](../docs/phase-7-compatibility/compatibility.md#機能ごとに残る依存)に従い、制御端末、cgroup v2、procfs、systemd ユーザーマネージャーを確認してください。導入のために sudoers を緩和したり、PAM を書き換えたりしないでください。
+
+ローカルの AI Sudo と nh プラグインでは、sudo がパスワードを要求したときだけ利用者が確認画面で入力します。通常の sudo 用の `sudoAskpass` は不要です。タッチ必須の環境では引き続きキーが必要です。
 
 ### GPG と Git 署名
 

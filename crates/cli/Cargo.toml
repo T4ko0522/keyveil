@@ -13,6 +13,7 @@ path="src/main.rs"
 
 [dependencies]
 keyveil-core={path="../core"}
+keyveil-credentials={path="../credentials"}
 keyveil-agent={path="../agent"}
 keyveil-history={path="../history"}
 keyveil-daemon={path="../daemon"}

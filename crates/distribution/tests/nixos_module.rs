@@ -33,7 +33,7 @@ in {
  noGlobalUserService = !(enabled.systemd.user.services ? keyveild);
  noSystemService = !(enabled.systemd.services ? keyveild);
  noBrokers = builtins.all (name: !(builtins.hasAttr name enabled.systemd.sockets))
-   [ "keyveil-sudo" "keyveil-sudo-input" "keyveil-sudo-source" "keyveil-ssh" "keyveil-gpg" "keyveil-gpg-agent" "keyveil-git" "keyveil-credential-lease" ];
+   [ "keyveil-sudo" "keyveil-ai-sudo-source" "keyveil-sudo-input" "keyveil-sudo-source" "keyveil-ssh" "keyveil-gpg" "keyveil-gpg-agent" "keyveil-git" "keyveil-credential-lease" ];
  noAuthChanges = base.security.pam.services.sudo.text == enabled.security.pam.services.sudo.text && base.environment.sessionVariables == enabled.environment.sessionVariables;
  homeService = toString home.xdg.configFile."systemd/user/keyveild.service".source == "${package}/lib/systemd/user/keyveild.service";
  samePackage = home.services.keyveil.package.drvPath == enabled.services.keyveil.package.drvPath;

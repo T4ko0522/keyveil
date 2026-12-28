@@ -27,6 +27,13 @@ fn text(value: &str) -> bool {
 }
 
 impl Submission {
+    pub(super) fn sudo_invocation(&self) -> keyveil_credentials::managed::sudo::Invocation {
+        keyveil_credentials::managed::sudo::Invocation::new(
+            &self.invocation.cwd,
+            &self.invocation.sudo_arguments(self.cache),
+        )
+    }
+
     pub(in crate::display::local) fn new(
         id: String,
         deadline: u64,

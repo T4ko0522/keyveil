@@ -156,7 +156,8 @@ fn command_block(
     };
     let multiline = text_height > line_height;
     let height = if multiline {
-        (text_height + 24.).clamp((side + 20.).max(48.), 144.)
+        let limit = if s.sudo_review.is_some() { 96. } else { 144. };
+        (text_height + 24.).clamp((side + 20.).max(48.), limit)
     } else {
         side + 8.
     };
@@ -321,7 +322,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 .color(accent(s)),
         );
     }
-    if model_heading && s.scene != Scene::Agent {
+    if model_heading && s.scene != Scene::Agent && s.sudo_review.is_none() {
         let status = match s.scene {
             Scene::Countdown => format!("{} {}s", s.label(), s.countdown),
             Scene::Running => format!("{} {:.1}s", s.label(), s.elapsed_seconds),
@@ -339,7 +340,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         );
     }
     if let Some(plan) = &s.plan
-        && matches!(s.scene, Scene::Agent | Scene::Countdown)
+        && (matches!(s.scene, Scene::Agent | Scene::Countdown) || s.sudo_review.is_some())
         && !s.collapsed
     {
         header = header.child(control(
@@ -480,7 +481,10 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             rune::text::measure(details, &[], body_font, Some(details_width)).1,
         )
     };
-    let details_height = if secret || confirmation.is_some() {
+    let details_height = if s.sudo_review.is_some() {
+        // Leave room for both scroll regions, the password label and the field.
+        measured_height.ceil().min(72.)
+    } else if secret || confirmation.is_some() {
         measured_height
             .ceil()
             .min(if s.repeat_label.is_some() { 52. } else { 104. })
@@ -516,6 +520,11 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             + CODE_GAP
             + height
             + 20.
+            + if secret {
+                CODE_GAP + caption_height + FIELD_HEIGHT
+            } else {
+                0.
+            }
             + if details.is_empty() {
                 0.
             } else {
@@ -869,7 +878,7 @@ pub fn launch(
     let placement = placement::Placement::prepare(policy, &mut state);
     let output = placement.policy.output.clone();
     let hidden = state.hidden;
-    let secret = state.scene == Scene::Secret
+    let secret = matches!(state.scene, Scene::Secret | Scene::Agent | Scene::Countdown)
         || (state.await_delivery && matches!(state.scene, Scene::Information | Scene::Error));
     state.hyprland_secret = secret
         && keyveil_core::monitors::configured_compositor().is_ok_and(|name| name == "hyprland");

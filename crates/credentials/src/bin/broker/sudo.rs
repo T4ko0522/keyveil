@@ -5,31 +5,17 @@ use super::{
     authority::{self, Process},
     render::Renderer,
 };
+use keyveil_credentials::managed::sudo::verify;
 use keyveil_credentials::managed::{DENIED, Event, LIMIT, wire};
 use keyveil_daemon::streams;
-use rustix::{event::PollFlags, net::sockopt::socket_peercred};
+use rustix::event::PollFlags;
 use std::{
     fs::File,
-    io::{self, Read},
-    os::{fd::AsFd, unix::net::UnixStream},
+    io,
+    os::unix::net::UnixStream,
     thread,
     time::{Duration, Instant},
 };
-
-fn verify(caller: &UnixStream, response: &File) -> io::Result<u32> {
-    let mut service = UnixStream::connect("/run/keyveil-sudo-source.sock")?;
-    let owner = socket_peercred(&service)?;
-    if !owner.uid.is_root() || owner.pid.as_raw_nonzero().get() != 1 {
-        return Err(DENIED.into());
-    }
-    let timeout = Some(Duration::from_secs(2));
-    service.set_write_timeout(timeout)?;
-    service.set_read_timeout(timeout)?;
-    streams::send_pair(&service, caller.as_fd(), response.as_fd())?;
-    let mut pid = [0; 4];
-    service.read_exact(&mut pid)?;
-    Ok(u32::from_be_bytes(pid))
-}
 
 pub(super) fn serve(target: &Target, mut caller: UnixStream, peer: Process) -> io::Result<()> {
     let response = File::from(streams::receive_one(&caller)?);

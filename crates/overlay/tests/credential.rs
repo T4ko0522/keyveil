@@ -504,3 +504,164 @@ fn repeat_requires_equal_values_and_wipes_both_fields() {
         Some(CredentialAnswer::Secret(_))
     ));
 }
+
+#[test]
+fn sudo_password_keeps_the_review_and_accepts_one_answer_per_prompt() {
+    for scene in [Scene::Agent, Scene::Countdown] {
+        let mut s = OverlayState::new(scene);
+        s.heading = Some("submitted model".into());
+        s.command = "sudo /bin/id".into();
+        s.details = "Check identity".into();
+        s.directory = Some("/work".into());
+        s.sources = Some(("Codex".into(), "OpenAI".into()));
+        for _ in 0..2 {
+            assert!(s.begin_sudo_password());
+            assert_eq!(s.scene, Scene::Secret);
+            assert!(!s.begin_sudo_password());
+            assert!(!s.has_answer());
+            assert!(s.secret.is_empty());
+            assert!(!s.secret.is_revealed());
+            s.secret.insert("fixture");
+            s.secret.toggle_visibility();
+            s.submit_credential();
+            s.submit_credential();
+            assert!(s.has_answer());
+            let Some(CredentialAnswer::Secret(answer)) = s.take_answer() else {
+                panic!("missing password");
+            };
+            assert!(answer.expose_secret(|v| v == "fixture"));
+            assert!(!s.has_answer());
+            assert!(s.take_answer().is_none());
+            s.end_sudo_password();
+            assert!(!s.closed);
+            assert_eq!(s.scene, scene);
+            assert_eq!(s.heading.as_deref(), Some("submitted model"));
+            assert_eq!(s.sources.as_ref().unwrap().0.name, "Codex");
+            assert_eq!(s.details, "Check identity");
+            assert_eq!(s.directory.as_deref(), Some("/work"));
+            assert_eq!(s.command, "sudo /bin/id");
+        }
+    }
+}
+
+#[test]
+fn sudo_password_fits_below_the_review_and_accepts_enter_only_after_focus() {
+    for plugin in [false, true] {
+        let mut rt = runtime(Scene::Agent);
+        let s = &mut rt.state;
+        s.theme.font_size = 20.;
+        s.theme.width = 380.;
+        s.command = format!("sudo /bin/example {}", "argument ".repeat(80));
+        s.directory = Some("/work".into());
+        s.details = "Changes ".repeat(120);
+        s.plan = Some(keyveil_overlay::ReviewPlan::new("Diff"));
+        if plugin {
+            s.heading = Some("nh".into());
+            s.provider_command = Some("nh os switch".into());
+        } else {
+            s.sources = Some(("Codex".into(), "OpenAI".into()));
+            s.heading = Some("model".into());
+        }
+        assert!(s.begin_sudo_password());
+        rt.frame(0.);
+        assert!(rt.find("agent-status").is_none());
+        assert!(rt.find("plan-toggle").is_some());
+        rt.click("command-toggle");
+        rt.frame(0.04);
+        let elements = rt.elements();
+        let rect = |key| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [_, top, _, h] = rect("command-block");
+        let [_, caption, _, label] = rect("secret-label");
+        let [_, y, _, field] = rect("secret-field");
+        let [_, _, _, panel] = rect("body");
+        assert!(top + h <= caption && caption + label <= y);
+        assert!(
+            y + field < panel && panel <= ui::OVERLAY_SIZE.1,
+            "{y} + {field}, panel {panel}"
+        );
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.04);
+        assert!(rt.state.take_answer().is_none());
+        rt.click("secret");
+        rt.state.secret.insert("sample");
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.04);
+        assert!(matches!(
+            rt.state.take_answer(),
+            Some(CredentialAnswer::Secret(_))
+        ));
+        assert!(!rt.state.closed);
+    }
+}
+
+#[test]
+fn sudo_password_rejects_late_prompts_and_discards_withdrawn_answers() {
+    for submit in [false, true] {
+        let mut s = OverlayState::new(Scene::Agent);
+        s.command = "sudo /bin/id".into();
+        assert!(s.begin_sudo_password());
+        s.secret.insert("discard");
+        s.secret.toggle_visibility();
+        if submit {
+            s.submit_credential();
+        }
+        s.end_sudo_password();
+        assert!(s.secret.is_empty() && !s.secret.is_revealed());
+        assert!(s.take_answer().is_none());
+        assert!(s.begin_sudo_password());
+        s.secret.insert("cancelled");
+        s.cancel_credential();
+        s.end_sudo_password();
+        assert!(s.closed && s.secret.is_empty());
+        assert!(s.take_answer().is_none());
+        assert!(!s.begin_sudo_password());
+    }
+    for scene in [Scene::Running, Scene::Success, Scene::Error] {
+        let mut s = OverlayState::new(scene);
+        s.command = "sudo /bin/id".into();
+        assert!(!s.begin_sudo_password());
+    }
+}
+
+#[test]
+fn sudo_password_distinguishes_user_cancellation_from_lost_display_even_after_enter() {
+    for submitted in [false, true] {
+        for cancelled in [false, true] {
+            let mut s = OverlayState::new(Scene::Agent);
+            s.command = "sudo /bin/id".into();
+            assert!(s.begin_sudo_password());
+            s.secret.insert("fixture");
+            if submitted {
+                s.submit_credential();
+            }
+            if cancelled {
+                s.cancel_credential();
+                assert!(matches!(s.take_answer(), Some(CredentialAnswer::Cancelled)));
+            } else {
+                s.event(keyveil_overlay::Event::Close);
+                assert!(s.take_answer().is_none());
+            }
+            assert!(s.closed && s.secret.is_empty());
+        }
+    }
+}
+
+#[test]
+fn sudo_password_does_not_change_the_plugin_result_into_an_unlock() {
+    let mut rt = runtime(Scene::Agent);
+    rt.state.command = "sudo /bin/example".into();
+    rt.state.heading = Some("nh".into());
+    assert!(rt.state.begin_sudo_password());
+    rt.state.tick(1.);
+    rt.state.end_sudo_password();
+    rt.state.scene = Scene::Success;
+    rt.frame(0.);
+    assert!(rt.find("SUCCESS").is_some());
+    assert!(rt.find("unlock").is_none());
+}

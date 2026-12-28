@@ -8,6 +8,26 @@ pub mod usb;
 mod tests {
     use super::*;
     #[test]
+    fn sudo_auth_mode_accepts_only_the_four_display_modes() {
+        let parse =
+            |value: &str| toml::from_str::<Config>(&format!("[agent_sudo]\nauth_mode={value}"));
+        assert_eq!(
+            toml::from_str::<Config>("").unwrap().agent_sudo.auth_mode,
+            None
+        );
+        for (value, mode) in [
+            ("'password'", SudoAuthMode::Password),
+            ("'yubikey'", SudoAuthMode::Yubikey),
+            ("'either'", SudoAuthMode::Either),
+            ("'both'", SudoAuthMode::Both),
+        ] {
+            assert_eq!(parse(value).unwrap().agent_sudo.auth_mode, Some(mode));
+        }
+        for invalid in ["'other'", "true", "[]"] {
+            assert!(parse(invalid).is_err());
+        }
+    }
+    #[test]
     fn overlay_output_is_optional() {
         assert!(
             toml::from_str::<Config>("")
@@ -77,6 +97,16 @@ pub struct Overlay {
 pub struct AgentSudo {
     pub use_auth_cache: bool,
     pub mcp: bool,
+    pub auth_mode: Option<SudoAuthMode>,
+}
+/// Presentation and AskPass input preference. Only sudo/PAM decides authentication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SudoAuthMode {
+    Password,
+    Yubikey,
+    Either,
+    Both,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

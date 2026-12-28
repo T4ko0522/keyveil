@@ -545,12 +545,69 @@ fn sudo_password_keeps_the_review_and_accepts_one_answer_per_prompt() {
 }
 
 #[test]
+fn sudo_auth_mode_controls_the_hint_and_password_prompt() {
+    use keyveil_core::SudoAuthMode::*;
+    for (mode, hint) in [
+        (None, None),
+        (Some(Password), Some("パスワード")),
+        (Some(Yubikey), None),
+        (Some(Either), Some("パスワード または YubiKey")),
+        (Some(Both), Some("パスワード ＋ YubiKey")),
+    ] {
+        let mut rt = runtime(Scene::Agent);
+        rt.state.command = "sudo /bin/id".into();
+        rt.state.japanese = true;
+        rt.state.sudo_auth_mode = mode;
+        rt.frame(0.);
+        let mode_text = |elements: &[rune::ElementInfo]| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("sudo-auth-mode"))
+                .and_then(|e| e.text.clone())
+        };
+        assert_eq!(mode_text(&rt.elements()).as_deref(), hint);
+        assert_eq!(rt.find("sudo-auth-icon").is_some(), hint.is_some());
+        assert!(rt.find("secret").is_none());
+        let allowed = mode != Some(Yubikey);
+        rt.update(|s, _| assert_eq!(s.begin_sudo_password(), allowed));
+        rt.frame(0.04);
+        assert_eq!(rt.find("secret").is_some(), allowed);
+        assert_eq!(mode_text(&rt.elements()).as_deref(), hint);
+        let icon = rt.find("sudo-auth-icon");
+        assert_eq!(icon.is_some(), matches!(mode, Some(Password | Both)));
+        if let Some((x, y)) = icon {
+            let (text_x, text_y) = rt.find("sudo-auth-mode").unwrap();
+            assert!(x < text_x && (y - text_y).abs() < 1.);
+        }
+        let captions = rt
+            .elements()
+            .into_iter()
+            .filter(|e| matches!(e.key.as_deref(), Some("sudo-auth-mode" | "secret-label")))
+            .filter_map(|e| e.text)
+            .collect::<Vec<_>>();
+        if allowed {
+            assert_eq!(captions, [hint.unwrap_or("sudo の認証情報")]);
+        } else {
+            assert!(captions.is_empty());
+        }
+        rt.update(|s, _| {
+            s.end_sudo_password();
+            s.scene = Scene::Success;
+        });
+        rt.frame(0.04);
+        assert_eq!(mode_text(&rt.elements()), None);
+        assert!(rt.find("sudo-auth-icon").is_none());
+    }
+}
+
+#[test]
 fn sudo_password_fits_below_the_review_and_accepts_enter_only_after_focus() {
     for plugin in [false, true] {
         let mut rt = runtime(Scene::Agent);
         let s = &mut rt.state;
         s.theme.font_size = 20.;
         s.theme.width = 380.;
+        s.sudo_auth_mode = Some(keyveil_core::SudoAuthMode::Either);
         s.command = format!("sudo /bin/example {}", "argument ".repeat(80));
         s.directory = Some("/work".into());
         s.details = "Changes ".repeat(120);
@@ -577,7 +634,7 @@ fn sudo_password_fits_below_the_review_and_accepts_enter_only_after_focus() {
                 .rect
         };
         let [_, top, _, h] = rect("command-block");
-        let [_, caption, _, label] = rect("secret-label");
+        let [_, caption, _, label] = rect("sudo-auth-mode");
         let [_, y, _, field] = rect("secret-field");
         let [_, _, _, panel] = rect("body");
         assert!(top + h <= caption && caption + label <= y);

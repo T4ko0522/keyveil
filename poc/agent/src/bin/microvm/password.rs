@@ -95,7 +95,8 @@ fn launch(id: &str) -> Process {
     )
 }
 
-fn completed(mut child: Process, id: &str, success: bool) -> ExitStatus {
+fn completed(mut child: Process, id: &str, outcome: &str) -> ExitStatus {
+    let success = outcome == "success";
     let result = child.wait(id);
     for output in [
         child
@@ -134,37 +135,85 @@ fn completed(mut child: Process, id: &str, success: bool) -> ExitStatus {
     );
     assert_eq!(started, success);
     assert_eq!(finished, success);
+    assert_eq!(rows[1]["event"]["result"], outcome);
     if success {
-        assert_eq!(rows[1]["event"]["result"], "success");
         assert_eq!(rows[1]["event"]["exit_code"], 0);
-    } else {
-        assert_eq!(rows[1]["event"]["result"], "cancelled");
     }
     result
+}
+
+fn configure(original: &str, mode: &str) {
+    assert!(!original.contains("[agent_sudo]"));
+    fs::write(
+        "/home/fixture/.config/keyveil/config.toml",
+        format!("{original}\n[agent_sudo]\nauth_mode = \"{mode}\"\n"),
+    )
+    .unwrap();
+    let mut reload = Process(
+        Command::new(format!("{SW}/keyveil"))
+            .arg("reload")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    assert!(reload.wait("authentication mode reload").success());
+    wait_for("return to idle", || status()["state"] == "idle");
+}
+
+fn successful_password(display: &Path, id: &str) {
+    let mut child = launch(id);
+    prompt(&mut child, None);
+    enter(display, samples::FIRST, true);
+    assert_eq!(completed(child, id, "success").code(), Some(0));
 }
 
 pub(super) fn run() {
     let display = env::var_os("WAYLAND_DISPLAY").unwrap();
     let display = Path::new(&display);
-    let mut child = launch("password-success");
-    prompt(&mut child, None);
-    enter(display, samples::FIRST, true);
-    assert_eq!(completed(child, "password-success", true).code(), Some(0));
+    successful_password(display, "password-success");
     println!("AI_PASSWORD_SUCCESS");
 
+    let original = fs::read_to_string("/home/fixture/.config/keyveil/config.toml").unwrap();
+    configure(&original, "yubikey");
+    completed(
+        launch("yubikey-password-rejected"),
+        "yubikey-password-rejected",
+        "failed",
+    );
+    println!("AI_YUBIKEY_PASSWORD_REJECTED");
+
+    configure(&original, "password");
     let mut child = launch("password-retry");
     let previous = prompt(&mut child, None);
     enter(display, samples::NEXT, true);
     prompt(&mut child, Some(previous));
     enter(display, samples::FIRST, true);
-    assert_eq!(completed(child, "password-retry", true).code(), Some(0));
+    assert_eq!(
+        completed(child, "password-retry", "success").code(),
+        Some(0)
+    );
     println!("AI_PASSWORD_RETRIED");
 
     let mut child = launch("password-cancel");
     prompt(&mut child, None);
     enter(display, samples::FIRST, false);
-    completed(child, "password-cancel", false);
+    completed(child, "password-cancel", "cancelled");
     println!("AI_PASSWORD_CANCELLED");
+
+    // These modes describe the expected authentication UI. The guest's
+    // unchanged password-only PAM stack still makes the authentication decision.
+    for (mode, id, marker) in [
+        (
+            "either",
+            "either-password-success",
+            "AI_EITHER_PASSWORD_SUCCESS",
+        ),
+        ("both", "both-password-success", "AI_BOTH_PASSWORD_SUCCESS"),
+    ] {
+        configure(&original, mode);
+        successful_password(display, id);
+        println!("{marker}");
+    }
 }
 
 pub(super) fn logs() {

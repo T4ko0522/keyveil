@@ -96,3 +96,5 @@ desktop の sudo 用 U2F 設定を復元してビルドした。第 400 世代�
 [CI の切断試験](https://github.com/T4ko0522/keyveil/actions/runs/51325621913)でクライアント破棄直後の終了判定が失敗した。端点の複製を残すと[同じ失敗 #45](https://github.com/T4ko0522/keyveil/issues/45)を再現した。CI で複製が残った原因は未確定。本体と同様に明示的に接続を終了する試験に変更し、対象 5 件が成功した。
 
 AI Sudo と nh のパスワード認証を実装。[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#yubikey-なしのパスワード認証)で誤入力後の再試行、入力の取消、構成の切り替えを確認した。実機への適用は未実施。
+
+[認証方式の表示と入力](agent-sudo.md#認証方式の表示と入力)を 4 通りから選べるようにした。プレビューで YubiKey 専用時の案内行の非表示と、パスワードのみ・両方の入力欄の鍵アイコンを確認した。[パスワード認証の隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#yubikey-なしのパスワード認証) で全方式と設定省略時の動作を検証した。

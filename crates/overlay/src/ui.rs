@@ -453,6 +453,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
         .then(|| command_block(s, animate, body_font, width));
     const CODE_GAP: f32 = 8.;
     const FIELD_HEIGHT: f32 = 44.;
+    let auth_hint = code.as_ref().and_then(|_| review::auth_hint(s));
     let confirmation = (s.expanded() && s.scene == Scene::Confirm)
         .then(|| confirm::actions(s, details_width, body_font, animate));
     let details = confirmation
@@ -481,10 +482,7 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
             rune::text::measure(details, &[], body_font, Some(details_width)).1,
         )
     };
-    let details_height = if s.sudo_review.is_some() {
-        // Leave room for both scroll regions, the password label and the field.
-        measured_height.ceil().min(72.)
-    } else if secret || confirmation.is_some() {
+    let mut details_height = if secret || confirmation.is_some() {
         measured_height
             .ceil()
             .min(if s.repeat_label.is_some() { 52. } else { 104. })
@@ -515,21 +513,26 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
     });
     let height = if !s.expanded() {
         44.
-    } else if let Some((_, height)) = &code {
-        4. + 32.
+    } else if let Some((_, command_height)) = &code {
+        // Reserve the command, mode and field before sizing the scrollable plan.
+        let fixed = 4.
+            + 32.
             + CODE_GAP
-            + height
+            + command_height
             + 20.
             + if secret {
                 CODE_GAP + caption_height + FIELD_HEIGHT
+            } else if auth_hint.is_some() {
+                CODE_GAP + line_height.max(16.)
             } else {
                 0.
-            }
-            + if details.is_empty() {
-                0.
-            } else {
-                details_height + CODE_GAP
-            }
+            };
+        if details.is_empty() {
+            fixed
+        } else {
+            details_height = details_height.min(OVERLAY_SIZE.1 - fixed - CODE_GAP);
+            fixed + CODE_GAP + details_height
+        }
     } else if secret {
         // Top inset, header, gap, input, bottom inset.
         4. + 32.
@@ -660,6 +663,22 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                     .transition_motion(enter, rune::Anim::INSTANT),
             );
         }
+        if !secret && let Some(hint) = auth_hint {
+            let color = fg.alpha(fg.a * 0.8);
+            body = body.child(
+                row()
+                    .items_center()
+                    .h(line_height.max(16.))
+                    .gap(6.)
+                    .child(sudo_auth_icon().color(color))
+                    .child(
+                        text(hint)
+                            .key("sudo-auth-mode")
+                            .font(body_font)
+                            .color(color),
+                    ),
+            );
+        }
         if s.operation.is_none() && !model_heading && s.scene == Scene::Running {
             body = body.child(
                 text(format!("{:.1}s", s.elapsed_seconds))
@@ -683,20 +702,29 @@ pub fn view(s: &OverlayState, cx: &mut Cx<OverlayState>) -> El {
                 );
             }
             if has_caption {
+                use keyveil_core::SudoAuthMode::{Both, Password};
+                let (label, key) = match auth_hint {
+                    Some(hint) => (hint, "sudo-auth-mode"),
+                    None => (s.secret_label.as_str(), "secret-label"),
+                };
                 let mut caption = row()
                     .w_full()
                     .items_center()
                     .h(line_height.max(16.))
-                    .gap(6.)
+                    .gap(6.);
+                if auth_hint.is_some() && matches!(s.sudo_auth_mode, Some(Password | Both)) {
+                    caption = caption.child(sudo_auth_icon().color(fg));
+                }
+                let caption = caption
                     .child(
-                        text(s.secret_label.clone())
-                            .key("secret-label")
+                        text(label.to_owned())
+                            .key(key)
                             .font(body_font)
                             .grow(1.)
                             .min_w(0.)
                             .truncate(),
-                    );
-                caption = caption.child(metadata());
+                    )
+                    .child(metadata());
                 body = body.child(caption);
             }
             let (key, icon, ja, en) = if s.secret.is_revealed() {

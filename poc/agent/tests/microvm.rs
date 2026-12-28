@@ -257,8 +257,11 @@ fn ai_sudo_password_in_disposable_guest() {
     });
     for marker in [
         "AI_PASSWORD_SUCCESS",
+        "AI_YUBIKEY_PASSWORD_REJECTED",
         "AI_PASSWORD_RETRIED",
         "AI_PASSWORD_CANCELLED",
+        "AI_EITHER_PASSWORD_SUCCESS",
+        "AI_BOTH_PASSWORD_SUCCESS",
         "AI_PASSWORD_LOGS_CLEAN",
         "KEYVEIL_VM_LOCAL_SUCCESS",
     ] {

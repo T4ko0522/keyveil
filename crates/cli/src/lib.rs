@@ -221,6 +221,7 @@ fn run_request(
         return Ok(RequestResult::ReceiptFailed(error));
     }
     let mut state = display::agent(&inv, &row.identity, cache, config.theme);
+    state.sudo_auth_mode = config.agent_sudo.auth_mode;
     if row.identity.harness.source == keyveil_agent::Source::Unknown
         && let Some(keyveil_agent::preview::Source::Provider { tool, .. }) =
             plan.as_ref().map(|plan| &plan.source)

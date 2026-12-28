@@ -160,6 +160,7 @@ pub struct OverlayState {
     answer: Option<CredentialAnswer>,
     #[cfg(feature = "rune-ui")]
     sudo_review: Option<Scene>,
+    pub sudo_auth_mode: Option<keyveil_core::SudoAuthMode>,
     pub scene: Scene,
     pub touch: Touch,
     #[cfg(feature = "rune-ui")]
@@ -225,10 +226,15 @@ impl LaunchPermit {
     }
 }
 impl OverlayState {
+    pub fn allows_sudo_password(&self) -> bool {
+        self.sudo_auth_mode != Some(keyveil_core::SudoAuthMode::Yubikey)
+    }
+
     /// The protected presenter requests input only after sudo calls AskPass.
     #[cfg(feature = "rune-ui")]
     pub fn begin_sudo_password(&mut self) -> bool {
-        if self.closed
+        if !self.allows_sudo_password()
+            || self.closed
             || self.hidden
             || self.output_lost
             || self.command.is_empty()
@@ -450,6 +456,7 @@ impl OverlayState {
             answer: None,
             #[cfg(feature = "rune-ui")]
             sudo_review: None,
+            sudo_auth_mode: None,
             touch: Touch::Waiting,
             #[cfg(feature = "rune-ui")]
             key_change: None,

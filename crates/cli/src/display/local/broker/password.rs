@@ -32,6 +32,7 @@ pub(super) enum Response {
 
 pub(super) struct Password {
     expected: sudo::Invocation,
+    allow_input: bool,
     pid: [u8; 4],
     received: usize,
     listener: Option<UnixListener>,
@@ -48,9 +49,10 @@ impl Password {
         self.prompt.is_some()
     }
 
-    pub fn new(expected: sudo::Invocation) -> Self {
+    pub fn new(expected: sudo::Invocation, allow_input: bool) -> Self {
         Self {
             expected,
+            allow_input,
             pid: [0; 4],
             received: 0,
             listener: None,
@@ -111,6 +113,11 @@ impl Password {
         )?;
         if !connected(&helper) || !connected(terminal) {
             return Err(DENIED.into());
+        }
+        if !self.allow_input {
+            // Close the verified helper without acknowledging it. Keep the
+            // display lease alive to report sudo's actual exit status.
+            return Ok(());
         }
         self.prompt = Some(Prompt { helper, pipe });
         let (tx, rx) = mpsc::channel();

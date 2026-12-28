@@ -110,7 +110,7 @@ nix develop -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-age
 nix develop -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test microvm nh_password_switch_in_disposable_guest -- --ignored --nocapture
 ```
 
-実 sudo とヘッドレス Sway で、AI Sudo の入力後に root の処理が完了し、誤入力後に再入力しても成功した。Esc で取り消すと対象は起動せず、履歴は `cancelled` になった。試験用の入力値は CLI の出力、履歴、ゲストの journal に含まれなかった。
+実 sudo とヘッドレス Sway で、パスワードだけを求める PAM のまま AI Sudo の `auth_mode` を切り替えた。省略時と `either`、`both` ではパスワード入力だけで root の処理が完了した。`yubikey` では入力操作なしで 20 秒以内に履歴が `failed` になり、対象は起動しなかった。`password` では誤入力からの再入力で成功した。Esc で取り消すと対象は起動せず、履歴は `cancelled` になった。試験用の入力値は CLI の出力、履歴、ゲストの journal に含まれなかった。
 
 nh は開発ビルドの本体とプラグインを読み取り専用でゲストに渡し、ゲスト内の root 所有の場所に配置して試験した。表示先がないときは適用を拒否し、入力中に Esc で取り消しても構成は変わらなかった。再実行してパスワードで認証すると `nh os switch` が成功した。稼働中の構成とシステムプロファイルの両方が 2 世代目を指し、履歴は終了コード 0 だった。タッチに相当する試験用 PAM でも切り替えを確認した。実機への適用は未実施。
 

@@ -3,6 +3,22 @@ use rune::{Span, TextStyle};
 
 pub(super) const LOCATION_GAP: f32 = 3.;
 
+pub(super) fn auth_hint(s: &OverlayState) -> Option<&'static str> {
+    use keyveil_core::SudoAuthMode::*;
+    if !matches!(s.scene, Scene::Agent | Scene::Countdown) && s.sudo_review.is_none() {
+        return None;
+    }
+    Some(match (s.sudo_auth_mode?, s.japanese) {
+        (Password, true) => "パスワード",
+        (Password, false) => "Password",
+        (Yubikey, _) => return None,
+        (Either, true) => "パスワード または YubiKey",
+        (Either, false) => "Password or YubiKey",
+        (Both, true) => "パスワード ＋ YubiKey",
+        (Both, false) => "Password + YubiKey",
+    })
+}
+
 static FOLDER: rune::Icon = rune::Icon {
     name: "directory-icon",
     view: 24.,

@@ -30,6 +30,7 @@ pub(super) fn monitor(panel: Panel, stop: mpsc::Receiver<()>) {
 
 pub(super) fn message(state: &OverlayState) -> Option<&'static str> {
     if state.closed
+        || state.sudo_auth_mode == Some(keyveil_core::SudoAuthMode::Password)
         || state.hidden
         || state.touch.shows_check()
         || !matches!(
@@ -50,6 +51,17 @@ pub(super) fn message(state: &OverlayState) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sudo_auth_mode_hides_device_notices_only_for_password() {
+        use keyveil_core::SudoAuthMode::*;
+        let mut state = OverlayState::new(Scene::Agent);
+        state.key_change = Some(Change::Connected);
+        for mode in [Password, Yubikey, Either, Both] {
+            state.sudo_auth_mode = Some(mode);
+            assert_eq!(message(&state).is_some(), mode != Password);
+        }
+    }
 
     #[test]
     fn hiding_the_request_discards_its_device_notice() {

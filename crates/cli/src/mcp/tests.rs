@@ -16,6 +16,7 @@ fn exact_arguments_are_required() {
         ("arguments", json!(["\0"])),
         ("approve", json!(true)),
         ("use_auth_cache", json!(true)),
+        ("auth_mode", json!("password")),
         ("password", json!("dummy")),
     ] {
         let mut bad = call();

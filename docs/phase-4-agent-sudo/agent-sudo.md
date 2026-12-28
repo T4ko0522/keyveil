@@ -19,13 +19,32 @@
 
 前回との差分はハーネスの PID ・開始時刻・セッション ID と作業ディレクトリのパス・デバイス・ inode が一致したときだけ表示する。専用ソケットを使い、親終了時に破棄する。Node 経由などハーネスを特定できない場合や Codex app-server では表示しない。Git の表示は作業ツリー内の通常の `.git/HEAD` からブランチ名を取得できる場合に限る。
 
+## 認証方式の表示と入力
+
+ローカルの AI Sudo（CLI ・ MCP）と nh は `~/.config/keyveil/config.toml` の次の設定を共有する。[Home Manager](../phase-6-desktop/desktop.md#configtoml) では `services.keyveil.settings.agent_sudo.auth_mode` に同じ値を指定する。
+
+```toml
+[agent_sudo]
+auth_mode = "either"
+```
+
+| `auth_mode` | 確認画面の案内 | sudo が入力を求めたとき |
+| --- | --- | --- |
+| `password` | パスワード。キーの接続・取り外し通知を隠す | 鍵アイコンと「パスワード」を添えて入力欄を開く |
+| `yubikey` | 方式の表示なし（YubiKey のみ） | 入力欄を開かず、AskPass の要求を断る |
+| `either` | パスワードまたは YubiKey（OR） | 入力欄を開く |
+| `both` | パスワードと YubiKey の両方（AND） | 鍵アイコンと「パスワード ＋ YubiKey」を添えて入力欄を開く |
+| 省略 | 方式を表示しない | 入力欄を開く |
+
+認証条件に合わせて案内を選ぶ。実際に必要な認証とその順序は sudo と PAM が決める。`both` だけでは二要素認証を強制できず、`either` でも PAM が認めない方法は使えない。通常の `sudo -A` には適用しない。
+
 ## 現行の起動条件
 
 `keyveil sudo --impact 説明 -- /絶対パス [引数…]` は起動時の作業場所を保持し、引数を一つずつ引用して表示する。[実行元の判別](identity.md) では直近の既知ハーネスを検出し、環境マーカーと公開起動オプションを推定に使う。申告で検出を上書きしない。
 
 専用表示サービス、`keyveild`、CLI、nh プラグインは同じ版を使う。展開した内容の時刻付き提示通知と表示権を確認し、systemd user service で sudo を起動する。起動先はビルド時に固定し、NixOS 用は `/run/wrappers/bin/sudo`、一般 Linux 用は `/usr/bin/sudo` を使う。既定は `-k -A --`。sudo の標準入力は閉じ、認証案内を専用の制御端末で受け、標準出力と標準エラーは呼び出し元へ渡す。
 
-sudo が `keyveil-ai-askpass` を呼ぶと、実行内容を表示したまま入力を受け付ける。専用表示サービスが[応答先](../phase-6-desktop/desktop.md#sudo-の応答先)に加えて、起動した sudo と親の PID、引数列、作業場所を照合し、元のパイプへ直接回答する。sudo が再度 AskPass を呼ぶと、同じ確認画面で再入力できる。認証の要否と方式は sudo と PAM が決める。
+`auth_mode = "yubikey"` 以外では、sudo が `keyveil-ai-askpass` を呼ぶと実行内容を表示したまま入力を受け付ける。専用表示サービスが[応答先](../phase-6-desktop/desktop.md#sudo-の応答先)に加えて、起動した sudo と親の PID、引数列、作業場所を照合し、元のパイプへ直接回答する。sudo が再度 AskPass を呼ぶと、同じ確認画面で再入力できる。
 
 `agent_sudo.use_auth_cache = true` の場合は表示確認から 3 秒待ち、`-k` を外す。同じ daemon と呼び出し元のセッション ID の組に限り、専用端末を再利用する。端末は要求終了後に 5 分間使われなければ閉じる。認証記録の有効性は sudo が判定する。
 

@@ -70,8 +70,9 @@ pub(crate) fn serve(uid: &str, unit: &str) -> io::Result<()> {
     client.set_read_timeout(Some(Duration::from_secs(2)))?;
     client.set_write_timeout(Some(Duration::from_secs(1)))?;
     let submission = wire::read::<Submission>(&mut client)?;
-    let password = Password::new(submission.sudo_invocation());
+    let expected = submission.sudo_invocation();
     let (launch, state) = submission.open(crate::now_ms(), presenter, sid)?;
+    let password = Password::new(expected, state.allows_sudo_password());
     let mut broker = Broker {
         user,
         origin: Instant::now(),

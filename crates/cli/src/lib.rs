@@ -8,6 +8,7 @@ mod export;
 mod history;
 mod mcp;
 pub mod plugin;
+mod plugins;
 pub mod request;
 mod session;
 mod status;
@@ -65,6 +66,9 @@ fn run() -> io::Result<u8> {
     {
         session::serve(std::path::Path::new(dir), key)?;
         return Ok(0);
+    }
+    if cmd == "plugins" {
+        return plugins::run(rest);
     }
     if cmd == "agents" {
         return keyveil_agent::setup::run(rest, &export::cli_path()?);
@@ -275,10 +279,10 @@ pub fn main() -> ExitCode {
         Err(e) => {
             let msg = match (japanese(), e.kind()) {
                 (true, io::ErrorKind::InvalidInput) => {
-                    "引数を確認してください。keyveil sudo --impact 説明 -- /絶対パス [引数…] | history | preview | focus | config check | reload | status [--watch] [--json] | logs [--follow] | doctor [--json] | integrations [--json] | export git-signing|systemd"
+                    "引数を確認してください。keyveil sudo --impact 説明 -- /絶対パス [引数…] | history | preview | focus | plugins list|apply | config check | reload | status [--watch] [--json] | logs [--follow] | doctor [--json] | integrations [--json] | export git-signing|systemd"
                 }
                 (false, io::ErrorKind::InvalidInput) => {
-                    "Usage: keyveil sudo --impact TEXT -- /absolute/path [args…] | history | preview | focus | config check | reload | status [--watch] [--json] | logs [--follow] | doctor [--json] | integrations [--json] | export git-signing|systemd"
+                    "Usage: keyveil sudo --impact TEXT -- /absolute/path [args…] | history | preview | focus | plugins list|apply | config check | reload | status [--watch] [--json] | logs [--follow] | doctor [--json] | integrations [--json] | export git-signing|systemd"
                 }
                 (true, _) => "Keyveil の設定または入出力を確認してください。",
                 _ => "Check Keyveil configuration and I/O.",

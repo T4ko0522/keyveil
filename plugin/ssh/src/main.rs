@@ -85,13 +85,25 @@ fn launch(
 
 fn main() -> ExitCode {
     let ssh = Path::new(option_env!("KEYVEIL_SSH_PROGRAM").unwrap_or_default());
-    let wrapper = Path::new(option_env!("KEYVEIL_SSH_WRAPPER").unwrap_or_default());
+    let wrapper = match option_env!("KEYVEIL_SSH_WRAPPER") {
+        Some(path) => Path::new(path).to_owned(),
+        // AppImage mounts usr/libexec/keyveil/plugins/ssh/bin/ssh at a temporary location.
+        None => {
+            let Ok(exe) = env::current_exe() else {
+                return ExitCode::FAILURE;
+            };
+            let Some(prefix) = exe.ancestors().nth(6) else {
+                return ExitCode::FAILURE;
+            };
+            prefix.join("bin/keyveil-ssh")
+        }
+    };
     if !ssh.is_absolute() || !wrapper.is_absolute() {
         eprintln!("ssh: missing packaged OpenSSH or Keyveil path");
         return ExitCode::FAILURE;
     }
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let error = launch(ssh, wrapper, &args, interactive).exec();
+    let error = launch(ssh, &wrapper, &args, interactive).exec();
     eprintln!("ssh: {error}");
     ExitCode::FAILURE
 }

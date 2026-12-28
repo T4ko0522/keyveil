@@ -5,11 +5,11 @@ Home Manager で次の設定を有効にすると、`PATH` 上で Keyveil の `s
 ```nix
 services.keyveil = {
   enable = true;
-  plugins.ssh.enable = true;
+  settings.plugins.ssh.enable = true;
 };
 ```
 
-先に NixOS で [SSH 用のサービス、接続先と鍵](../../docs/phase-5-credentials/credentials.md#ssh-の応答先)を設定する。Wayland の端末から `ssh [ユーザー@]別名` を実行すると、サービスが登録済みの接続先にログインし、認証後に完了を表示する。`-t`、`-l ユーザー`、`-p ポート` を指定できる。管理対象のログインはサービスや表示が使えない場合に失敗し、再試行しない。
+先に [SSH 用のサービス、接続先と鍵](../../docs/phase-5-credentials/credentials.md#ssh-の応答先)を設定する。Wayland の端末から `ssh [ユーザー@]別名` を実行すると、サービスが登録済みの接続先にログインし、認証後に完了を表示する。`-t`、`-l ユーザー`、`-p ポート` を指定できる。管理対象のログインはサービスや表示が使えない場合に失敗し、再試行しない。
 
 プラグインは `ssh -G` で対話ログインかを判定する。次の呼び出しは元の OpenSSH にそのまま渡し、管理対象の鍵は使わない。
 

@@ -135,3 +135,84 @@ fn app_run_selects_the_new_operation_clients() {
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn app_run_dispatches_bundled_plugins() {
+    let repo = option_env!("CARGO_MANIFEST_DIR")
+        .map(|dir| PathBuf::from(dir).join("../.."))
+        .unwrap_or_else(|| std::env::current_dir().unwrap());
+    let dir = std::env::temp_dir().join(format!("keyveil-plugin-test-{}", std::process::id()));
+    for (id, name) in [
+        ("ssh", "ssh"),
+        ("age", "age-plugin-yubikey"),
+        ("pkcs11", "pkcs11-tool"),
+        ("pkcs11", "yubico-piv-tool"),
+    ] {
+        let bin = dir.join("usr/libexec/keyveil/plugins").join(id).join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        symlink(std::env::current_exe().unwrap(), bin.join(name)).unwrap();
+        let out = Command::new("/bin/sh")
+            .arg(repo.join("packaging/appimage/AppRun"))
+            .env_clear()
+            .env("APPDIR", &dir)
+            .env("APPIMAGE", dir.join("Keyveil.AppImage"))
+            .env("ARGV0", dir.join(name))
+            .arg("--list")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{name}: {out:?}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "requires KEYVEIL_TEST_IMAGE and a standard Linux host"]
+fn appimage_dispatches_plugins_after_the_original_mount_is_gone() {
+    let image = fs::canonicalize(std::env::var_os("KEYVEIL_TEST_IMAGE").unwrap()).unwrap();
+    let dir = std::env::temp_dir().join(format!("keyveil-bundle-{}", std::process::id()));
+    let config = dir.join(".config/keyveil/config.toml");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(
+        &config,
+        "[plugins]\nssh.enable=true\nage.enable=true\npkcs11.enable=true",
+    )
+    .unwrap();
+    let run = |path: &std::path::Path, args: &[&str]| {
+        let out = Command::new(path)
+            .args(args)
+            .env_clear()
+            .env("HOME", &dir)
+            .env("APPIMAGE_EXTRACT_AND_RUN", "1")
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        if args == ["--show-info"] {
+            // OpenSC returns 1 after printing module information on hosts without slots.
+            assert!(out.stdout.starts_with(b"Cryptoki version "), "{out:?}");
+            assert!(
+                out.status.success()
+                    || (out.status.code() == Some(1)
+                        && String::from_utf8_lossy(&out.stderr).contains("No slots.")),
+                "{out:?}"
+            );
+        } else {
+            assert!(out.status.success(), "{path:?}: {out:?}");
+        }
+    };
+    run(&image, &["plugins", "apply"]);
+    let bin = dir.join(".local/share/keyveil/current/bin");
+    for (name, arg) in [
+        ("ssh", "-V"),
+        ("age-plugin-yubikey", "--help"),
+        ("yubico-piv-tool", "--version"),
+        ("pkcs11-tool", "--show-info"),
+    ] {
+        let path = bin.join(name);
+        assert_eq!(fs::read_link(&path).unwrap(), image);
+        run(&path, &[arg]);
+    }
+    fs::write(config, "").unwrap();
+    run(&image, &["plugins", "apply"]);
+    assert_eq!(fs::read_dir(bin).unwrap().count(), 0);
+    fs::remove_dir_all(dir).unwrap();
+}

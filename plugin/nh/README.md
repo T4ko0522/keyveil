@@ -5,7 +5,7 @@ NixOS 側で [AI Sudo の専用表示サービス](../../docs/phase-8-security/s
 ```nix
 services.keyveil = {
   enable = true;
-  plugins.nh.enable = true;
+  settings.plugins.nh.enable = true;
 };
 ```
 

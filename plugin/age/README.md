@@ -7,11 +7,11 @@ Wayland セッションで、YubiKey の identity を使った復号時に PIV P
 ```nix
 services.keyveil = {
   enable = true;
-  plugins.age.enable = true;
+  settings.plugins.age.enable = true;
 };
 ```
 
-適用後、`readlink -f "$(command -v age-plugin-yubikey)"` で `keyveil-plugin-age` 配下の実行ファイルが選ばれることを確認する。既存の age または rage、agenix、YubiKey の identity と PC/SC の設定をそのまま使う。GnuPG の Pinentry 設定は不要。
+適用後、`readlink -f "$(command -v age-plugin-yubikey)"` で `Keyveil` の同梱版が選ばれることを確認する。既存の age または rage、agenix、YubiKey の identity と PC/SC の設定をそのまま使う。GnuPG の Pinentry 設定は不要。
 
 [agenix CLI](https://github.com/ryantm/agenix/blob/main/pkgs/agenix.sh) と [agenix-rekey](https://github.com/oddlama/agenix-rekey/blob/main/modules/agenix-rekey.nix) では、復号に使う age クライアントが `PATH` からこのプラグインを選ぶと連携する。agenix-rekey の `age.rekey.agePlugins` は既存の `PATH` より優先度が低い。別のプラグインが優先される環境や、ログイン前の自動復号は対象外。
 

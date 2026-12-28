@@ -1,11 +1,22 @@
 #!/bin/sh
 set -eu
 name=${ARGV0##*/}
+plugin=
 case "$name" in
+    ssh) plugin=ssh ;;
+    age-plugin-yubikey) plugin=age ;;
+    pkcs11-tool|yubico-piv-tool) plugin=pkcs11 ;;
     keyveild|keyveil-gpg|keyveil-ssh-keygen|keyveil-pinentry|keyveil-ssh|keyveil-ssh-add|git-remote-keyveil|keyveil-ssh-askpass|keyveil-git-askpass|keyveil-sudo-askpass|keyveil-polkit-agent|keyveil-systemd-agent) ;;
     *) name=keyveil ;;
 esac
 export KEYVEIL_APPIMAGE="$APPIMAGE"
 export KEYVEIL_FONT="${KEYVEIL_FONT:-$APPDIR/usr/share/fonts/IBMPlexSansJP-Regular.ttf}"
 export KEYVEIL_CODE_FONT="${KEYVEIL_CODE_FONT:-$APPDIR/usr/share/fonts/OpenMono-Regular.ttf}"
+if [ -n "$plugin" ]; then
+    base="$APPDIR/usr/libexec/keyveil/plugins"
+    if [ "$plugin" != ssh ]; then
+        export LD_LIBRARY_PATH="$base/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+    exec "$base/$plugin/bin/$name" "$@"
+fi
 exec "$APPDIR/usr/bin/$name" "$@"

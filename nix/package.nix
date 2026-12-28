@@ -1,6 +1,8 @@
 {
   lib,
   rustPlatform,
+  rustc,
+  plugins,
   makeWrapper,
   runtimeLibraryPath,
   fontPaths,
@@ -100,6 +102,15 @@ rustPlatform.buildRustPackage {
     for program in keyveil keyveild git-remote-keyveil keyveil-git-publish keyveil-credential-broker keyveil-sudo-source keyveil-gpg keyveil-ssh-add keyveil-ssh-keygen keyveil-pinentry keyveil-ssh keyveil-ssh-sudo keyveil-keyring keyveil-{ssh,git,sudo}-askpass keyveil-{polkit,systemd}-agent; do
       test -x "$out/bin/$program" || { echo "missing $program" >&2; exit 1; }
     done
+    bundle="$out/libexec/keyveil/plugins"
+    mkdir -p "$bundle/ssh/bin"
+    KEYVEIL_SSH_PROGRAM=${openssh}/bin/ssh KEYVEIL_SSH_WRAPPER="$out/bin/keyveil-ssh" \
+      ${rustc}/bin/rustc --edition 2024 -C opt-level=2 plugin/ssh/src/main.rs -o "$bundle/ssh/bin/ssh"
+    ln -s ${plugins.keyveil-plugin-age} "$bundle/age"
+    ln -s ${plugins.keyveil-plugin-pkcs11} "$bundle/pkcs11"
+    ${lib.optionalString (programs ? KEYVEIL_NH_PRESENTER) ''
+      ln -s ${plugins.keyveil-plugin-nh} "$bundle/nh"
+    ''}
     install -Dm644 integrations/claude/settings.json "$out/share/keyveil/integrations/claude/settings.json"
     sed -i "s|keyveil claude-hook|$out/bin/keyveil claude-hook|g" "$out/share/keyveil/integrations/claude/settings.json"
     install -Dm644 integrations/opencode/keyveil.js "$out/share/keyveil/integrations/opencode/keyveil.js"

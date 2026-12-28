@@ -170,7 +170,10 @@ impl Agent {
             };
             match record {
                 Record::Pinentry(pid) => self.pinentry = Some(Process::new(pid)?),
-                Record::Progress(line) => wire::send(caller, &Event::Status(line))?,
+                Record::Progress(line) => wire::send(
+                    caller,
+                    &Event::Status(keyveil_credentials::managed::Progress::Gpg(line)),
+                )?,
                 Record::Done => {
                     self.done = true;
                     return Ok(());

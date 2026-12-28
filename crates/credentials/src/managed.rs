@@ -2,6 +2,7 @@
 //! The private, per-dialog connection is never passed to the desktop caller.
 pub mod dialog;
 pub mod gpg;
+pub mod ssh;
 pub mod wire;
 
 use rustix::{net::sockopt::socket_peercred, process::geteuid};
@@ -23,6 +24,7 @@ pub const LIMIT: Duration = Duration::from_secs(120);
 pub enum Role {
     Gpg,
     Sudo,
+    Ssh,
 }
 
 impl Role {
@@ -30,6 +32,7 @@ impl Role {
         match self {
             Self::Gpg => "keyveil-gpg",
             Self::Sudo => "keyveil-sudo-input",
+            Self::Ssh => "keyveil-ssh",
         }
     }
 
@@ -51,6 +54,10 @@ impl Role {
 
     pub fn directory(self) -> PathBuf {
         PathBuf::from("/run").join(self.name())
+    }
+
+    pub fn private_channel(self, id: u32) -> PathBuf {
+        self.directory().join(format!("operation-{id}.sock"))
     }
 
     pub fn socket(self) -> PathBuf {
@@ -79,12 +86,14 @@ impl Role {
 #[serde(deny_unknown_fields)]
 pub enum Operation {
     Gpg(gpg::Operation),
+    Ssh(ssh::Operation),
 }
 
 impl Operation {
     fn role(&self) -> Role {
         match self {
             Self::Gpg(_) => Role::Gpg,
+            Self::Ssh(_) => Role::Ssh,
         }
     }
 
@@ -94,7 +103,7 @@ impl Operation {
         &self,
         input: &impl AsFd,
         output: &impl AsFd,
-        mut status: impl FnMut(&str) -> io::Result<()>,
+        mut status: impl FnMut(Progress) -> io::Result<()>,
     ) -> io::Result<u8> {
         let mut server = self.role().connect()?;
         wire::send(&mut server, self)?;
@@ -102,7 +111,15 @@ impl Operation {
         loop {
             match wire::read(&mut server)? {
                 Event::Exit(code) => return Ok(code),
-                Event::Status(line) => status(&line)?,
+                Event::Status(progress) => {
+                    if matches!(progress, Progress::Connected) {
+                        if !matches!(self, Self::Ssh(ssh::Operation::Connect { .. })) {
+                            return Err(DENIED.into());
+                        }
+                        server.set_read_timeout(None)?;
+                    }
+                    status(progress)?;
+                }
             }
         }
     }
@@ -110,6 +127,13 @@ impl Operation {
 
 #[derive(Serialize, Deserialize)]
 pub enum Event {
-    Status(String),
+    Status(Progress),
     Exit(u8),
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Progress {
+    Gpg(String),
+    Connected,
+    Touch,
 }

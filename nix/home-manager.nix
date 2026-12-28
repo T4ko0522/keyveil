@@ -52,7 +52,7 @@ in
     };
     gitSigning = lib.mkEnableOption "Keyveil for Git signing";
     pinentry = lib.mkEnableOption "GnuPG clients for Keyveil managed Pinentry";
-    sshAskpass = lib.mkEnableOption "Keyveil AskPass for SSH";
+    sshAskpass = lib.mkEnableOption "managed SSH and ssh-add aliases (requires the system credential broker)";
     claudePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Claude Code";
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
     gitAskpass = lib.mkEnableOption "Keyveil AskPass for Git HTTPS";
@@ -180,9 +180,15 @@ in
         end
       ''
     );
+    home.shellAliases = lib.mkIf cfg.sshAskpass (
+      {
+        ssh-add = lib.mkDefault (lib.getExe' cfg.package "keyveil-ssh-add");
+      }
+      // lib.optionalAttrs (!cfg.plugins.ssh.enable) {
+        ssh = lib.mkDefault (lib.getExe' cfg.package "keyveil-ssh");
+      }
+    );
     home.sessionVariables = {
-      SSH_ASKPASS = lib.mkIf cfg.sshAskpass (lib.getExe' cfg.package "keyveil-ssh-askpass");
-      SSH_ASKPASS_REQUIRE = lib.mkIf cfg.sshAskpass "prefer";
       GIT_ASKPASS = lib.mkIf cfg.gitAskpass (lib.getExe' cfg.package "keyveil-git-askpass");
       SUDO_ASKPASS = lib.mkIf cfg.sudoAskpass sudoAskpass;
     };

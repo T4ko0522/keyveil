@@ -134,7 +134,7 @@ fn unmanaged_gpg_agent_cannot_request_a_confirmation() {
 }
 
 #[test]
-fn installed_ssh_keygen_can_request_a_passphrase() {
+fn unmanaged_ssh_keygen_cannot_request_a_passphrase() {
     let runtime = tempfile::tempdir().unwrap();
     let socket = daemon(&runtime);
     let keygen = option_env!("KEYVEIL_SSH_KEYGEN_PROGRAM").unwrap_or("/usr/bin/ssh-keygen");
@@ -161,16 +161,13 @@ fn installed_ssh_keygen_can_request_a_passphrase() {
         .spawn()
         .unwrap();
     let (requested, output) = finish_with_denied_requests(child, socket);
-    assert!(
-        requested,
-        "ssh-keygen must retain its input flow: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(!requested, "unmanaged SSH reached the display");
+    assert!(output.stdout.is_empty());
     assert!(!output.status.success());
 }
 
 #[test]
-fn installed_ssh_add_can_request_a_passphrase() {
+fn unmanaged_ssh_add_cannot_request_a_passphrase() {
     struct Agent(Child);
     impl Drop for Agent {
         fn drop(&mut self) {
@@ -225,11 +222,8 @@ fn installed_ssh_add_can_request_a_passphrase() {
         .spawn()
         .unwrap();
     let (requested, output) = finish_with_denied_requests(child, socket);
-    assert!(
-        requested,
-        "ssh-add must retain its input flow: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(!requested, "unmanaged SSH reached the display");
+    assert!(output.stdout.is_empty());
     assert!(!output.status.success());
 }
 

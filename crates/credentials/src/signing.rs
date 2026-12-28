@@ -1,17 +1,11 @@
 //! A signature's private channel carries touch hints and completion, never secrets.
 use keyveil_overlay::CredentialOperation;
-use rustix::{
-    event::{PollFd, PollFlags, Timespec, poll},
-    net::sockopt::socket_peercred,
-    process::getuid,
-};
 use std::{
     ffi::OsString,
     io::{self, Write},
     os::{
         fd::{AsFd, OwnedFd},
-        linux::net::SocketAddrExt,
-        unix::net::{SocketAddr, UnixListener, UnixStream},
+        unix::net::UnixStream,
     },
     process::{Command, Stdio},
 };
@@ -19,14 +13,14 @@ use std::{
 const WAIT: &str = "--keyveil-signature-wait";
 const DONE: &str = "--keyveil-signature-created";
 
-/// One instance per signing process. A PIN retry replaces the previous channel.
+/// Only the operation wrapper and its own notification process share this pair.
 #[derive(Default)]
 pub struct SigningDisplay {
     panel: Option<UnixStream>,
 }
 
 impl SigningDisplay {
-    pub fn attach(&mut self, stream: UnixStream) {
+    fn attach(&mut self, stream: UnixStream) {
         self.panel = Some(stream);
     }
 
@@ -81,39 +75,6 @@ pub fn run_display(args: &[OsString], operation: CredentialOperation) -> bool {
         }
     }
     true
-}
-
-fn address(pid: u32) -> io::Result<SocketAddr> {
-    SocketAddr::from_abstract_name(format!("keyveil-sign-{}-{pid}", getuid().as_raw()))
-}
-
-pub fn connect(pid: u32) -> Option<UnixStream> {
-    let socket = UnixStream::connect_addr(&address(pid).ok()?).ok()?;
-    let peer = socket_peercred(&socket).ok()?;
-    (peer.uid == getuid() && peer.pid.as_raw_nonzero().get() as u32 == pid).then_some(socket)
-}
-
-pub struct Listener(UnixListener);
-impl Listener {
-    pub fn bind() -> io::Result<Self> {
-        let listener = UnixListener::bind_addr(&address(std::process::id())?)?;
-        listener.set_nonblocking(true)?;
-        Ok(Self(listener))
-    }
-    pub fn accept(self) -> Option<UnixStream> {
-        // GPG reports the PID just before GETPIN. Allow for wrapper scheduling.
-        let timeout = Timespec {
-            tv_sec: 0,
-            tv_nsec: 60_000_000,
-        };
-        poll(&mut [PollFd::new(&self.0, PollFlags::IN)], Some(&timeout)).ok()?;
-        self.try_accept()
-    }
-    pub fn try_accept(&self) -> Option<UnixStream> {
-        let (socket, _) = self.0.accept().ok()?;
-        socket.set_nonblocking(true).ok()?;
-        (socket_peercred(&socket).ok()?.uid == getuid()).then_some(socket)
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

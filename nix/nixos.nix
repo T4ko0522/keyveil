@@ -30,6 +30,34 @@ in
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil system-wide package availability";
     credentialBroker = display // {
+      ssh = {
+        enable = lib.mkEnableOption "Keyveil managed OpenSSH client and agent";
+        keys = lib.mkOption {
+          description = "Registered key names in the protected SSH keys directory.";
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+        };
+        destinations = lib.mkOption {
+          description = "Login aliases with fixed hosts, ports and usernames.";
+          default = { };
+          type = lib.types.attrsOf (
+            lib.types.submodule {
+              options = {
+                host = lib.mkOption { type = lib.types.str; };
+                user = lib.mkOption { type = lib.types.str; };
+                port = lib.mkOption {
+                  type = lib.types.port;
+                  default = 22;
+                };
+                identity = lib.mkOption {
+                  type = lib.types.nullOr lib.types.str;
+                  default = null;
+                };
+              };
+            }
+          );
+        };
+      };
       sudo.enable = lib.mkEnableOption "Keyveil protected sudo AskPass";
       openpgp.enable = lib.mkEnableOption "Keyveil managed GPG agent and Pinentry";
     };
@@ -85,7 +113,7 @@ in
           };
         };
       }
-      (lib.mkIf (credentials.openpgp.enable || credentials.sudo.enable) (
+      (lib.mkIf (credentials.openpgp.enable || credentials.sudo.enable || credentials.ssh.enable) (
         import ./credential-broker.nix {
           inherit lib pkgs;
           package = cfg.package;
@@ -94,6 +122,7 @@ in
             compositorUnit
             waylandSocket
             openpgp
+            ssh
             sudo
             ;
           sudoPackage = config.security.sudo.package;

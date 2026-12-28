@@ -147,7 +147,10 @@ fn run() -> io::Result<ExitCode> {
     let display = Arc::new(Mutex::new(Some(SigningDisplay::default())));
     let mut progress = Progress::default();
     let code = managed::Operation::Gpg(request).run(&input, &io::stdout(), |line| {
-        progress.observe(line, || watch_touch(display.clone()));
+        let managed::Progress::Gpg(line) = line else {
+            return Err(managed::DENIED.into());
+        };
+        progress.observe(&line, || watch_touch(display.clone()));
         if status {
             io::stderr().write_all(line.as_bytes())?;
         }

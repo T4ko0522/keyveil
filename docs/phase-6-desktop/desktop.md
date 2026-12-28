@@ -23,7 +23,7 @@
 | --- | --- |
 | `gitSigning` | Git と GnuPG を有効化し、OpenPGP 用に `keyveil-gpg`、SSH 用に `keyveil-ssh-keygen` を指定する。自動署名は設定しない |
 | `pinentry` | GnuPG クライアントを有効化する。署名・復号はシステム側の `credentialBroker.openpgp.enable` と `keyveil-gpg` が必要。ユーザーの gpg-agent は変更しない |
-| `sshAskpass` | SSH の AskPass を指定し、利用を優先する |
+| `sshAskpass` | [管理対象の SSH](../phase-5-credentials/credentials.md#ssh-の応答先) 用に `ssh` と `ssh-add` のエイリアスを設定する。プラグイン併用時は `ssh-add` のみ。既存の AskPass は変更しない |
 | `gitAskpass` | Git HTTPS 用に `GIT_ASKPASS` を設定する |
 | `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。システム側の `credentialBroker.sudo.enable` が必要。AI Sudo は対象外 |
 | `sudoAlias` | `sudoAskpass` と併用すると、ローカルの Wayland 対話シェルで `sudo` を `sudo -A` にする |
@@ -81,7 +81,7 @@ cargo install --locked --path crates/credentials --bins
 
 ## 診断
 
-`keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
+`keyveil integrations` は実行した作業ツリーの Git 署名設定、gpg-agent.conf の Pinentry 指定、AskPass の指定を調べる。Git が入力を求める際の候補は [Git の優先順](https://git-scm.com/docs/gitcredentials) に従い、`GIT_ASKPASS`、`core.askPass`、`SSH_ASKPASS` の順で判定する。`configured` は実行可能なファイルの名前が Keyveil と一致、`other` は別の経路、`unset` は指定なし、`unavailable` は指定先が利用不能、`unknown` は判定不能を示す。`ssh.broker` は管理用ソケットの有無、デスクトップの `keyveil-ssh-askpass` 指定は `unmanaged` として示す。SSH で AskPass が禁止されている場合や Git の指定が空の場合は `disabled` になる。稼働中のエージェントへの反映や認証の成功は確認しない。
 
 `git.signing.scope` は選択中の署名形式（OpenPGP または SSH）で使うプログラムの設定元を示す。例えば `local` はリポジトリ、`global` はユーザー設定。ほかの署名形式では、形式自体の設定元を示す。
 

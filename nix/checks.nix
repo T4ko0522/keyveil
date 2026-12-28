@@ -34,6 +34,15 @@ let
             waylandSocket = "/run/keyveil-compositor/selected";
             openpgp.enable = true;
             sudo.enable = true;
+            ssh = {
+              enable = true;
+              keys = [ "main" ];
+              destinations.work = {
+                host = "example.invalid";
+                user = "fixture";
+                identity = "main";
+              };
+            };
           };
         }
       ];
@@ -74,6 +83,12 @@ in
     PACKAGE = builtins.elem packages.default os.environment.systemPackages;
     SYSTEM_SERVICE = os.systemd.services ? keyveild;
     USER_SERVICE = os.systemd.user.services ? keyveild;
+    SSH =
+      os.systemd.services."keyveil-ssh@".serviceConfig.User == "keyveil-ssh"
+      && os.systemd.services.keyveil-ssh-agent.serviceConfig.User == "keyveil-ssh"
+      && os.systemd.sockets.keyveil-ssh.socketConfig.SocketUser == "fixture"
+      && os.systemd.sockets.keyveil-ssh.socketConfig.SocketMode == "0600"
+      && (builtins.fromJSON os.environment.etc."keyveil/ssh.json".text).destinations.work.port == 22;
     SUDO_INPUT =
       os.systemd.services."keyveil-sudo-input@".serviceConfig.CapabilityBoundingSet == ""
       && os.systemd.sockets.keyveil-sudo-source.socketConfig.SocketUser == "keyveil-sudo-input"

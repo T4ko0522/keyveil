@@ -13,6 +13,16 @@ use std::{
     time::Duration,
 };
 
+pub(super) fn settings<T: serde::de::DeserializeOwned>(path: &str) -> io::Result<T> {
+    use std::{io::Read, os::unix::fs::MetadataExt};
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 || meta.len() > 1024 * 1024 {
+        return Err(DENIED.into());
+    }
+    Ok(serde_json::from_reader(file.take(1024 * 1024))?)
+}
+
 pub(super) fn ready(fd: &impl AsFd, flags: PollFlags) -> io::Result<PollFlags> {
     let mut pollfd = [PollFd::new(fd, flags)];
     poll(&mut pollfd, Some(&Timespec::default()))?;

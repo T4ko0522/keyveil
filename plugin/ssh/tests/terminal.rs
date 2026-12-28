@@ -7,8 +7,6 @@ use std::{
 };
 
 fn main() -> ExitCode {
-    // Two stand-ins for the packaged paths. Only the login via Keyveil should
-    // see an override of the caller's SSH program.
     let bin = env::args_os().next().unwrap();
     let name = Path::new(&bin).file_name().unwrap();
     if name == "openssh" || name == "keyveil-ssh" {
@@ -19,17 +17,13 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
-        assert!(env::args().skip(1).eq(["-i", "a key", "user@host"]));
-        let original = env::var_os("KEYVEIL_SSH_PROGRAM").unwrap();
-        if name == "openssh" {
-            assert_eq!(original, "ssh");
-            return 17.into();
-        }
-        assert_eq!(
-            Path::new(&original),
-            Path::new(&bin).with_file_name("openssh")
-        );
-        return 23.into();
+        assert!(env::args().skip(1).eq(["-p", "22", "user@host"]));
+        assert_eq!(env::var_os("KEYVEIL_SSH_PROGRAM").unwrap(), "ssh");
+        return if name == "openssh" {
+            17.into()
+        } else {
+            23.into()
+        };
     }
 
     let tmp = tempfile::tempdir().unwrap();
@@ -59,7 +53,7 @@ fn main() -> ExitCode {
             .env("XDG_RUNTIME_DIR", dir)
             .env("WAYLAND_DISPLAY", "test")
             .env("KEYVEIL_SSH_PROGRAM", "ssh")
-            .args(["-i", "a key", "user@host"])
+            .args(["-p", "22", "user@host"])
             .stdin(tty.try_clone().unwrap())
             .stdout(tty.try_clone().unwrap())
             .stderr(tty.try_clone().unwrap());
@@ -95,8 +89,8 @@ fn main() -> ExitCode {
     drop(listener);
     assert_eq!(
         login().status().unwrap().code(),
-        Some(17),
-        "stale daemon socket"
+        Some(23),
+        "a stale daemon socket must not downgrade a managed login"
     );
     ExitCode::SUCCESS
 }

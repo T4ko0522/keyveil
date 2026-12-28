@@ -38,8 +38,15 @@ pub(super) struct Renderer {
 
 impl Renderer {
     pub(super) fn start(target: &Target, recipient: &impl AsFd) -> io::Result<Self> {
+        Self::with_title(target, recipient, "")
+    }
+    pub(super) fn with_title(
+        target: &Target,
+        recipient: &impl AsFd,
+        title: &str,
+    ) -> io::Result<Self> {
         let (display, guard) = target.display()?;
-        let (control, worker) = UnixStream::pair()?;
+        let (mut control, worker) = UnixStream::pair()?;
         control.set_write_timeout(Some(Duration::from_secs(1)))?;
         let mut command = Command::new(env::current_exe()?);
         command
@@ -48,6 +55,7 @@ impl Renderer {
                 match target.role {
                     Role::Gpg => "gpg",
                     Role::Sudo => "sudo",
+                    Role::Ssh => "ssh",
                 },
             ])
             .env_remove("WAYLAND_DISPLAY")
@@ -57,6 +65,7 @@ impl Renderer {
             .stdout(recipient.as_fd().try_clone_to_owned()?)
             .stderr(Stdio::null());
         let child = super::spawn(command, display)?;
+        wire::send(&mut control, &title)?;
         Ok(Self {
             child,
             guard,
@@ -101,6 +110,7 @@ pub(super) fn run(role: Role) -> io::Result<()> {
         s.set_write_timeout(Some(Duration::from_secs(2)))
     };
     timeouts(&control)?;
+    let title = wire::read::<String>(&mut control)?;
     let mut ui = RuneUi::new(
         CREDENTIAL_LEASE.into(),
         Default::default(),
@@ -123,6 +133,23 @@ pub(super) fn run(role: Role) -> io::Result<()> {
     }
     timeouts(&recipient)?;
     let answer = match (role, wire::read::<Dialog>(&mut recipient)?) {
+        (Role::Ssh, Dialog::Password(prompt)) => Answer::Input(
+            ui.askpass_input(
+                keyveil_credentials::askpass::Source::Ssh,
+                &format!("{title}\n{prompt}"),
+            )
+            .ok_or(DENIED)?,
+        ),
+        (Role::Ssh, Dialog::Confirmation(prompt)) => {
+            if !keyveil_credentials::askpass::Ui::confirm(&mut ui, &format!("{title}\n{prompt}")) {
+                return Err(DENIED.into());
+            }
+            Answer::Accepted
+        }
+        (Role::Ssh, Dialog::Notice(prompt)) => {
+            ui.ssh_notification(&prompt, || !connected(&recipient));
+            return Ok(());
+        }
         (Role::Gpg, Dialog::Input(prompt)) => Answer::Input(ui.input(prompt).ok_or(DENIED)?),
         (Role::Gpg, Dialog::Confirm(prompt)) => {
             if !ui.confirm(prompt) {

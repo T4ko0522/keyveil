@@ -1,14 +1,14 @@
 use std::{
     env,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     io::{self, IsTerminal},
-    os::unix::{ffi::OsStrExt, net::UnixStream, process::CommandExt},
+    os::unix::{ffi::OsStrExt, process::CommandExt},
     path::Path,
     process::{Command, ExitCode, Stdio},
 };
 
-// Only opt into a shell login. Never reinterpret a remote command, a subsystem,
-// an option we don't know, or one of keyveil-ssh's private callback arguments.
+// Only intercept interactive logins whose arguments the managed client supports.
+// A remote command, custom identity, tunnel or config remains ordinary OpenSSH.
 fn shell_login(args: &[OsString]) -> bool {
     let Some((host, options)) = args.split_last() else {
         return false;
@@ -17,57 +17,18 @@ fn shell_login(args: &[OsString]) -> bool {
         return false;
     }
     let mut options = options.iter();
-    while let Some(arg) = options.next() {
-        if arg == "--" {
-            return options.len() == 0;
-        }
-        let Some(flags) = arg.as_bytes().strip_prefix(b"-").filter(|f| !f.is_empty()) else {
-            return false;
-        };
-        // A cluster can end in an option with an attached or separate value
-        // (e.g. -vvp22 or -vvp 22).
-        let Some(index) = flags
-            .iter()
-            .position(|flag| !b"46AaCKkqtvXxYy".contains(flag))
-        else {
-            continue;
-        };
-        let flag = flags[index];
-        if !b"BbcDFIiJLlmoPpRS".contains(&flag) {
-            return false;
-        }
-        let value = match &flags[index + 1..] {
-            [] => match options.next() {
-                Some(value) => value.as_os_str(),
-                None => return false,
-            },
-            rest => OsStr::from_bytes(rest),
-        };
-        match flag {
-            // A probe must not consume a config passed through a pipe.
-            b'F' if value != "none" && value != "/dev/null" && !Path::new(value).is_file() => {
-                return false;
-            }
-            b'o' => {
-                let key = value
-                    .as_bytes()
-                    .trim_ascii_start()
-                    .split(|b| b.is_ascii_whitespace() || *b == b'=')
-                    .next()
-                    .unwrap_or_default();
-                if key.eq_ignore_ascii_case(b"LocalCommand")
-                    || key.eq_ignore_ascii_case(b"PermitLocalCommand")
-                {
-                    return false;
-                }
-            }
-            _ => {}
+    while let Some(opt) = options.next() {
+        match opt.as_bytes() {
+            b"--" => return options.len() == 0,
+            b"-t" => (),
+            b"-p" | b"-l" if options.next().is_some() => (),
+            _ => return false,
         }
     }
     true
 }
 
-// Let OpenSSH resolve Host, Match, Include and -F. Never print the config or
+// Let OpenSSH resolve Host, Match and Include. Never print the config or
 // enable local commands if an existing one might be deliberately disabled.
 fn eligible(ssh: &Path, args: &[OsString]) -> bool {
     let Ok(config) = Command::new(ssh)
@@ -105,12 +66,6 @@ fn interactive() -> bool {
         && env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
         && env::var_os("SSH_ASKPASS_REQUIRE")
             .is_none_or(|mode| !mode.as_bytes().eq_ignore_ascii_case(b"never"))
-        // keyveil-ssh forces AskPass. Only select it when the daemon is
-        // reachable, and never retry an SSH connection after starting it.
-        && env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| {
-            let dir = Path::new(&dir);
-            dir.is_absolute() && UnixStream::connect(dir.join("keyveil/daemon.sock")).is_ok()
-        })
 }
 
 fn launch(
@@ -120,9 +75,7 @@ fn launch(
     interactive: impl FnOnce() -> bool,
 ) -> Command {
     let mut cmd = if shell_login(args) && interactive() && eligible(ssh, args) {
-        let mut cmd = Command::new(wrapper);
-        cmd.env("KEYVEIL_SSH_PROGRAM", ssh);
-        cmd
+        Command::new(wrapper)
     } else {
         Command::new(ssh)
     };

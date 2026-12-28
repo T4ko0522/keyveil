@@ -1,30 +1,23 @@
+//! The broker accepts only a direct child of its own OpenSSH process.
 mod caller;
-
-use keyveil_credentials::{askpass, display::RuneUi, pinentry::Prompt, signing};
-use keyveil_overlay::CredentialOperation;
+use keyveil_credentials::{
+    askpass,
+    managed::{
+        DENIED, Role,
+        dialog::{self, Answer, Dialog},
+    },
+    memory,
+};
 use std::{
     env,
     fs::File,
-    io::{self, Write},
+    io::{self, Read},
     os::fd::{AsFd, AsRawFd},
     process::ExitCode,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
 };
 
-static NOTIFICATION_ENDED: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn notification_ended(_: libc::c_int) {
-    NOTIFICATION_ENDED.store(true, Ordering::Release);
-}
-
 fn main() -> ExitCode {
-    if keyveil_credentials::memory::protect().is_err() {
-        return ExitCode::FAILURE;
-    }
-    if run().is_ok() {
+    if memory::protect().and_then(|()| run()).is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -62,124 +55,61 @@ fn response_pipe() -> io::Result<File> {
     Ok(response)
 }
 
-fn run() -> Result<(), ()> {
-    let mut args = env::args_os().skip(1);
-    let prompt = args.next().ok_or(())?.into_string().map_err(|_| ())?;
-    if args.next().is_some() {
-        return Err(());
+fn notify(kind: u8) -> io::Result<()> {
+    let mut channel = dialog::channel(Role::Ssh, kind)?;
+    let mut accepted = [0];
+    channel.read_exact(&mut accepted)?;
+    if accepted != *b"Y" {
+        return Err(DENIED.into());
     }
-    let mode = match env::var("SSH_ASKPASS_PROMPT") {
-        Ok(value) if matches!(value.as_str(), "confirm" | "none") => Some(value),
-        Err(env::VarError::NotPresent) => None,
-        _ => return Err(()),
-    };
-    if mode.as_deref() == Some("none") {
-        if askpass::touch_requested(&prompt)
-            && let Ok(pid) = env::var("KEYVEIL_SSH_SIGN_PID")
-            && let Ok(pid) = pid.parse()
-            && let Some(mut stream) = signing::connect(pid)
-            && stream.write_all(b"T").is_ok()
-        {
+    Ok(())
+}
+fn run() -> io::Result<()> {
+    Role::Ssh.require_owner()?;
+    let mut args = env::args_os().skip(1);
+    let prompt = args
+        .next()
+        .and_then(|s| s.into_string().ok())
+        .ok_or(DENIED)?;
+    if args.next().is_some() {
+        return Err(DENIED.into());
+    }
+    if prompt == "--keyveil-connected" && env::var_os("SSH_ASKPASS_PROMPT").is_none() {
+        return notify(b'C');
+    }
+    let request = match env::var("SSH_ASKPASS_PROMPT") {
+        Ok(mode) if mode == "none" => {
+            if askpass::touch_requested(&prompt) {
+                return notify(b'T');
+            }
+            let _ = dialog::request_on(dialog::channel(Role::Ssh, b'P')?, Dialog::Notice(prompt));
             return Ok(());
         }
-        // notify_start's stdout may be inherited from a terminal, not a response pipe.
-        // OpenSSH terminates the notifier on completion and on failed attempts.
-        let parent = rustix::process::getppid();
-        // SAFETY: the handler only stores to a lock-free atomic. Install it
-        // before starting any UI threads and leave it active until exit.
-        let previous = unsafe {
-            libc::signal(
-                libc::SIGTERM,
-                notification_ended as *const () as libc::sighandler_t,
-            )
-        };
-        if previous == libc::SIG_ERR {
-            return Err(());
-        }
-        let ui = RuneUi::load().map_err(|_| ())?;
-        ui.ssh_notification(&prompt, || {
-            NOTIFICATION_ENDED.load(Ordering::Acquire)
-                || rustix::process::getppid() != parent
-                || parent.is_none_or(|pid| pid.as_raw_nonzero().get() <= 1)
-        });
-        return Ok(());
-    }
-    let caller = if mode.is_none() {
-        Some(caller::Caller::capture(caller::Source::Ssh).map_err(|_| ())?)
-    } else {
-        None
+        Ok(mode) if mode == "confirm" => Dialog::Confirmation(prompt),
+        Err(env::VarError::NotPresent) => Dialog::Password(prompt),
+        _ => return Err(DENIED.into()),
     };
-    let mut ui = RuneUi::load().map_err(|_| ())?;
-    let (pid_var, operation) = if env::var_os("KEYVEIL_SSH_SIGN_PID").is_some() {
-        ("KEYVEIL_SSH_SIGN_PID", CredentialOperation::SshSign)
-    } else {
-        ("KEYVEIL_SSH_PID", CredentialOperation::Ssh)
-    };
-    if mode.is_none()
-        && let Ok(pid) = env::var(pid_var)
-        && let Ok(pid) = pid.parse()
-        && let Some(mut stream) = signing::connect(pid)
-    {
-        stream.write_all(b"A").map_err(|_| ())?;
-        stream.set_nonblocking(true).map_err(|_| ())?;
-        // SAFETY: the launcher is still single-threaded, before starting Rune.
-        unsafe {
-            match libc::fork() {
-                -1 => return Err(()),
-                0 => {
-                    libc::setsid();
-                }
-                _ => libc::_exit(0),
-            }
+    let confirmation = matches!(request, Dialog::Confirmation(_));
+    let caller = caller::Caller::capture(caller::Source::Ssh)?;
+    let mut response = response_pipe()?;
+    let (answer, receipt) = dialog::request_on(dialog::channel(Role::Ssh, b'P')?, request)?;
+    caller.validate_response(&response)?;
+    match answer {
+        Answer::Accepted if confirmation => (),
+        Answer::Input(secret) if !confirmation => {
+            askpass::respond(secret, &mut response).map_err(|_| DENIED)?
         }
-        let mut response = response_pipe().map_err(|_| ())?;
-        caller
-            .as_ref()
-            .ok_or(())?
-            .validate_response(&response)
-            .map_err(|_| ())?;
-        let (secret, panel) = ui.operation_input(
-            Prompt {
-                description: prompt,
-                ..Default::default()
-            },
-            Arc::new(stream),
-            operation,
-            response.try_clone().map_err(|_| ())?,
-        );
-        let result = caller
-            .as_ref()
-            .ok_or(())?
-            .validate_response(&response)
-            .map_err(|_| ())
-            .and_then(|_| secret.ok_or(()))
-            .and_then(|secret| askpass::respond(secret, &mut response).map_err(|_| ()));
-        // Release OpenSSH while the detached panel waits for completion.
-        drop(response);
-        panel.wait();
-        return result;
+        _ => return Err(DENIED.into()),
     }
-    if let Some(caller) = caller {
-        let secret = ui.askpass_input(askpass::Source::Ssh, &prompt).ok_or(())?;
-        caller.validate().map_err(|_| ())?;
-        let mut response = keyveil_credentials::memory::response_file().map_err(|_| ())?;
-        askpass::respond(secret, &mut response).map_err(|_| ())?;
-        askpass::Ui::response_sent(&mut ui);
-        return Ok(());
-    }
-    askpass::run(
-        mode.as_deref(),
-        &prompt,
-        &mut ui,
-        &mut keyveil_credentials::memory::response_file().map_err(|_| ())?,
-    )
-    .map_err(|_| ())
+    drop(response);
+    receipt.sent();
+    Ok(())
 }
 
 #[test]
 fn ssh_gets_eof_while_the_panel_is_still_alive() {
     use std::{
-        io::Read,
+        io::{Read, Write},
         process::{Command, Stdio},
     };
     const CHILD: &str = "KEYVEIL_TEST_PIPE_CHILD";

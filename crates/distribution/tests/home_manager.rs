@@ -274,6 +274,7 @@ let
   targets.genericLinux.enable = generic;
   services.keyveil = {
    inherit enable;
+   sshAskpass = ssh == true;
    plugins.ssh = pkgs.lib.optionalAttrs (ssh != null) { enable = ssh; };
   } // pkgs.lib.optionalAttrs replacement { package = custom; };
   home.sessionVariables = {
@@ -284,6 +285,8 @@ let
  in {
   plugins = builtins.map (p: { name = p.pname; priority = p.meta.priority or 5; })
    (builtins.filter (p: (p.pname or "") == "keyveil-plugin-ssh") c.home.packages);
+  alias = c.home.shellAliases.ssh or null;
+  add = c.home.shellAliases.ssh-add or null;
   target = c.services.keyveil.plugins.ssh.package.KEYVEIL_SSH_WRAPPER;
   original = c.services.keyveil.plugins.ssh.package.KEYVEIL_SSH_PROGRAM;
   package = toString c.services.keyveil.package;
@@ -335,6 +338,16 @@ in {
             )
         );
         assert_eq!(value[case]["original"], value["original"]);
+        assert!(value[case]["alias"].is_null());
+        if matches!(case, "enabled" | "generic" | "custom") {
+            assert_eq!(
+                value[case]["add"],
+                format!(
+                    "{}/bin/keyveil-ssh-add",
+                    value[case]["package"].as_str().unwrap()
+                )
+            );
+        }
         assert_eq!(value[case]["askpass"], "/existing/ssh-askpass");
         assert_eq!(value[case]["require"], "prefer");
         assert_eq!(value[case]["assertions"], true);
@@ -663,6 +676,8 @@ let
  pinentry = if c.programs.gpg.enable && c.services.gpg-agent.enable then
    pkgs.lib.getExe' c.services.gpg-agent.pinentry.package c.services.gpg-agent.pinentry.program else null;
  askpass = c.home.sessionVariables.SSH_ASKPASS or null;
+ ssh = c.home.shellAliases.ssh or null;
+ add = c.home.shellAliases.ssh-add or null;
  service = c.xdg.configFile."systemd/user/keyveild.service".source or null;
  wants = c.xdg.configFile."systemd/user/graphical-session.target.wants/keyveild.service".source or null;
  skill = c.xdg.dataFile."keyveil/skills/keyveil-sudo/SKILL.md".source or null;
@@ -692,7 +707,7 @@ in {
     for name in ["disabled", "disabledWithSkill"] {
         let disabled = &result[name];
         assert_eq!(disabled["packagePresent"], false);
-        for key in ["git", "pinentry", "askpass"] {
+        for key in ["git", "pinentry", "askpass", "ssh", "add"] {
             assert!(disabled[key].is_null());
         }
         assert!(disabled["service"].is_null() && disabled["skill"].is_null());
@@ -703,10 +718,9 @@ in {
         assert_eq!(case["packagePresent"], true);
         assert_eq!(case["git"], format!("{package}/bin/keyveil-gpg"));
         assert!(case["pinentry"].is_null());
-        assert_eq!(
-            case["askpass"],
-            format!("{package}/bin/keyveil-ssh-askpass")
-        );
+        assert!(case["askpass"].is_null());
+        assert_eq!(case["ssh"], format!("{package}/bin/keyveil-ssh"));
+        assert_eq!(case["add"], format!("{package}/bin/keyveil-ssh-add"));
         for key in ["service", "wants"] {
             assert_eq!(
                 case[key],
@@ -964,7 +978,7 @@ let
    enable = true;
    pinentry.package = pkgs.pinentry-qt;
   };
-  home.sessionVariables = pkgs.lib.optionalAttrs (!sshAskpass) {
+  home.sessionVariables = {
    SSH_ASKPASS = "/existing/ssh-askpass";
    SSH_ASKPASS_REQUIRE = "force";
   };
@@ -977,6 +991,8 @@ let
   pinentry = pkgs.lib.getExe' c.services.gpg-agent.pinentry.package c.services.gpg-agent.pinentry.program;
   ssh = c.home.sessionVariables.SSH_ASKPASS;
   require = c.home.sessionVariables.SSH_ASKPASS_REQUIRE;
+  alias = c.home.shellAliases.ssh or null;
+  add = c.home.shellAliases.ssh-add or null;
   service = c.xdg.configFile."systemd/user/keyveild.service".source;
  };
 in {
@@ -1016,22 +1032,14 @@ in {
             case["gitSigning"] == true
         );
         assert!(state["pinentry"].as_str().unwrap().contains("pinentry-qt"));
-        assert_eq!(
-            state["ssh"],
-            if case["sshAskpass"] == true {
-                format!("{package}/bin/keyveil-ssh-askpass")
-            } else {
-                "/existing/ssh-askpass".into()
-            }
-        );
-        assert_eq!(
-            state["require"],
-            if case["sshAskpass"] == true {
-                "prefer"
-            } else {
-                "force"
-            }
-        );
+        assert_eq!(state["ssh"], "/existing/ssh-askpass");
+        assert_eq!(state["require"], "force");
+        if case["sshAskpass"] == true {
+            assert_eq!(state["alias"], format!("{package}/bin/keyveil-ssh"));
+            assert_eq!(state["add"], format!("{package}/bin/keyveil-ssh-add"));
+        } else {
+            assert!(state["alias"].is_null() && state["add"].is_null());
+        }
         assert_eq!(
             state["service"],
             format!("{package}/lib/systemd/user/keyveild.service")

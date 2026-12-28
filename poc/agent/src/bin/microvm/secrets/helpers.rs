@@ -9,14 +9,17 @@ use std::{
 };
 
 pub(super) fn askpass() {
-    let sudo = Command::new(format!("{SW}/keyveil-sudo-askpass"))
-        .arg("Password:")
-        .output()
-        .unwrap();
-    assert!(!sudo.status.success() && sudo.stdout.is_empty());
-    check_clean(&sudo.stderr);
-    wait_idle();
-    for name in ["keyveil-ssh-askpass", "keyveil-git-askpass"] {
+    for name in ["keyveil-sudo-askpass", "keyveil-ssh-askpass"] {
+        let output = Command::new(format!("{SW}/{name}"))
+            .arg("Password:")
+            .output()
+            .unwrap();
+        assert!(!output.status.success() && output.stdout.is_empty());
+        check_clean(&output.stderr);
+        wait_idle();
+    }
+    {
+        let name = "keyveil-git-askpass";
         println!("KEYVEIL_INPUT helper={name}");
         for (action, text) in Action::sequence() {
             let mut child = Process(

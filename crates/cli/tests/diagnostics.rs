@@ -61,7 +61,11 @@ fn integrations_distinguishes_existing_handlers_without_starting_them() {
         .unwrap();
     assert!(out.status.success());
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["ssh.askpass"], "configured");
+    assert_eq!(report["ssh.askpass"], "unmanaged");
+    assert!(matches!(
+        report["ssh.broker"].as_str(),
+        Some("socket" | "unavailable")
+    ));
     assert_eq!(report["git.askpass"], "other");
     assert_eq!(report["git.signing"], "configured");
     assert_eq!(report["gpg.pinentry"], "unmanaged");

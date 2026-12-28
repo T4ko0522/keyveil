@@ -7,12 +7,16 @@
   compositorUnit,
   waylandSocket,
   openpgp,
+  ssh,
   sudo,
   sudoPackage,
 }:
 let
   home = "/var/lib/keyveil-gpg";
-  roles = lib.optional openpgp.enable "keyveil-gpg" ++ lib.optional sudo.enable "keyveil-sudo-input";
+  roles =
+    lib.optional openpgp.enable "keyveil-gpg"
+    ++ lib.optional sudo.enable "keyveil-sudo-input"
+    ++ lib.optional ssh.enable "keyveil-ssh";
   settings = pkgs.writeText "keyveil-gpg-agent.conf" ''
     pinentry-program ${lib.getExe' package "keyveil-pinentry"}
     no-allow-loopback-pinentry
@@ -56,7 +60,7 @@ let
           SocketUser = user;
           SocketMode = "0600";
           RemoveOnStop = true;
-          MaxConnections = 1;
+          MaxConnections = if mode == "ssh" then 16 else 1;
         };
       };
       systemd.services."${role}@" = {
@@ -71,7 +75,9 @@ let
           StandardOutput = "null";
           StandardError = "null";
           PrivateDevices = true;
-          RuntimeMaxSec = 130;
+          RuntimeMaxSec = if mode == "ssh" then "infinity" else 130;
+          RestrictAddressFamilies =
+            if mode == "ssh" then "AF_UNIX AF_INET AF_INET6 AF_NETLINK" else "AF_UNIX";
         };
       };
     };
@@ -141,6 +147,34 @@ lib.mkMerge [
       serviceConfig = owner "keyveil-gpg" // {
         ExecStart = "${pkgs.gnupg}/bin/gpg-agent --homedir ${home} --options ${settings} --supervised";
         RestrictAddressFamilies = "AF_UNIX AF_NETLINK";
+      };
+    };
+  })
+  (lib.mkIf ssh.enable (broker "keyveil-ssh" "ssh" [ "keyveil-ssh-agent.service" ]))
+  (lib.mkIf ssh.enable {
+    assertions = [
+      {
+        assertion =
+          builtins.all (id: builtins.match "[a-zA-Z0-9_][a-zA-Z0-9._-]*" id != null) ssh.keys
+          && builtins.all (dest: dest.identity == null || builtins.elem dest.identity ssh.keys) (
+            builtins.attrValues ssh.destinations
+          );
+        message = "services.keyveil.credentialBroker.ssh requires literal key names and registered identities.";
+      }
+    ];
+    environment.etc."keyveil/ssh.json".text = builtins.toJSON { inherit (ssh) keys destinations; };
+    users.users.keyveil-ssh.home = "/var/lib/keyveil-ssh";
+    systemd.tmpfiles.rules = [
+      "d /var/lib/keyveil-ssh 0700 keyveil-ssh keyveil-ssh -"
+      "d /var/lib/keyveil-ssh/keys 0700 keyveil-ssh keyveil-ssh -"
+    ];
+    systemd.services.keyveil-ssh-agent = {
+      after = [ "systemd-tmpfiles-setup.service" ];
+      serviceConfig = owner "keyveil-ssh" // {
+        ExecStartPre = "${pkgs.coreutils}/bin/rm -f /run/keyveil-ssh/agent.sock";
+        ExecStart = "${pkgs.openssh}/bin/ssh-agent -D -a /run/keyveil-ssh/agent.sock";
+        StandardOutput = "null";
+        StandardError = "null";
       };
     };
   })

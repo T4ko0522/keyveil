@@ -5,6 +5,8 @@ mod authority;
 mod gpg;
 #[path = "broker/render.rs"]
 mod render;
+#[path = "broker/ssh.rs"]
+mod ssh;
 #[path = "broker/sudo.rs"]
 mod sudo;
 use keyveil_credentials::{
@@ -83,6 +85,12 @@ impl Target {
         }
         let operation = wire::read::<Operation>(&mut caller)?;
         let (input, output) = streams::receive(&caller)?;
+        if let (Role::Ssh, Operation::Ssh(op)) = (self.role, &operation) {
+            return ssh::serve(self, caller, peer, op, input, output);
+        }
+        if self.role != Role::Gpg {
+            return Err(DENIED.into());
+        }
         let (_display, guard) = self.display()?;
         let deadline = Instant::now() + LIMIT;
         let active = || {
@@ -168,6 +176,7 @@ fn run() -> io::Result<()> {
     let role = |name: &str| match name {
         "gpg" => Ok(Role::Gpg),
         "sudo" => Ok(Role::Sudo),
+        "ssh" => Ok(Role::Ssh),
         _ => Err(DENIED),
     };
     match args.as_slice() {

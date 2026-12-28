@@ -1,7 +1,10 @@
 use super::*;
-use std::ffi::OsStr;
 
 const WRAPPER: &str = "/test/keyveil-ssh";
+
+fn probe(config: &Path, host: &str) -> bool {
+    eligible(Path::new("ssh"), &["-F".into(), config.into(), host.into()])
+}
 
 fn command(args: &[&str], interactive: bool) -> Command {
     let args: Vec<_> = args.iter().map(OsString::from).collect();
@@ -11,13 +14,10 @@ fn command(args: &[&str], interactive: bool) -> Command {
 }
 
 #[test]
-fn interactive_login_uses_keyveil_and_pins_its_openssh() {
-    let cmd = command(&["-F", "none", "-p", "22", "user@example.invalid"], true);
+fn interactive_login_delegates_to_broker_without_program_override() {
+    let cmd = command(&["-p", "22", "user@example.invalid"], true);
     assert_eq!(cmd.get_program(), WRAPPER);
-    assert!(
-        cmd.get_envs()
-            .any(|(k, v)| k == "KEYVEIL_SSH_PROGRAM" && v == Some(OsStr::new("ssh")))
-    );
+    assert_eq!(cmd.get_envs().count(), 0);
 }
 
 #[test]
@@ -79,19 +79,26 @@ Host fork
 ",
     )
     .unwrap();
-    let config = config.to_str().unwrap();
+    assert!(probe(&config, "plain"));
     for host in [
         "local", "disabled", "batch", "remote", "tunnel", "pipe", "fork",
     ] {
-        let cmd = command(&["-F", config, host], true);
+        assert!(!probe(&config, host), "{host}");
+        let cmd = command(&["-F", config.to_str().unwrap(), host], true);
         assert_eq!(cmd.get_program(), "ssh", "{host}");
         assert_eq!(cmd.get_envs().count(), 0);
     }
     let cmd = command(
-        &["-F", config, "-vvi/path with spaces", "-p22", "plain"],
+        &[
+            "-F",
+            config.to_str().unwrap(),
+            "-vvi/path with spaces",
+            "-p22",
+            "plain",
+        ],
         true,
     );
-    assert_eq!(cmd.get_program(), WRAPPER);
+    assert_eq!(cmd.get_program(), "ssh");
 }
 
 #[test]
@@ -111,14 +118,12 @@ fn match_exec_is_reserved_for_the_actual_connection() {
         "Match host dynamic exec \"true\"\n  Port 2222\nMatch host inverse !exec \"true\"\n  Port 2223\n",
     ).unwrap();
     for host in ["dynamic", "inverse"] {
+        assert!(!probe(&path, host));
         let cmd = command(&["-F", path.to_str().unwrap(), host], true);
         assert_eq!(cmd.get_program(), "ssh");
         assert_eq!(cmd.get_envs().count(), 0);
     }
-    assert_eq!(
-        command(&["-F", path.to_str().unwrap(), "plain"], true).get_program(),
-        WRAPPER
-    );
+    assert!(probe(&path, "plain"));
 }
 
 #[test]

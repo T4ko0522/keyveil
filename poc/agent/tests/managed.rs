@@ -107,3 +107,28 @@ fn managed_sudo_in_disposable_guest() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires KVM, NixOS and scoped debug binaries"]
+fn managed_ssh_in_disposable_guest() {
+    suite(
+        "ssh",
+        &[
+            "keyveil-ssh",
+            "keyveil-ssh-add",
+            "keyveil-ssh-askpass",
+            "keyveil-ssh-keygen",
+        ],
+        &[
+            "SSH_SEEDED",
+            "SSH_PRIVATE",
+            "SSH_CANCEL",
+            "SSH_LOGIN",
+            "SSH_PUBLIC",
+            "SSH_WITHDRAWN",
+            "SSH_AGENT",
+            "SSH_SIGN_CACHED",
+            "SSH_SIGN",
+        ],
+    );
+}

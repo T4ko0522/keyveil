@@ -10,6 +10,8 @@ mod samples;
 #[allow(dead_code)]
 #[path = "microvm/session.rs"]
 mod session;
+#[path = "managed/ssh.rs"]
+mod ssh;
 #[path = "managed/sudo.rs"]
 mod sudo;
 
@@ -35,6 +37,9 @@ fn main() -> ExitCode {
             assert!(result.success());
             println!("MANAGED_OK");
         }
+        ("1303", Some("seed-ssh")) => ssh::seed(),
+        ("1100", Some("ssh")) => ssh::test(),
+        ("1100", Some("ssh-payload")) => println!("SSH_AUTHENTICATED"),
         ("0", Some("pam")) => return sudo::pam(),
         ("0", Some("sudo-payload")) => sudo::payload(),
         ("1100", Some("sudo")) => sudo::test(),

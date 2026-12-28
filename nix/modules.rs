@@ -29,3 +29,9 @@ fn protected_gpg_separates_the_public_listener_from_the_private_agent() {
 fn sudo_display_has_no_capabilities_and_the_reader_check_is_private() {
     assert_eq!(env!("SUDO_INPUT"), "true");
 }
+
+#[cfg(nixos)]
+#[test]
+fn protected_ssh_keeps_agent_and_key_selection_in_the_service() {
+    assert_eq!(env!("SSH"), "true");
+}

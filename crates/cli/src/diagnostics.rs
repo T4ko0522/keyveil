@@ -63,15 +63,26 @@ fn integrations() -> Report {
     checks.insert("gpg.pinentry", credentials::pinentry());
     checks.insert("gpg.broker", credentials::broker("gpg"));
     checks.insert("sudo.broker", credentials::broker("sudo-input"));
-    for (key, var, program) in [
-        ("sudo.askpass", "SUDO_ASKPASS", "keyveil-sudo-askpass"),
-        ("ssh.askpass", "SSH_ASKPASS", "keyveil-ssh-askpass"),
-    ] {
-        checks.insert(key, handler(env::var_os(var).map(PathBuf::from), program));
-    }
-    if env::var("SSH_ASKPASS_REQUIRE").as_deref() == Ok("never") {
-        checks.insert("ssh.askpass", "disabled");
-    }
+    checks.insert("ssh.broker", credentials::broker("ssh"));
+    checks.insert(
+        "sudo.askpass",
+        handler(
+            env::var_os("SUDO_ASKPASS").map(PathBuf::from),
+            "keyveil-sudo-askpass",
+        ),
+    );
+    let ssh = handler(
+        env::var_os("SSH_ASKPASS").map(PathBuf::from),
+        "keyveil-ssh-askpass",
+    );
+    checks.insert(
+        "ssh.askpass",
+        match ssh {
+            _ if env::var("SSH_ASKPASS_REQUIRE").as_deref() == Ok("never") => "disabled",
+            "configured" => "unmanaged",
+            other => other,
+        },
+    );
     checks
 }
 fn fonts() -> &'static str {

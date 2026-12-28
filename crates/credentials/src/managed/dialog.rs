@@ -14,6 +14,9 @@ use zeroize::Zeroizing;
 
 #[derive(Serialize, Deserialize)]
 pub enum Dialog {
+    Password(String),
+    Confirmation(String),
+    Notice(String),
     Input(Prompt),
     Confirm(Prompt),
     Message(Prompt),
@@ -37,7 +40,30 @@ impl Receipt {
 
 pub fn request(role: Role, dialog: Dialog) -> io::Result<(Answer, Receipt)> {
     role.require_owner()?;
-    let mut stream = UnixStream::connect(role.socket())?;
+    request_on(UnixStream::connect(role.socket())?, dialog)
+}
+
+pub const OWNER: &str = "KEYVEIL_OPERATION_OWNER";
+/// The numeric ID routes connections. It does not confer authorization.
+pub fn channel(role: Role, kind: u8) -> io::Result<UnixStream> {
+    role.require_owner()?;
+    let id = std::env::var(OWNER)
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|id| *id > 1)
+        .ok_or(DENIED)?;
+    let mut socket = UnixStream::connect(role.private_channel(id))?;
+    let peer = socket_peercred(&socket)?;
+    if peer.uid != geteuid() || peer.pid.as_raw_nonzero().get() as u32 != id {
+        return Err(DENIED.into());
+    }
+    socket.set_write_timeout(Some(Duration::from_secs(2)))?;
+    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+    socket.write_all(&[kind])?;
+    Ok(socket)
+}
+
+pub fn request_on(mut stream: UnixStream, dialog: Dialog) -> io::Result<(Answer, Receipt)> {
     if socket_peercred(&stream)?.uid != geteuid() {
         return Err(DENIED.into());
     }

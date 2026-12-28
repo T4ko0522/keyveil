@@ -62,10 +62,6 @@ fn unrelated_parent_cannot_request_secret_input() {
         env!("CARGO_BIN_EXE_keyveil-ssh-askpass"),
         env!("CARGO_BIN_EXE_keyveil-pinentry"),
     ] {
-        // A root caller already has authority to request sudo credentials.
-        if program.ends_with("sudo-askpass") && rustix::process::geteuid().is_root() {
-            continue;
-        }
         let runtime = tempfile::tempdir().unwrap();
         let socket = daemon(&runtime);
         let mut command = Command::new(program);

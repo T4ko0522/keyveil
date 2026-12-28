@@ -1,4 +1,6 @@
 //! Authenticate standard credential adapters before showing a secret input.
+mod pipe;
+use pipe::{has_pipe, same_file};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     process::{PidfdFlags, getppid, pidfd_open},
@@ -6,10 +8,7 @@ use rustix::{
 use std::{
     fs::{self, File, Metadata},
     io,
-    os::{
-        fd::OwnedFd,
-        unix::fs::{FileTypeExt, MetadataExt},
-    },
+    os::{fd::OwnedFd, unix::fs::FileTypeExt},
     path::{Path, PathBuf},
 };
 
@@ -17,17 +16,12 @@ use std::{
 #[allow(dead_code)] // This module is shared by distinct adapter executables.
 pub enum Source {
     Git,
-    Sudo,
     Ssh,
     Pinentry,
 }
 
 fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
-}
-
-fn same_file(a: &Metadata, b: &Metadata) -> bool {
-    a.dev() == b.dev() && a.ino() == b.ino()
 }
 
 impl Source {
@@ -66,7 +60,6 @@ impl Source {
                 git.extend(helpers);
                 git
             }
-            Self::Sudo => vec![keyveil_core::host::Program::Sudo.path().to_path_buf()],
             Self::Ssh => vec![
                 PathBuf::from(option_env!("KEYVEIL_SSH_PROGRAM").unwrap_or("/usr/bin/ssh")),
                 PathBuf::from(
@@ -88,7 +81,7 @@ impl Source {
 pub struct Caller {
     parent: PathBuf,
     process: OwnedFd,
-    executable: Option<File>,
+    executable: File,
     response: Metadata,
     request: Option<Metadata>,
 }
@@ -103,22 +96,16 @@ impl Caller {
             return Err(denied());
         }
         let parent = PathBuf::from(format!("/proc/{}", pid.as_raw_nonzero().get()));
-        // A privileged sudo parent is authoritative even when procfs denies
-        // access to its executable and descriptor table after setuid.
-        let privileged = matches!(source, Source::Sudo) && root_parent(&parent)?;
-        let executable = if privileged {
-            None
-        } else {
+        let executable = {
             let actual = fs::metadata(parent.join("exe"))?;
-            let trusted = source
+            source
                 .programs()
                 .iter()
                 .find_map(|path| {
                     let file = keyveil_core::executable::pin(path).ok()?;
                     same_file(&actual, &file.metadata().ok()?).then_some(file)
                 })
-                .ok_or_else(denied)?;
-            Some(trusted)
+                .ok_or_else(denied)?
         };
         let response = fs::metadata("/proc/self/fd/1")?;
         let request = matches!(source, Source::Pinentry)
@@ -166,7 +153,8 @@ impl Caller {
         if !same_file(&self.response, response) {
             return Err(denied());
         }
-        if let Some(expected) = &self.executable {
+        {
+            let expected = &self.executable;
             if !same_file(
                 &expected.metadata()?,
                 &fs::metadata(self.parent.join("exe"))?,
@@ -180,63 +168,7 @@ impl Caller {
             {
                 return Err(denied());
             }
-        } else if !root_parent(&self.parent)? {
-            return Err(denied());
         }
         Ok(())
-    }
-}
-
-fn root_parent(parent: &Path) -> io::Result<bool> {
-    // Namespace-local UID 0 does not establish host administrator authority.
-    if !initial_uid_mapping(&fs::read_to_string("/proc/self/uid_map")?) {
-        return Ok(false);
-    }
-    Ok(fs::read_to_string(parent.join("status"))?
-        .lines()
-        .find_map(|line| line.strip_prefix("Uid:"))
-        .and_then(|uids| uids.split_ascii_whitespace().nth(1))
-        == Some("0"))
-}
-
-fn initial_uid_mapping(mapping: &str) -> bool {
-    mapping
-        .split_ascii_whitespace()
-        .eq(["0", "0", "4294967295"])
-}
-
-fn has_pipe(parent: &Path, expected: &Metadata, access: i32) -> io::Result<bool> {
-    for fd in fs::read_dir(parent.join("fd"))? {
-        let fd = fd?;
-        let Ok(metadata) = fs::metadata(fd.path()) else {
-            continue;
-        };
-        if !same_file(expected, &metadata) {
-            continue;
-        }
-        let Ok(info) = fs::read_to_string(parent.join("fdinfo").join(fd.file_name())) else {
-            continue;
-        };
-        let flags = info
-            .lines()
-            .find_map(|line| line.strip_prefix("flags:"))
-            .and_then(|flags| i32::from_str_radix(flags.trim(), 8).ok());
-        if flags.is_some_and(|flags| flags & libc::O_ACCMODE == access) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn privileged_issuer_requires_the_initial_uid_mapping() {
-        assert!(super::initial_uid_mapping(
-            "         0          0 4294967295\n"
-        ));
-        for mapping in ["", "0 1000 1\n", "0 0 1\n", "0 1000 1\n1 100000 65535\n"] {
-            assert!(!super::initial_uid_mapping(mapping));
-        }
     }
 }

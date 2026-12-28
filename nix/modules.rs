@@ -23,3 +23,9 @@ fn nixos_leaves_startup_to_the_user() {
 fn protected_gpg_separates_the_public_listener_from_the_private_agent() {
     assert_eq!(env!("GPG"), "true");
 }
+
+#[cfg(nixos)]
+#[test]
+fn sudo_display_has_no_capabilities_and_the_reader_check_is_private() {
+    assert_eq!(env!("SUDO_INPUT"), "true");
+}

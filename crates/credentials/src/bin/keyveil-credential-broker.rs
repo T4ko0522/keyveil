@@ -5,6 +5,8 @@ mod authority;
 mod gpg;
 #[path = "broker/render.rs"]
 mod render;
+#[path = "broker/sudo.rs"]
+mod sudo;
 use keyveil_credentials::{
     managed::{DENIED, Event, LIMIT, Operation, Role, wire},
     memory,
@@ -76,6 +78,9 @@ impl Target {
         let peer = authority::Process::new(origin.pid.as_raw_nonzero().get() as u32)?;
         caller.set_read_timeout(Some(Duration::from_secs(2)))?;
         caller.set_write_timeout(Some(Duration::from_secs(2)))?;
+        if self.role == Role::Sudo {
+            return sudo::serve(self, caller, peer);
+        }
         let operation = wire::read::<Operation>(&mut caller)?;
         let (input, output) = streams::receive(&caller)?;
         let (_display, guard) = self.display()?;
@@ -101,9 +106,10 @@ impl Target {
         listener.set_nonblocking(true)?;
         let (mut source, mut child) = match (self.role, operation) {
             (Role::Gpg, Operation::Gpg(op)) => gpg::Agent::start(op, input, output, active)?,
+            _ => return Err(DENIED.into()),
         };
         let operation = authority::Process::new(child.0.id())?;
-        let mut renderer = None::<render::Renderer>;
+        let mut renderer = None::<(render::Renderer, UnixStream)>;
         let mut pending = None::<(UnixStream, Instant)>;
         let mut replies = caller.try_clone()?;
         loop {
@@ -122,8 +128,12 @@ impl Target {
                     as u8;
                 return wire::send(&mut replies, &Event::Exit(code));
             }
-            if let Some(ui) = renderer.as_mut()
-                && !ui.tick(|adapter| active() && operation.live() && source.authorized(adapter))?
+            if let Some((ui, adapter)) = renderer.as_mut()
+                && (!authority::connected(adapter)
+                    || !source.authorized(adapter)
+                    || ui
+                        .tick(|| active() && operation.live() && source.authorized(adapter))?
+                        .is_some())
             {
                 renderer.take();
             }
@@ -137,7 +147,7 @@ impl Target {
                 }
                 if let Some((socket, received)) = pending.take() {
                     if source.authorized(&socket) {
-                        renderer = Some(render::Renderer::start(self, socket)?);
+                        renderer = Some((render::Renderer::start(self, &socket)?, socket));
                     } else if received.elapsed() < Duration::from_secs(1)
                         && authority::connected(&socket)
                     {
@@ -155,10 +165,15 @@ impl Target {
 fn run() -> io::Result<()> {
     memory::protect()?;
     let args: Vec<_> = env::args().skip(1).collect();
+    let role = |name: &str| match name {
+        "gpg" => Ok(Role::Gpg),
+        "sudo" => Ok(Role::Sudo),
+        _ => Err(DENIED),
+    };
     match args.as_slice() {
-        [mode, name] if mode == "render" && name == Role::Gpg.name() => render::run(Role::Gpg),
-        [mode, uid, unit, path] if mode == "gpg" => Target {
-            role: Role::Gpg,
+        [mode, name] if mode == "render" => render::run(role(name)?),
+        [mode, uid, unit, path] => Target {
+            role: role(mode)?,
             uid: uid.parse().map_err(|_| DENIED)?,
             unit: unit.clone(),
             path: path.clone(),

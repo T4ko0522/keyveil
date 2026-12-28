@@ -2,7 +2,9 @@
 
 [認可移行の第 3 段階](../adr/0004-broker-trust-boundary.md)まで完了。[AI Sudo の表示と起動許可](security.md#起動照合)を専用 UID に移し、[隔離 VM](../poc/p05-sudo-lifecycle/implementation.md#専用-uid-の表示と起動許可)で CLI ・ MCP の認証キャッシュ、保留・取消、表示先の不一致、ロックによる失効、[nh の構成切り替え](../poc/p05-sudo-lifecycle/implementation.md#nh-による構成の切り替え)を確認した。
 
-Pinentry を専用 UID の管理下へ移した。[P19 の統合試験](../poc/p19-managed-agent/implementation.md#本体との統合)で署名・復号、キャッシュ、Git 署名、模擬タッチ待機、取消・切断・ロックによる失効を確認した。次は sudo と SSH の AskPass を移す。
+Pinentry を専用 UID の管理下へ移した。[P19 の統合試験](../poc/p19-managed-agent/implementation.md#本体との統合)で署名・復号、キャッシュ、Git 署名、模擬タッチ待機、取消・切断・ロックによる失効を確認した。
+
+第 4 段階を実装中。[通常の sudo](../phase-6-desktop/desktop.md#sudo-の応答先)は隔離 VM で正規入力、キャッシュと失効、取消、ロックによる拒否を確認した。次は SSH の接続・鍵登録・署名を管理下に移す。
 
 [昇格と認証連携の照合 #101](https://github.com/T4ko0522/keyveil/issues/101) では実行対象の制限、Keyring の内部 UI の分離、[systemd のユーザー要求停止](../phase-6-desktop/desktop.md#systemd-password-agent)を確認した。削除済みのユーザー用設定を参照していたモジュール試験を修正し、システム要求への応答が明示的な設定に限られることを再確認した。実機での昇格と秘密入力は未検証。
 

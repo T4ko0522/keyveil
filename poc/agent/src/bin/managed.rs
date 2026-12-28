@@ -10,6 +10,8 @@ mod samples;
 #[allow(dead_code)]
 #[path = "microvm/session.rs"]
 mod session;
+#[path = "managed/sudo.rs"]
+mod sudo;
 
 #[path = "microvm/status.rs"]
 mod snapshot;
@@ -27,12 +29,15 @@ fn main() -> ExitCode {
             let session = session::Session::start("[touch]\nopenpgp_detector=true\n");
             let result = session
                 .command(&env::current_exe().unwrap())
-                .arg("openpgp")
+                .arg(env::args().nth(2).unwrap())
                 .status()
                 .unwrap();
             assert!(result.success());
             println!("MANAGED_OK");
         }
+        ("0", Some("pam")) => return sudo::pam(),
+        ("0", Some("sudo-payload")) => sudo::payload(),
+        ("1100", Some("sudo")) => sudo::test(),
         ("1100", Some("openpgp")) => openpgp::test(),
         ("1302", Some("seed")) => origin::seed(),
         ("1302", Some("origin")) => origin::test(),

@@ -22,13 +22,31 @@ pub const LIMIT: Duration = Duration::from_secs(120);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Gpg,
+    Sudo,
 }
 
 impl Role {
     pub fn name(self) -> &'static str {
         match self {
             Self::Gpg => "keyveil-gpg",
+            Self::Sudo => "keyveil-sudo-input",
         }
+    }
+
+    pub fn connect(self) -> io::Result<UnixStream> {
+        let uid = geteuid().as_raw();
+        if uid == 0 {
+            return Err(DENIED.into());
+        }
+        let path = format!("/run/{}-{uid}.sock", self.name());
+        let server = UnixStream::connect(path)?;
+        let peer = socket_peercred(&server)?;
+        if !peer.uid.is_root() || peer.pid.as_raw_nonzero().get() != 1 {
+            return Err(DENIED.into());
+        }
+        server.set_read_timeout(Some(LIMIT + Duration::from_secs(5)))?;
+        server.set_write_timeout(Some(Duration::from_secs(2)))?;
+        Ok(server)
     }
 
     pub fn directory(self) -> PathBuf {
@@ -78,18 +96,7 @@ impl Operation {
         output: &impl AsFd,
         mut status: impl FnMut(&str) -> io::Result<()>,
     ) -> io::Result<u8> {
-        let uid = geteuid().as_raw();
-        if uid == 0 {
-            return Err(DENIED.into());
-        }
-        let path = format!("/run/{}-{uid}.sock", self.role().name());
-        let mut server = UnixStream::connect(path)?;
-        let peer = socket_peercred(&server)?;
-        if !peer.uid.is_root() || peer.pid.as_raw_nonzero().get() != 1 {
-            return Err(DENIED.into());
-        }
-        server.set_read_timeout(Some(LIMIT + Duration::from_secs(5)))?;
-        server.set_write_timeout(Some(Duration::from_secs(2)))?;
+        let mut server = self.role().connect()?;
         wire::send(&mut server, self)?;
         keyveil_daemon::streams::send_pair(&server, input.as_fd(), output.as_fd())?;
         loop {

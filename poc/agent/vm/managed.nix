@@ -1,11 +1,14 @@
 {
   project ? builtins.getFlake ("git+file://" + toString ../../..),
   probeDir,
+  suite ? "openpgp",
 }:
 let
   inherit (project.inputs) nixpkgs;
   system = "x86_64-linux";
   shell = project.devShells.${system}.default;
+  gpg = suite == "openpgp";
+  sudo = suite == "sudo";
   machine = nixpkgs.lib.nixosSystem {
     inherit system;
     modules = [
@@ -25,9 +28,15 @@ let
           names = [
             "keyveil"
             "keyveild"
+            "keyveil-credential-broker"
+          ]
+          ++ lib.optionals gpg [
             "keyveil-gpg"
             "keyveil-pinentry"
-            "keyveil-credential-broker"
+          ]
+          ++ lib.optionals sudo [
+            "keyveil-sudo-askpass"
+            "keyveil-sudo-source"
           ];
           sources = map (n: "/run/keyveil-tests/${n}") ([ "microvm" ] ++ names);
           package = pkgs.linkFarm "keyveil-guest-programs" (
@@ -62,10 +71,12 @@ let
             isNormalUser = true;
             uid = 1100;
           };
-          users.users.keyveil-gpg.uid = 1302;
+          users.users.keyveil-gpg = lib.mkIf gpg { uid = 1302; };
           environment.systemPackages = [
             pkgs.grim
             pkgs.libxkbcommon
+          ]
+          ++ lib.optionals gpg [
             pkgs.gnupg
             pkgs.gitMinimal
           ];
@@ -76,34 +87,74 @@ let
               user = "fixture";
               compositorUnit = "keyveil-compositor.service";
               waylandSocket = "/run/keyveil-compositor/selected";
-              openpgp.enable = true;
+              openpgp.enable = gpg;
+              sudo.enable = sudo;
             };
+          };
+          security.sudo-rs.enable = lib.mkIf sudo false;
+          security.sudo = lib.mkIf sudo {
+            enable = true;
+            extraConfig = ''
+              Defaults passwd_tries=1
+              Defaults timestamp_type=ppid
+            '';
+            extraRules = [
+              {
+                users = [ "fixture" ];
+                runAs = "root";
+                commands = [ "${probe} sudo-payload" ];
+              }
+            ];
+          };
+          security.pam.services.sudo.rules.auth.keyveil-probe = lib.mkIf sudo {
+            order = 1;
+            control = "[success=done default=die]";
+            modulePath = "${pkgs.pam}/lib/security/pam_exec.so";
+            args = [
+              "quiet"
+              "expose_authtok"
+              "seteuid"
+              probe
+              "pam"
+            ];
           };
           systemd.tmpfiles.rules = [
             "d ${root} 0755 root root -"
-            "d /run/keyveil-sample 0755 keyveil-gpg keyveil-gpg -"
-          ];
-          systemd.services."keyveil-gpg@".environment = display;
-          systemd.services.keyveil-gpg-agent.environment = display;
-          systemd.services.keyveil-managed-seed = {
-            after = [ "keyveil-gpg-agent.socket" ];
-            requires = [ "keyveil-gpg-agent.socket" ];
+          ]
+          ++ lib.optional gpg "d /run/keyveil-sample 0755 keyveil-gpg keyveil-gpg -";
+          systemd.services."keyveil-sudo-input@" = lib.mkIf sudo { environment = display; };
+          systemd.services."keyveil-gpg@" = lib.mkIf gpg { environment = display; };
+          systemd.services.keyveil-gpg-agent = lib.mkIf gpg { environment = display; };
+          systemd.services.keyveil-managed-install.serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${pkgs.coreutils}/bin/install -m0555 -t ${root} ${lib.concatStringsSep " " sources}";
+          };
+          systemd.services.keyveil-managed-seed = lib.mkIf gpg {
+            after = [
+              "keyveil-gpg-agent.socket"
+              "keyveil-managed-install.service"
+            ];
+            requires = [
+              "keyveil-gpg-agent.socket"
+              "keyveil-managed-install.service"
+            ];
             serviceConfig = logs // {
               Type = "oneshot";
               User = "keyveil-gpg";
               RuntimeDirectory = "keyveil-origin-test";
               RuntimeDirectoryMode = "0700";
               UMask = "0077";
-              ExecStartPre = "+${pkgs.coreutils}/bin/install -m0555 -t ${root} ${lib.concatStringsSep " " sources}";
               ExecStart = "${probe} seed";
               TimeoutStartSec = 70;
             };
           };
           systemd.services.keyveil-managed-test = {
             wantedBy = [ "multi-user.target" ];
-            wants = [ "keyveil-managed-seed.service" ];
+            wants = [ "keyveil-managed-install.service" ] ++ lib.optional gpg "keyveil-managed-seed.service";
             requires = [ "keyveil-compositor.service" ];
             after = [
+              "keyveil-managed-install.service"
               "keyveil-managed-seed.service"
               "keyveil-compositor.service"
               "systemd-user-sessions.service"
@@ -117,7 +168,7 @@ let
             serviceConfig = logs // {
               User = "fixture";
               PAMName = "login";
-              ExecStart = "${probe} managed";
+              ExecStart = "${probe} managed ${suite}";
               ExecStopPost = "+${pkgs.systemd}/bin/systemctl --no-block poweroff";
               RuntimeMaxSec = 120;
             };

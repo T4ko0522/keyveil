@@ -33,6 +33,7 @@ let
             compositorUnit = "keyveil-compositor.service";
             waylandSocket = "/run/keyveil-compositor/selected";
             openpgp.enable = true;
+            sudo.enable = true;
           };
         }
       ];
@@ -73,6 +74,10 @@ in
     PACKAGE = builtins.elem packages.default os.environment.systemPackages;
     SYSTEM_SERVICE = os.systemd.services ? keyveild;
     USER_SERVICE = os.systemd.user.services ? keyveild;
+    SUDO_INPUT =
+      os.systemd.services."keyveil-sudo-input@".serviceConfig.CapabilityBoundingSet == ""
+      && os.systemd.sockets.keyveil-sudo-source.socketConfig.SocketUser == "keyveil-sudo-input"
+      && os.systemd.sockets.keyveil-sudo-source.socketConfig.SocketMode == "0600";
     GPG =
       os.systemd.services."keyveil-gpg@".serviceConfig.User == "keyveil-gpg"
       && os.systemd.sockets.keyveil-gpg.socketConfig.SocketUser == "fixture"

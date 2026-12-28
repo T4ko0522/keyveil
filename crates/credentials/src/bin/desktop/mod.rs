@@ -14,7 +14,7 @@ pub fn run(source: askpass::Source) -> ExitCode {
     }
     let issuer = match source {
         askpass::Source::Git => super::caller::Source::Git,
-        askpass::Source::Sudo => super::caller::Source::Sudo,
+        askpass::Source::Sudo => return ExitCode::FAILURE,
         askpass::Source::Ssh => super::caller::Source::Ssh,
     };
     let Ok(caller) = super::caller::Caller::capture(issuer) else {

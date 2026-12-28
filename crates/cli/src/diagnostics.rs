@@ -62,6 +62,7 @@ fn integrations() -> Report {
     checks.insert("git.askpass", git.askpass);
     checks.insert("gpg.pinentry", credentials::pinentry());
     checks.insert("gpg.broker", credentials::broker("gpg"));
+    checks.insert("sudo.broker", credentials::broker("sudo-input"));
     for (key, var, program) in [
         ("sudo.askpass", "SUDO_ASKPASS", "keyveil-sudo-askpass"),
         ("ssh.askpass", "SSH_ASKPASS", "keyveil-ssh-askpass"),

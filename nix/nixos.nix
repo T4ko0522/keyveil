@@ -30,6 +30,7 @@ in
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil system-wide package availability";
     credentialBroker = display // {
+      sudo.enable = lib.mkEnableOption "Keyveil protected sudo AskPass";
       openpgp.enable = lib.mkEnableOption "Keyveil managed GPG agent and Pinentry";
     };
     sudoBroker = display // {
@@ -84,11 +85,18 @@ in
           };
         };
       }
-      (lib.mkIf credentials.openpgp.enable (
+      (lib.mkIf (credentials.openpgp.enable || credentials.sudo.enable) (
         import ./credential-broker.nix {
           inherit lib pkgs;
           package = cfg.package;
-          inherit (credentials) user compositorUnit waylandSocket;
+          inherit (credentials)
+            user
+            compositorUnit
+            waylandSocket
+            openpgp
+            sudo
+            ;
+          sudoPackage = config.security.sudo.package;
           uid = config.users.users.${credentials.user}.uid or null;
         }
       ))

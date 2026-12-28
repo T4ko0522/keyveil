@@ -1,4 +1,4 @@
-//! Transfer one ordered descriptor pair, separately from the request metadata.
+//! Transfer an exact descriptor count, separately from the request metadata.
 use rustix::net::{
     self, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags,
@@ -21,6 +21,10 @@ pub fn send(socket: &UnixStream) -> io::Result<()> {
     let stdout = io::stdout();
     let stderr = io::stderr();
     send_pair(socket, stdout.as_fd(), stderr.as_fd())
+}
+
+pub fn send_one(socket: &UnixStream, fd: BorrowedFd<'_>) -> io::Result<()> {
+    send_fds(socket, &[fd], &[1])
 }
 
 pub fn send_pair(
@@ -56,6 +60,16 @@ pub fn receive(socket: &UnixStream) -> io::Result<(Stdio, Stdio)> {
     Ok((out.into(), err.into()))
 }
 pub fn receive_fds(socket: &UnixStream) -> io::Result<(OwnedFd, OwnedFd)> {
+    let [out, err] = receive_exact(socket)?;
+    Ok((out, err))
+}
+
+pub fn receive_one(socket: &UnixStream) -> io::Result<OwnedFd> {
+    let [fd] = receive_exact(socket)?;
+    Ok(fd)
+}
+
+fn receive_exact<const N: usize>(socket: &UnixStream) -> io::Result<[OwnedFd; N]> {
     let mut data = [0; 2];
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(3))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
@@ -76,22 +90,31 @@ pub fn receive_fds(socket: &UnixStream) -> io::Result<(OwnedFd, OwnedFd)> {
     if message.bytes != 1
         || data[0] != 1
         || unexpected
-        || fds.len() != 2
         || message
             .flags
             .intersects(ReturnFlags::CTRUNC | ReturnFlags::TRUNC)
     {
         return Err(invalid());
     }
-    let err = fds.pop().ok_or_else(invalid)?;
-    let out = fds.pop().ok_or_else(invalid)?;
-    Ok((out, err))
+    fds.try_into().map_err(|_| invalid())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+    #[test]
+    fn single_response_pipe_cannot_be_exchanged_for_an_output_pair() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let (reader, writer) = io::pipe().unwrap();
+        send_one(&a, writer.as_fd()).unwrap();
+        assert!(receive_fds(&b).is_err());
+        send_pair(&a, reader.as_fd(), writer.as_fd()).unwrap();
+        assert!(receive_one(&b).is_err());
+        send_one(&a, writer.as_fd()).unwrap();
+        assert!(receive_one(&b).is_ok());
+    }
+
     #[test]
     fn transferred_outputs_are_ordered_writable_and_close_on_exec() {
         let (sender, receiver) = UnixStream::pair().unwrap();

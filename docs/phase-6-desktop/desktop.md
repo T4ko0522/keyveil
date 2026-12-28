@@ -25,7 +25,7 @@
 | `pinentry` | GnuPG クライアントを有効化する。署名・復号はシステム側の `credentialBroker.openpgp.enable` と `keyveil-gpg` が必要。ユーザーの gpg-agent は変更しない |
 | `sshAskpass` | SSH の AskPass を指定し、利用を優先する |
 | `gitAskpass` | Git HTTPS 用に `GIT_ASKPASS` を設定する |
-| `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。AI Sudo は対象外 |
+| `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。システム側の `credentialBroker.sudo.enable` が必要。AI Sudo は対象外 |
 | `sudoAlias` | `sudoAskpass` と併用すると、ローカルの Wayland 対話シェルで `sudo` を `sudo -A` にする |
 | `polkitAgent` | グラフィカルセッションで `keyveil-polkit-agent` を起動する。既存のエージェントと登録が競合すると起動に失敗する |
 | `systemdPasswordAgentSystemWide` | `keyveil-systemd-agent --system` を起動し、管理者が許可したユーザーからシステム全体の要求に応答する |
@@ -95,7 +95,15 @@ cargo install --locked --path crates/credentials --bins
 
 `keyveild` はバス名とインターフェース名 `org.keyveil.Status1`、オブジェクト `/org/keyveil/Status1` の読み取り専用プロパティ `Snapshot` に [CLI と同じ JSON](../phase-3-daemon/daemon.md#状態購読と設定) を返す。`PropertiesChanged` を購読し、初回とサービスの所有者が変わったときに現在値を読み直す。要求の操作はできない。
 
-## AskPass の隔離検証
+## sudo の応答先
+
+一般の `sudo -A` では AskPass が sudo から継承した書き込み FD をサービスに渡す。専用 UID の画面が元のパイプへ直接答える。ユーザー側の AskPass が受け取るのは終了状態だけ。sudoers と PAM の設定は管理者が維持する。
+
+プロセスとパイプを照合する短命な `keyveil-sudo-source@` だけが、特権プロセスの procfs を調べるために `CAP_SYS_PTRACE` と `CAP_DAC_READ_SEARCH` を持つ。このサービスは表示も入力も扱わない。表示前と返却直前に、設定した sudo の実行ファイル、親子関係、ホストの実効 UID 0、root 所有で非公開の匿名パイプとその読み手を照合する。照合できなければ拒否する。
+
+[隔離 VM](../../poc/agent/src/bin/managed/sudo.rs)で標準の sudo と試験用 PAM を使用した。直接の要求、Esc、ロックでは対象は起動しなかった。入力後とキャッシュ利用時に各 1 回実行し、`sudo -k` 後の `sudo -n` は拒否した。
+
+## 移行前の AskPass の隔離検証
 
 [P10 の隔離手順](../poc/p10-secret-input/implementation.md) で対象を `keyveil-git-askpass` と `keyveil-sudo-askpass` に替え、各バイナリを直接起動した。
 

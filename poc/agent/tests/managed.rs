@@ -54,26 +54,9 @@ fn managed_gpg_origin_in_disposable_guest() {
 #[test]
 #[ignore = "requires KVM, NixOS and the scoped debug binaries"]
 fn managed_pinentry_in_disposable_guest() {
-    let inputs = microvm::stage(
-        env!("CARGO_BIN_EXE_managed"),
-        &[
-            "keyveil",
-            "keyveild",
-            "keyveil-gpg",
-            "keyveil-pinentry",
-            "keyveil-credential-broker",
-        ],
-    );
-    let serial = microvm::run(
-        "./poc/agent/vm/managed.nix",
-        &[
-            "--argstr".as_ref(),
-            "probeDir".as_ref(),
-            inputs.path().as_os_str(),
-        ],
-    );
-    verify(
-        &serial,
+    suite(
+        "openpgp",
+        &["keyveil-gpg", "keyveil-pinentry"],
         &[
             "GPG_SEEDED",
             "AGENT_PRIVATE",
@@ -85,7 +68,42 @@ fn managed_pinentry_in_disposable_guest() {
             "GPG_GIT",
             "GPG_TOUCH",
             "GPG_DECRYPT",
-            "MANAGED_OK",
+        ],
+    );
+}
+
+fn suite(name: &str, programs: &[&str], markers: &[&str]) {
+    let mut names = vec!["keyveil", "keyveild", "keyveil-credential-broker"];
+    names.extend_from_slice(programs);
+    let inputs = microvm::stage(env!("CARGO_BIN_EXE_managed"), &names);
+    let serial = microvm::run(
+        "./poc/agent/vm/managed.nix",
+        &[
+            "--argstr".as_ref(),
+            "probeDir".as_ref(),
+            inputs.path().as_os_str(),
+            "--argstr".as_ref(),
+            "suite".as_ref(),
+            name.as_ref(),
+        ],
+    );
+    verify(&serial, markers);
+    verify(&serial, &["MANAGED_OK"]);
+}
+
+#[test]
+#[ignore = "requires KVM, NixOS and scoped debug binaries"]
+fn managed_sudo_in_disposable_guest() {
+    suite(
+        "sudo",
+        &["keyveil-sudo-askpass", "keyveil-sudo-source"],
+        &[
+            "SUDO_SOURCE_PRIVATE",
+            "SUDO_CANCEL",
+            "SUDO_LOCK",
+            "SUDO_PAM",
+            "SUDO_CACHE",
+            "SUDO_REVOKED",
         ],
     );
 }

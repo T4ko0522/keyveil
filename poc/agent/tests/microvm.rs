@@ -68,6 +68,41 @@ fn complete(serial: &str) -> bool {
 }
 
 #[test]
+#[ignore = "boots two NixOS generations in one disposable guest using KVM"]
+fn nh_switch_in_disposable_guest() {
+    let inputs = microvm::stage(env!("CARGO_BIN_EXE_microvm"), &[]);
+    let serial = microvm::run(
+        "./poc/agent/vm/nh.nix",
+        &[
+            "--argstr".as_ref(),
+            "probeDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    let failed = serial.lines().find_map(|line| {
+        line.split_once("panicked at agent/src/bin/microvm/nh.rs:")?
+            .1
+            .split(':')
+            .next()?
+            .parse::<u32>()
+            .ok()
+    });
+    for marker in [
+        "NH_READY",
+        "NH_REJECTED",
+        "NH_SWITCHED",
+        "NH_PROFILE_VERIFIED",
+        "NH_HISTORY_VERIFIED",
+    ] {
+        assert!(
+            microvm::has_marker(&serial, marker),
+            "missing {marker}, guest line {failed:?}"
+        );
+        println!("{marker}");
+    }
+}
+
+#[test]
 #[ignore = "requires KVM and the Rune presentation example in target/debug/examples"]
 fn dedicated_display_in_disposable_guest() {
     let inputs = microvm::stage(env!("CARGO_BIN_EXE_microvm"), &["examples/presentation"]);

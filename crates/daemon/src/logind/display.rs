@@ -4,7 +4,7 @@ use futures_lite::{StreamExt, future::poll_once};
 use keyveil_core::host::bus_with_timeout;
 use std::{
     io,
-    os::unix::net::UnixStream,
+    os::{fd::OwnedFd, unix::net::UnixStream},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -28,6 +28,7 @@ pub struct DisplaySession {
     live: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     display: UnixStream,
+    compositor: OwnedFd,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -50,6 +51,8 @@ impl DisplaySession {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let pid = peer.pid.as_raw_nonzero().get() as u32;
+        let compositor =
+            rustix::process::pidfd_open(peer.pid, rustix::process::PidfdFlags::empty())?;
         let display = display.try_clone()?;
         let monitor = bus_with_timeout(Monitor::connect(address, uid, pid, unit), BUDGET)
             .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
@@ -81,6 +84,7 @@ impl DisplaySession {
             live,
             stop,
             display,
+            compositor,
             worker: Some(worker),
         };
         if !guard.active() {
@@ -91,7 +95,10 @@ impl DisplaySession {
 
     pub fn active(&self) -> bool {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
-        let mut descriptors = [PollFd::new(&self.display, PollFlags::RDHUP)];
+        let mut descriptors = [
+            PollFd::new(&self.display, PollFlags::RDHUP),
+            PollFd::new(&self.compositor, PollFlags::IN),
+        ];
         let connected = poll(
             &mut descriptors,
             Some(&Timespec {
@@ -99,7 +106,7 @@ impl DisplaySession {
                 tv_nsec: 0,
             }),
         )
-        .is_ok_and(|_| descriptors[0].revents().is_empty());
+        .is_ok_and(|count| count == 0);
         if !connected
             || self
                 .worker
@@ -123,7 +130,7 @@ impl Drop for DisplaySession {
 
 struct Monitor {
     bus: Connection,
-    signals: MessageStream,
+    signals: futures_lite::stream::Boxed<zbus::Result<Message>>,
     login_owner: String,
     systemd_owner: String,
     session: OwnedObjectPath,
@@ -153,19 +160,42 @@ impl Monitor {
             .method_timeout(BUDGET)
             .build()
             .await?;
-        // Subscribe before taking any snapshot. Short lock/unlock transitions
-        // stay queued even when the following snapshot already sees unlocked.
-        let rule = MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .build()?;
-        let signals =
-            MessageStream::for_match_rule(rule, &bus, std::num::NonZeroUsize::new(256)).await?;
+        // Filter before queueing. An unfiltered unit reload can fill the
+        // signal queue and block the property replies needed to drain it.
+        let capacity = std::num::NonZeroUsize::new(64);
+        let signal = || MatchRule::builder().msg_type(zbus::message::Type::Signal);
+        let ownership = |name: &'static str| {
+            signal()
+                .sender("org.freedesktop.DBus")
+                .interface("org.freedesktop.DBus")
+                .member("NameOwnerChanged")
+                .arg(0, name)
+                .build()
+        };
+        let owners = MessageStream::for_match_rule(ownership(SERVICE)?, &bus, capacity)
+            .await?
+            .or(MessageStream::for_match_rule(ownership(SYSTEMD)?, &bus, capacity).await?);
         let dbus = zbus::fdo::DBusProxy::new(&bus).await?;
         let login_owner = dbus.get_name_owner(SERVICE.try_into()?).await?.to_string();
         let systemd_owner = dbus.get_name_owner(SYSTEMD.try_into()?).await?.to_string();
+        // Subscribe before looking up the session. Even a short lock during
+        // the first snapshot must be retained after the desktop unlocks.
+        let login_rule = signal()
+            .sender(login_owner.as_str())
+            .path_namespace(ROOT)
+            .build()?;
+        let sessions = MessageStream::for_match_rule(login_rule, &bus, capacity).await?;
         let manager = proxy(&bus, &systemd_owner, SYSTEMD_ROOT, SYSTEMD_MANAGER).await?;
         manager.call::<_, _, ()>("Subscribe", &()).await?;
-        let unit = manager.call("GetUnit", &(unit_name,)).await?;
+        let unit: OwnedObjectPath = manager.call("GetUnit", &(unit_name,)).await?;
+        let unit_rule = signal()
+            .sender(systemd_owner.as_str())
+            .path(unit.as_str())
+            .interface(PROPERTIES)
+            .member("PropertiesChanged")
+            .build()?;
+        let compositor = MessageStream::for_match_rule(unit_rule, &bus, capacity).await?;
+        let signals = Box::pin(owners.or(sessions).or(compositor));
         let login = proxy(&bus, &login_owner, ROOT, MANAGER).await?;
         let session = login.call("GetSessionByPID", &(pid,)).await?;
         let mut monitor = Self {
@@ -262,6 +292,7 @@ impl Monitor {
                         message,
                         SESSION,
                         &["Active", "LockedHint", "Type", "Remote", "User"],
+                        |_| false,
                     );
                 }
             }
@@ -277,12 +308,22 @@ impl Monitor {
             && path == Some(self.unit.as_str())
             && interface == Some(PROPERTIES)
             && member == Some("PropertiesChanged")
-            && (changed(message, SYSTEMD_SERVICE, &["MainPID"])
-                || changed(message, SYSTEMD_UNIT, &["ActiveState"]))
+            // daemon-reload republishes the same values for unchanged units.
+            // The original pidfd and Wayland connection must also remain live.
+            && (changed(message, SYSTEMD_SERVICE, &["MainPID"], |value| {
+                u32::try_from(value).ok() == Some(self.pid)
+            }) || changed(message, SYSTEMD_UNIT, &["ActiveState"], |value| {
+                <&str>::try_from(value).ok() == Some("active")
+            }))
     }
 }
 
-fn changed(message: &Message, interface: &str, names: &[&str]) -> bool {
+fn changed(
+    message: &Message,
+    interface: &str,
+    names: &[&str],
+    unchanged: impl Fn(&zbus::OwnedVariant) -> bool,
+) -> bool {
     type Change<'a> = (
         &'a str,
         std::collections::HashMap<&'a str, zbus::OwnedVariant>,
@@ -293,9 +334,9 @@ fn changed(message: &Message, interface: &str, names: &[&str]) -> bool {
         .deserialize::<Change<'_>>()
         .map_or(true, |(kind, values, invalidated)| {
             kind == interface
-                && names
-                    .iter()
-                    .any(|key| values.contains_key(key) || invalidated.contains(key))
+                && names.iter().any(|key| {
+                    invalidated.contains(key) || values.get(key).is_some_and(|v| !unchanged(v))
+                })
         })
 }
 

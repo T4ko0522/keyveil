@@ -27,6 +27,7 @@ struct State {
     remote: AtomicBool,
     tty: AtomicBool,
     lock_on_lookup: AtomicBool,
+    reload_on_lookup: AtomicBool,
 }
 
 struct Login(Arc<State>);
@@ -41,6 +42,20 @@ impl Login {
         if self.0.lock_on_lookup.swap(false, Ordering::AcqRel) {
             bus.emit_signal(None::<&str>, SESSION_PATH, SESSION, "Lock", &())
                 .await?;
+        }
+        if self.0.reload_on_lookup.swap(false, Ordering::AcqRel) {
+            // A NixOS switch broadcasts unit changes while the snapshot is
+            // waiting for its reply. None concerns the selected compositor.
+            for _ in 0..512 {
+                bus.emit_signal(
+                    None::<&str>,
+                    SYSTEMD_ROOT,
+                    SYSTEMD_MANAGER,
+                    "Reloading",
+                    &true,
+                )
+                .await?;
+            }
         }
         if pid != std::process::id() {
             return Err(zbus::fdo::Error::Failed("unknown process".into()));
@@ -202,6 +217,58 @@ fn display_requires_the_expected_uid_and_a_system_service() {
     ] {
         assert!(DisplaySession::verify(&display, uid, unit).is_err());
     }
+}
+
+#[test]
+fn an_unrelated_systemd_burst_cannot_starve_the_display_snapshot() {
+    let fixture = Fixture::new();
+    fixture
+        .state
+        .reload_on_lookup
+        .store(true, Ordering::Release);
+    let guard = fixture.verify().unwrap();
+    assert!(guard.active());
+    fixture.signal(SESSION_PATH, SESSION, "Lock", &());
+    revoked(&guard);
+}
+
+#[test]
+fn republishing_the_same_compositor_properties_during_reload_keeps_the_guard() {
+    let fixture = Fixture::new();
+    let guard = fixture.verify().unwrap();
+    for (interface, key, value) in [
+        (
+            SYSTEMD_SERVICE,
+            "MainPID",
+            zbus::Variant::from(std::process::id()),
+        ),
+        (SYSTEMD_UNIT, "ActiveState", zbus::Variant::from("active")),
+    ] {
+        fixture.signal(
+            UNIT_PATH,
+            PROPERTIES,
+            "PropertiesChanged",
+            &(
+                interface,
+                std::collections::HashMap::from([(key, value)]),
+                Vec::<&str>::new(),
+            ),
+        );
+    }
+    thread::sleep(Duration::from_millis(250));
+    assert!(guard.active());
+    // An intervening change is final even if the next snapshot matches.
+    fixture.signal(
+        UNIT_PATH,
+        PROPERTIES,
+        "PropertiesChanged",
+        &(
+            SYSTEMD_SERVICE,
+            std::collections::HashMap::from([("MainPID", zbus::Variant::from(0u32))]),
+            Vec::<&str>::new(),
+        ),
+    );
+    revoked(&guard);
 }
 
 #[test]

@@ -3,6 +3,8 @@
 mod cases;
 #[path = "microvm/display.rs"]
 mod display;
+#[path = "microvm/nh.rs"]
+mod nh;
 #[path = "microvm/polkit.rs"]
 mod polkit;
 #[path = "microvm/samples.rs"]
@@ -63,6 +65,10 @@ fn main() -> ExitCode {
         }
         [mode] if mode == "local" && euid == "1100" => local("cases"),
         [mode] if mode == "local-sudo" && euid == "1100" => local("sudo-cases"),
+        [mode] if mode == "local-nh" && euid == "1100" => {
+            nh::run();
+            ExitCode::SUCCESS
+        }
         [mode] if mode == "local-approval" && euid == "1100" => local("approval"),
         [mode] if mode == "local-secrets" && euid == "1100" => local("secrets"),
         [mode] if mode == "secrets" && euid == "1100" => {

@@ -97,13 +97,18 @@ fn check_single_route() {
             let socket = format!("/run/keyveil-{role}-1000.sock");
             assert_eq!(Path::new(&socket).exists(), role == selected, "{socket}");
         }
-        for private in ["credential-lease", "sudo-source"] {
+        for (private, route) in [
+            ("credential-lease", "sudo"),
+            ("sudo-source", "sudo"),
+            ("ai-sudo-source", "ai_sudo"),
+        ] {
             let socket = format!("/run/keyveil-{private}.sock");
-            assert_eq!(Path::new(&socket).exists(), option == "sudo", "{socket}");
+            assert_eq!(Path::new(&socket).exists(), option == route, "{socket}");
         }
         let uninstall = services(&["uninstall"]);
         assert!(uninstall.status.success(), "{option}: {uninstall:?}");
         assert!(!Path::new(&format!("/run/keyveil-{selected}-1000.sock")).exists());
+        assert!(!Path::new("/run/keyveil-ai-sudo-source.sock").exists());
     }
     fs::write(CONFIG, original).unwrap();
 }
@@ -121,7 +126,12 @@ fn desktop_cli(args: &[&str]) -> String {
 }
 
 fn check_native_clients() {
-    for name in ["keyveil", "keyveild"] {
+    for name in [
+        "keyveil",
+        "keyveild",
+        "keyveil-ai-askpass",
+        "keyveil-sudo-source",
+    ] {
         let binary = fs::symlink_metadata(format!("/opt/keyveil/bin/{name}")).unwrap();
         assert!(binary.is_file());
         assert_eq!(binary.uid(), 0);

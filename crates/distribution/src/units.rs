@@ -56,7 +56,7 @@ impl Units {
             unit.push_str(&format!("Requires={dependencies}\nAfter={dependencies}\n"));
         }
         unit.push_str(&format!("\n[Service]\n{SANDBOX}"));
-        if name != "sudo-source@" {
+        if !matches!(name, "sudo-source@" | "ai-sudo-source@") {
             unit.push_str(UNPRIVILEGED);
         }
         unit.push_str(settings);
@@ -67,7 +67,7 @@ impl Units {
     fn display(&mut self, config: &Config, broker: Broker) {
         use Broker::*;
         let (name, mode, max, dependency) = match broker {
-            AiSudo => ("sudo", "sudo-broker", 1, ""),
+            AiSudo => ("sudo", "sudo-broker", 1, "keyveil-ai-sudo-source.socket"),
             Sudo => ("sudo-input", "sudo", 1, "keyveil-sudo-source.socket"),
             OpenPgp => ("gpg", "gpg", 1, "keyveil-gpg-agent.service"),
             Ssh => ("ssh", "ssh", 16, "keyveil-ssh-agent.service"),
@@ -116,7 +116,7 @@ RuntimeDirectoryMode=0700
 RuntimeMaxSec=130
 "
             ));
-            self.service("sudo@", "", &settings);
+            self.service("sudo@", dependency, &settings);
             return;
         }
         self.users
@@ -178,23 +178,30 @@ RestrictAddressFamilies=AF_UNIX
         );
     }
 
-    fn sudo_source(&mut self, uid: u32) {
+    fn sudo_source(&mut self, uid: u32, ai: bool) {
+        let (name, owner, mode) = if ai {
+            ("ai-sudo-source", "keyveil-sudo", " ai")
+        } else {
+            ("sudo-source", "keyveil-sudo-input", "")
+        };
         self.socket(
-            "sudo-source",
-            "ListenStream=/run/keyveil-sudo-source.sock
-SocketUser=keyveil-sudo-input
+            name,
+            &format!(
+                "ListenStream=/run/keyveil-{name}.sock
+SocketUser={owner}
 SocketMode=0600
 Accept=yes
 MaxConnections=4
-",
+"
+            ),
         );
         self.service(
-            "sudo-source@",
+            &format!("{name}@"),
             "",
             &format!(
                 "DynamicUser=yes
-User=keyveil-sudo-source
-ExecStart=/opt/keyveil/bin/keyveil-sudo-source {uid} /usr/bin/sudo
+User=keyveil-{name}
+ExecStart=/opt/keyveil/bin/keyveil-sudo-source {uid} /usr/bin/sudo{mode}
 StandardInput=socket
 StandardOutput=null
 StandardError=null
@@ -261,13 +268,14 @@ pub fn generate(config: &Config, proxy: &str) -> Units {
     let mut units = Units::default();
     if config.ai_sudo {
         units.display(config, Broker::AiSudo);
+        units.sudo_source(config.uid, true);
     }
     if config.credentials() {
         units.lease(config.uid, proxy);
     }
     if config.sudo {
         units.display(config, Broker::Sudo);
-        units.sudo_source(config.uid);
+        units.sudo_source(config.uid, false);
     }
     if config.openpgp {
         units.display(config, Broker::OpenPgp);

@@ -151,13 +151,15 @@ pub fn preflight(config: &Config, plan: &Plan) -> io::Result<()> {
             "cannot confirm that Keyveil system units are absent",
         ));
     }
-    if config.sudo
-        && (lookup("passwd", "keyveil-sudo-source")?.is_some()
-            || lookup("group", "keyveil-sudo-source")?.is_some())
-    {
-        return Err(io::Error::other(
-            "keyveil-sudo-source requires a dynamic system identity",
-        ));
+    for (enabled, name) in [
+        (config.ai_sudo, "keyveil-ai-sudo-source"),
+        (config.sudo, "keyveil-sudo-source"),
+    ] {
+        if enabled && (lookup("passwd", name)?.is_some() || lookup("group", name)?.is_some()) {
+            return Err(io::Error::other(format!(
+                "{name} requires a dynamic system identity"
+            )));
+        }
     }
     accounts(plan, false, config.uid)
 }

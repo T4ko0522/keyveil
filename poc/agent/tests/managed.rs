@@ -4,20 +4,39 @@ mod microvm;
 #[path = "../src/bin/microvm/samples.rs"]
 mod samples;
 
-fn verify(serial: &str, events: &[&str]) {
-    assert!(
-        samples::clean(serial.as_bytes()),
-        "test input reached console"
-    );
-    let failure = serial.lines().find_map(|line| {
-        let site = line.split_once("panicked at agent/src/bin/managed")?.1;
+fn guest_site(serial: &str) -> Option<(&str, u32)> {
+    serial.lines().find_map(|line| {
+        let site = line.split_once("panicked at agent/src/bin/")?.1;
         let (module, location) = site.split_once(".rs:")?;
+        if module != "managed" && !module.starts_with("managed/") && !module.starts_with("microvm/")
+        {
+            return None;
+        }
         let line = location.split(':').next()?.parse::<u32>().ok()?;
         module
             .chars()
             .all(|c| c.is_ascii_lowercase() || "/_".contains(c))
             .then_some((module, line))
-    });
+    })
+}
+
+#[test]
+fn the_first_guest_site_identifies_the_shared_probe_before_the_driver_exits() {
+    let serial = "panicked at agent/src/bin/microvm/secrets/input.rs:76:5: fixture\n\
+                  panicked at agent/src/bin/managed.rs:41:9:\n";
+    assert_eq!(guest_site(serial), Some(("microvm/secrets/input", 76)));
+    assert_eq!(
+        guest_site("panicked at agent/src/bin/unrelated.rs:2:1:"),
+        None
+    );
+}
+
+fn verify(serial: &str, events: &[&str]) {
+    assert!(
+        samples::clean(serial.as_bytes()),
+        "test input reached console"
+    );
+    let failure = guest_site(serial);
     for event in events {
         assert!(
             microvm::has_marker(serial, event),

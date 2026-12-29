@@ -129,6 +129,144 @@ fn nh_switch(test_password: bool) {
 }
 
 #[test]
+#[ignore = "requires KVM and the presentation example for a stock SDDM login"]
+fn user_wayland_niri() {
+    user_wayland("niri", "P22_USER_MANAGER");
+}
+
+#[test]
+#[ignore = "requires KVM and the presentation example for a stock SDDM login"]
+fn user_wayland_sway() {
+    user_wayland("sway", "P22_SESSION");
+}
+
+fn user_wayland(desktop: &str, placement: &str) {
+    let inputs = microvm::stage(env!("CARGO_BIN_EXE_microvm"), &["examples/presentation"]);
+    let serial = microvm::run(
+        "./poc/agent/vm/wayland.nix",
+        &[
+            "--argstr".as_ref(),
+            "desktop".as_ref(),
+            desktop.as_ref(),
+            "--argstr".as_ref(),
+            "probeDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    let failure = serial.lines().find_map(|line| {
+        let (file, location) = line
+            .split_once("panicked at agent/src/bin/microvm/")?
+            .1
+            .split_once(':')?;
+        Some((file, location.split(':').next()?.parse::<u32>().ok()?))
+    });
+    for marker in [
+        "P22_LOGIN",
+        "P22_NO_CANDIDATE",
+        "P22_OTHER_REJECTED",
+        "P22_MULTIPLE_CANDIDATES",
+        "P22_AMBIGUOUS",
+        "P22_STALE_SOCKET",
+        "P22_INCOMPLETE",
+        "P22_UNPRIVILEGED_PEER",
+        "P22_WRONG_PLACEMENT",
+        placement,
+        "P22_PRESENTED",
+        "P22_LOCKED",
+        "P22_SHORT_LOCK",
+        "P22_BUS_CLOSED",
+        "P22_LOGOUT",
+        "P22_RELOGIN",
+        "P22_DONE",
+    ] {
+        assert!(
+            microvm::has_marker(&serial, marker),
+            "{desktop}: missing {marker}, guest line {failure:?}"
+        );
+        println!("{marker}");
+    }
+}
+
+#[test]
+#[ignore = "boots the Keyveil NixOS module and SDDM with niri-session using KVM"]
+fn user_display_niri_in_disposable_guest() {
+    user_display("niri", "USER_DISPLAY_USER_MANAGER");
+}
+
+#[test]
+#[ignore = "boots the Keyveil NixOS module and SDDM with Sway using KVM"]
+fn user_display_sway_in_disposable_guest() {
+    user_display("sway", "USER_DISPLAY_SESSION");
+}
+
+#[test]
+#[ignore = "boots SDDM with an explicit Labwc profile and no compositor preset using KVM"]
+fn user_display_labwc_in_disposable_guest() {
+    user_display("labwc", "USER_DISPLAY_SESSION");
+}
+
+fn user_display(desktop: &str, placement: &str) {
+    let inputs = microvm::stage(
+        env!("CARGO_BIN_EXE_microvm"),
+        &[
+            "keyveil-display-connect",
+            "keyveil",
+            "keyveild",
+            "keyveil-ai-askpass",
+            "keyveil-sudo-source",
+            "examples/presentation",
+        ],
+    );
+    let serial = microvm::run(
+        "./poc/agent/vm/user-display.nix",
+        &[
+            "--argstr".as_ref(),
+            "desktop".as_ref(),
+            desktop.as_ref(),
+            "--argstr".as_ref(),
+            "probeDir".as_ref(),
+            inputs.path().as_os_str(),
+        ],
+    );
+    let failed = serial.lines().find_map(|line| {
+        let (file, location) = line
+            .split_once("panicked at agent/src/bin/microvm/")?
+            .1
+            .split_once(':')?;
+        if !matches!(file, "user_display.rs" | "wayland.rs" | "session.rs") {
+            return None;
+        }
+        Some((file, location.split(':').next()?.parse::<u32>().ok()?))
+    });
+    for marker in [
+        "USER_DISPLAY_NO_OBSERVER",
+        "USER_DISPLAY_READY",
+        "USER_DISPLAY_PREFLIGHT",
+        placement,
+        "USER_DISPLAY_WRONG_PEER",
+        "USER_DISPLAY_AMBIGUOUS",
+        "USER_DISPLAY_INCOMPLETE",
+        "USER_DISPLAY_NO_IPC",
+        "USER_DISPLAY_AI_SUDO",
+        "USER_DISPLAY_WRONG_PLACEMENT",
+        "USER_DISPLAY_DIALOG",
+        "USER_DISPLAY_PRESENTED",
+        "USER_DISPLAY_REVOKED",
+        "USER_DISPLAY_RECONNECTED",
+        "USER_DISPLAY_SHORT_LOCK",
+        "USER_DISPLAY_LOGOUT",
+        "USER_DISPLAY_RELOGIN",
+        "USER_DISPLAY_DONE",
+    ] {
+        assert!(
+            microvm::has_marker(&serial, marker),
+            "{desktop}: missing {marker}, guest line {failed:?}"
+        );
+        println!("{marker}");
+    }
+}
+
+#[test]
 #[ignore = "requires KVM and the Rune presentation example in target/debug/examples"]
 fn dedicated_display_in_disposable_guest() {
     let inputs = microvm::stage(env!("CARGO_BIN_EXE_microvm"), &["examples/presentation"]);

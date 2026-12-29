@@ -3,9 +3,10 @@
 use super::{
     input::{Action, enter},
     samples,
-    session::{Process, SW, wait_for},
-    status,
+    session::{LIMIT, Process, SW, wait_for},
+    snapshot, status,
 };
+use keyveil_daemon::{Kind, State, Status, StatusClient};
 use std::{
     env, fs,
     io::{Read, Write},
@@ -15,6 +16,28 @@ use std::{
 
 const URL: &str = "https://127.0.0.1:8443/test.git";
 const REWRITE: &str = "url.keyveil::https://.insteadOf=https://";
+
+fn username_submitted(s: &Status) -> bool {
+    s.state == State::Active && s.kind == Some(Kind::Notification)
+}
+
+#[test]
+fn git_password_waits_for_the_username_handoff_even_if_both_prompts_look_new() {
+    let snapshot = |state, kind| Status {
+        state,
+        kind: Some(kind),
+        elapsed_ms: 0,
+        queued: 0,
+    };
+    let prompt = snapshot(State::Active, Kind::Interaction);
+    let handoff = snapshot(State::Active, Kind::Notification);
+    assert!(!username_submitted(&prompt));
+    assert!(!username_submitted(&snapshot(
+        State::Revoked,
+        Kind::Interaction
+    )));
+    assert!(username_submitted(&handoff));
+}
 
 fn git() -> Command {
     Command::new(format!("{SW}/git"))
@@ -105,36 +128,30 @@ fn run(args: &[&str], action: Option<Action>, expected: bool) -> Vec<u8> {
             .unwrap(),
     );
     if let Some(action) = action {
-        for (index, (a, text)) in [(Action::Submit, samples::FIRST), (action, samples::NEXT)]
-            .into_iter()
-            .enumerate()
-        {
-            wait_for("managed Git credential", || {
-                if index == 0 {
-                    assert!(
-                        child.0.try_wait().unwrap().is_none(),
-                        "Git ended before username"
-                    );
-                } else {
-                    assert!(
-                        child.0.try_wait().unwrap().is_none(),
-                        "Git ended before password"
-                    );
-                }
-                let s = status();
-                s["state"] == "active" && s["kind"] == "Interaction"
+        // Username and password can have identical public snapshots. Observe
+        // the brief notification between them, even if the next prompt is ready.
+        let mut changes = StatusClient::connect(&snapshot::socket(), true).unwrap();
+        let socket = changes.shutdown_handle().unwrap();
+        let mut expect = |stage: &str, matches: fn(&Status) -> bool| {
+            wait_for(stage, || {
+                assert!(
+                    child.0.try_wait().unwrap().is_none(),
+                    "Git ended before {stage}"
+                );
+                socket.set_read_timeout(Some(LIMIT)).unwrap();
+                let s = changes.read().unwrap();
+                assert!(!matches!(s.state, State::Revoked | State::Locked));
+                matches(&s)
             });
-            enter(a, text);
-            if index == 0 {
-                wait_for("Git username consumed", || {
-                    let s = status();
-                    s["kind"] != "Interaction"
-                        || s["elapsed_ms"].as_u64().is_some_and(|ms| ms < 650)
-                });
-            }
-            if a == Action::Disconnect {
-                child.0.kill().unwrap();
-            }
+        };
+        let prompt = |s: &Status| s.state == State::Active && s.kind == Some(Kind::Interaction);
+        expect("Git username", prompt);
+        enter(Action::Submit, samples::FIRST);
+        expect("Git username submission", username_submitted);
+        expect("Git password", prompt);
+        enter(action, samples::NEXT);
+        if action == Action::Disconnect {
+            child.0.kill().unwrap();
         }
     } else {
         wait_for("no Git dialog", || {
@@ -200,10 +217,23 @@ pub(super) fn test() {
     run(&["clone", "-q", URL, "checkout"], submit, true);
     assert_eq!(fs::read("checkout/sample").unwrap(), b"before");
     println!("GIT_CLONED");
-    run(
-        &["-C", "checkout", "push", "origin", ":refs/heads/main"],
+    let rejection = run(
+        &[
+            "-C",
+            "checkout",
+            "push",
+            "--porcelain",
+            "origin",
+            ":refs/heads/main",
+        ],
         submit,
         false,
+    );
+    assert!(
+        rejection
+            .split(|&b| b == b'\n')
+            .any(|line| line.starts_with(b"!\t:refs/heads/main\t[remote rejected]")),
+        "expected the server to reject the deletion"
     );
     println!("GIT_REJECTED");
     fs::write("checkout/sample", b"after").unwrap();

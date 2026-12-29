@@ -98,15 +98,19 @@ let
         {
           imports = lib.optionals testBroker [
             ./compositor.nix
-            (import ../../../nix/sudo-broker.nix {
-              inherit lib;
-              package = programs;
-              sudoPackage = config.security.sudo.package;
-              user = "fixture";
-              uid = 1100;
-              compositorUnit = "keyveil-compositor.service";
-              waylandSocket = "/run/keyveil-compositor/selected";
-            })
+            project.nixosModules.default
+            {
+              services.keyveil = {
+                enable = true;
+                package = programs;
+                sudoBroker = {
+                  enable = true;
+                  user = "fixture";
+                  compositorUnit = "keyveil-compositor.service";
+                  waylandSocket = "/run/keyveil-compositor/selected";
+                };
+              };
+            }
           ];
           networking.hostName = "keyveil-test";
           # Keep the password guest image independent of the binaries under test.

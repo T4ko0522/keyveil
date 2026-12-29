@@ -2,7 +2,7 @@
 
 Wayland セッションで、YubiKey の identity を使った復号時に PIV PIN とタッチ待ちを Keyveil に表示する。変更前の配布版で [age 1.4.0 の復号を確認](../../docs/phase-6-desktop/hardware.md#認証経路)した。同じ画面でのタッチ待ちと agenix 経由は実機未確認。
 
-[Home Manager](../../README.md) で次の設定を有効にする。
+[AppImage](../../prompts/distribution/appimage.md#任意のプラグイン) では `[plugins]` に `age.enable = true` を指定して適用する。[Home Manager](../../prompts/distribution/nixos.md#home-manager-の連携設定) では次の設定を有効にする。
 
 ```nix
 services.keyveil = {

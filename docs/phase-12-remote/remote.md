@@ -2,7 +2,17 @@
 
 ## MCP サーバー
 
-- [x] ローカルの AI Sudo を対象に、影響説明、実行ファイルの絶対パス、引数配列、作業場所を受け取る型と、要求 ID ・結果・取得できた終了コードを返す型を定義する。入力不足や解釈が曖昧な要求は起動前に拒否する。
+[ローカルの AI Sudo](../phase-4-agent-sudo/agent-sudo.md#現行の起動条件) を導入し、`config.toml` の `[agent_sudo]` に `mcp = true` を指定する。クライアントに `keyveil mcp`（AppImage から導入した場合は `/opt/keyveil/bin/keyveil mcp`）を stdio サーバーとして登録する。既定では無効。
+
+[標準入出力](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)で公開するツールは `sudo` だけ。影響説明（`impact`）、実行ファイルの絶対パス（`executable`）、引数の文字列配列（`arguments`）、作業ディレクトリの正規化済み絶対パス（`cwd`）の 4 項目を過不足なく指定する。
+
+要求は 1 行 8 KiB 以内で、同時に実行できるのは 1 件。同じ接続で使える要求 ID は 4,096 個までで、再利用できない。実行結果には `requestId`、`outcome`、`exitCode` を返す。終了コードを取得できない場合は `exitCode` が `null` になる。コマンドの出力は返さない。
+
+受付・終了履歴のロック待ちはそれぞれ最大 5 秒。受付記録に失敗した要求は実行せず、`failed` と終了コードなしを返す。終了記録の失敗時は確定済みの結果と終了コードを保持する。どちらの応答にも `warning` として `history-save-failed` を加える。
+
+取消通知を受理した要求と、標準入力の切断を検出した時点で処理中の要求には、結果も警告も返さない。履歴のロック待ちも打ち切る。
+
+- [x] 入力不足や解釈が曖昧な要求は起動前に拒否する。
 - [x] [Phase 8 の起動条件](../phase-8-security/security.md)を満たす既存の実行経路に接続する。MCP には承認、秘密入力、認証キャッシュ設定の変更を許す操作を公開しない。クライアントの取消・切断を実行側に伝える。
 
 完了条件は、同じ要求を CLI と MCP から個別に試し、表示、実引数、作業場所、取消、結果判定が一致すること。重複要求で二重起動せず、無効時は MCP 経由で起動できないこと。
@@ -13,7 +23,7 @@
 
 ### 本体の使い方
 
-接続元と SSH 先の両方に同じ版の `keyveil-ssh-sudo` を導入する。接続元には `SshSudo` 要求を受け付ける同じ版の `keyveild` と Wayland の確認画面が必要。接続先の非対話シェルからもこのコマンドを呼べるようにする。
+接続元と SSH 先の両方に同じ版の `keyveil-ssh-sudo` を導入する。Nix パッケージには収録され、AppImage には含まれない。接続元には `SshSudo` 要求を受け付ける同じ版の `keyveild` と Wayland の確認画面が必要。接続先の非対話シェルからもこのコマンドを呼べるようにする。
 
 ```sh
 keyveil-ssh-sudo --host server.example --login alice --cwd /var/log --impact "ログの一覧を表示せず読み取り権限を確認" -- /usr/bin/test -r /var/log
@@ -38,7 +48,7 @@ keyveil-ssh-sudo --host server.example --login alice --cwd /var/log --impact "�
 - [x] 承認を SSH 接続、要求 ID、表示した実行内容に結び付ける。別ホスト・別ユーザー・再接続後の要求に使い回せないことを検証する。認証用の秘密を MCP や共通 IPC に渡さない。
 - [x] 起動前と起動後にそれぞれ取消・通信断を試す。起動前に失効した要求は実行せず、起動後に停止や終了結果を確認できない場合は結果不明を返す。再接続時に再実行しない。
 
-Nix パッケージには専用コマンドを含める。MCP はローカル実行だけを扱う。異なる接続先での承認の取り違えと二重実行、通信断の検証範囲は以下に記す。
+MCP はローカル実行だけを扱う。異なる接続先での承認の取り違えと二重実行、通信断の検証範囲は以下に記す。
 
 参考 sudo-proxy の [SSH トンネルと接続先プロセスの起動](https://github.com/tarides/sudo-proxy/blob/be656fad653189a7223cded14a323305c6eb96af/src/bin/sudo-proxy.rs#L566-L645)と [実行方式の分離](https://github.com/tarides/sudo-proxy/blob/be656fad653189a7223cded14a323305c6eb96af/src/executor.rs#L385-L398)。接続元の Wayland に承認画面を出す経路は Keyveil 側で検証する。
 
@@ -47,10 +57,6 @@ Nix パッケージには専用コマンドを含める。MCP はローカル実
 ### MCP（部分検証済み）
 
 `poc/agent/src/bin/claude_hooks.rs` の起動引数 [KEYVEIL CLAUDE BASH](../phase-10-agent-integration/agents.md#閉域の実ハーネス検証) に `--mcp` を加える。外部通信を遮断した実 Claude Code で、模擬モデルが Keyveil のツールを認識し、空引数と空白を含む引数を渡せた。表示要求を模擬デーモンが拒否すると、実行されずにエラーがクライアントに戻り、履歴に拒否が 1 件残った。
-
-`[agent_sudo]` の `mcp = true` でのみ `keyveil mcp` を起動できる。[stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) で sudo 一つを公開。impact、executable、arguments、正規化済みの絶対パス cwd が必須。要求は 1 行 8 KiB 以内、同時に 1 件、同じ接続で 4,096 個までの一意な ID に限る。応答は requestId、outcome、exitCode。子の出力は返さない。
-
-MCP の受付・終了履歴のロック待ちはそれぞれ最大 5 秒で、取消・切断時には待機を打ち切る。受付記録に失敗した要求は実行せず、`failed` と終了コードなしを返す。終了記録の失敗時は確定済みの結果と終了コードを保持する。どちらの場合も応答に `warning` として `history-save-failed` を加える。
 
 入力と ID の検査、制御ソケットの切断、出力停止の試験が成功。出力待ちが取消伝達を止めないよう専用書込スレッドと上限付きキューを使う。MCP と認証キャッシュは既定で無効。
 

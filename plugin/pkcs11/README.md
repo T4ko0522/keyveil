@@ -1,6 +1,8 @@
 # PIV ・ PKCS#11 の PIN 入力とタッチ通知
 
-Wayland セッションで [Home Manager](../../README.md) の次の設定を有効にする。[実機での検証](../../docs/phase-6-desktop/hardware.md#認証経路)では PIV PIN の照合と PKCS#11 のログイン・一覧取得に成功した。鍵ごとの再認証は実機未確認。
+Wayland セッションで使う。[実機での検証](../../docs/phase-6-desktop/hardware.md#認証経路)では PIV PIN の照合と PKCS#11 のログイン・一覧取得に成功した。鍵ごとの再認証は実機未確認。
+
+[AppImage](../../prompts/distribution/appimage.md#任意のプラグイン) では `[plugins]` に `pkcs11.enable = true` を指定して適用する。[Home Manager](../../prompts/distribution/nixos.md#home-manager-の連携設定) では次の設定を有効にする。
 
 ```nix
 services.keyveil = {

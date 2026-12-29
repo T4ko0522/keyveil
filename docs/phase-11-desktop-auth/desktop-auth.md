@@ -4,7 +4,7 @@
 
 ### 導入と復旧
 
-Nix パッケージの `keyveil-keyring` はセッション D-Bus で GCR 4 の SystemPrompter として動作する。Home Manager の `services.keyveil.enable` と `services.keyveil.gnomeKeyring` を有効にする。後者は既定で無効。
+Nix パッケージの `keyveil-keyring` はセッション D-Bus で GCR 4 の SystemPrompter として動作する。AppImage には収録されない。Home Manager の `services.keyveil.enable` と `services.keyveil.gnomeKeyring` を有効にする。後者は既定で無効。
 
 既存のプロンプターが名前を所有していると起動を拒否する。切り替える場合は認証要求がないことを確認し、既存のプロンプターだけを停止して `systemctl --user start keyveil-keyring.service` を実行する。キーリングを保管するデーモンは停止しない。
 
@@ -46,10 +46,10 @@ poc/target/debug/wayland "$TEST_BINARY" --credentials target/debug/keyveild prod
 
 [P13 の計測](../poc/p13-performance/summary.md)では初回の透明なフレームと、内容が見えて操作できる時点を分けて評価する。
 
-- [x] 実際の認証経路で、要求受付から表示権取得、初回提示、入力可能になるまでを区間別に測る。利用者の入力時間を除き、初回と連続要求を分ける。
-- [ ] 起動処理が遅延の主因なら、秘密を受け取る前の初期化だけを先に行う方式と現行方式を同じ条件で比較する。中央値・ 95 パーセンタイル、待機時のメモリと CPU 使用率を記録する。
+- [x] 隔離 Sway で模擬 `GETPIN` を送り、実際の表示処理を要求受付、表示権取得、初回提示、入力可能になるまでの区間に分けて測る。利用者の入力時間を除き、初回と連続要求を分ける。
+- [x] [区間ごとの計測結果](#採用判断)から、起動準備が遅延の主因かを判断する。
 
-完了条件は、短縮できた区間と常駐負荷を根拠に採否を記録すること。採用には、[秘密入力の保護](../phase-8-security/security.md#秘密入力の保護)と要求ごとの分離を維持し、ロック・切断時の破棄と次の要求への復帰を確認できることが必要。
+再評価する場合は同じ条件で入力可能までの時間と常駐負荷を比較する。採用には、[秘密入力の保護](../phase-8-security/security.md#秘密入力の保護)と要求ごとの分離を維持し、ロック・切断時の破棄と次の要求への復帰を確認できることが必要。
 
 参考 Psst の [ダイアログの事前起動と補充](https://github.com/phisch/psst/blob/851c599c599e1dbaba48c6336ff41971f210826e/crates/keyring-prompter/src/main.rs#L44-L75)と [待機プロセスの生存確認](https://github.com/phisch/psst/blob/851c599c599e1dbaba48c6336ff41971f210826e/crates/polkit-agent/src/main.rs#L103-L137)。子プロセスとの秘密の受け渡しは採用対象に含めない。
 

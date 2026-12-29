@@ -1,11 +1,12 @@
 # Keyveil 開発ドキュメント
 
+- [導入ガイド](../install.md) から環境別の設定と復旧手順をたどる。
 - [製品仕様](../spec.md) で動作契約とリリース条件を確認する。
 - [全体の実装状況](implementation.md) から各フェーズの進捗と作業内容をたどる。
 - [PoC 一覧](poc/README.md) から検証手順と結果を確認する。
-- [判断待ちの記録](adr/) はユーザー判断で作業を止めた場合に作成する。
+- [設計判断の記録](adr/) で、採用した方式とその理由を確認する。
 
-開始順は [Phase 0](phase-0-validation/README.md) を参照する。仕様の段階 1〜4 はそれぞれ Phase 4〜7 で判定する。[Phase 7 の対応環境の拡張](phase-7-compatibility/compatibility.md)は初回リリース後に進める。
+[技術検証](phase-0-validation/README.md)を経て、製品仕様の段階 1〜4 をそれぞれ Phase 4〜7 で判定する。途中の実測には[認可サービスへの移行](adr/0004-broker-trust-boundary.md)前の結果も含む。現行の配布方法と環境別の検証結果は [Phase 7](phase-7-compatibility/compatibility.md) を参照する。
 
 ## 今後の実装計画
 
@@ -16,21 +17,12 @@
 - YubiKey 紛失時の代替認証。各認証元が許可する代替手段を利用者が選べるようにし、キーがない状態での復旧を検証する。取消や PIN 入力停止をきっかけに自動で別の経路へ切り替えない。
 - [失敗時の効果音](phase-3-daemon/daemon.md#状態購読と設定)。既存の待機・抜き忘れ通知とは別に、対象とする失敗と通知方法を検討して採否を決める。
 
-## 追加の実装計画
+## 連携ごとの仕様と検証
 
-Phase 8 で秘密入力と起動条件を検証し、以降の連携にも同じ条件を適用する。P0 を最優先とし、コストは検証を含む相対的な見積もりとする。各項目に完了条件と参考にした OSS の実装を示す。
-
-| Phase | 優先度 | 作業項目 | コスト |
-| --- | --- | --- | --- |
-| 8 | P0 | [秘密入力プロセスのメモリ保護](phase-8-security/security.md#秘密入力の保護) | 小 |
-| 8 | P0 | [コマンド表示と実行の同一性](phase-8-security/security.md#表示と実行の同一性) | 中 |
-| 8 | P0 | [認証・実行状態の形式検証](phase-8-security/security.md#認証と実行の形式検証) | 中〜大 |
-| 9 | P1 | [Polkit の認証会話](phase-9-auth-ux/auth-ux.md#polkit-の認証会話) | 中 |
-| 9 | P1 | [Pinentry の再入力と情報表示](phase-9-auth-ux/auth-ux.md#pinentry-の再入力と情報表示) | 小〜中 |
-| 9 | P1 | [U2F ・ HMAC のタッチ通知](phase-9-auth-ux/auth-ux.md#タッチ通知の検証) | 小〜中 |
-| 10 | P1 | [PreToolUse フック](phase-10-agent-integration/agents.md#実行前フック) | 中 |
-| 10 | P1 | [エージェント連携の自動セットアップ](phase-10-agent-integration/agents.md#連携のセットアップ) | 中 |
-| 11 | P1 | [GNOME Keyring 連携](phase-11-desktop-auth/desktop-auth.md#gnome-keyring) | 中〜大 |
-| 11 | P2 | [認証 UI の事前起動の評価](phase-11-desktop-auth/desktop-auth.md#事前起動の評価) | 中 |
-| 12 | P2 | [MCP サーバー](phase-12-remote/remote.md#mcp-サーバー) | 中 |
-| 12 | P2 | [SSH 先の AI Sudo 承認](phase-12-remote/remote.md#ssh-先での実行) | 大 |
+| 調べたいこと | 関連文書 |
+| --- | --- |
+| 表示位置、入力、通知 | [オーバーレイ](phase-2-overlay/overlay.md)、[常駐処理](phase-3-daemon/daemon.md)、[タッチ通知の検証](phase-9-auth-ux/auth-ux.md#タッチ通知の検証) |
+| AI Sudo と実行履歴 | [起動条件と認証方式](phase-4-agent-sudo/agent-sudo.md)、[実行元の判別](phase-4-agent-sudo/identity.md)、[実行前フック](phase-10-agent-integration/agents.md) |
+| 表示先の照合と秘密入力の保護 | [認可サービスの導入と復旧](phase-7-compatibility/compatibility.md#認可サービスの導入と復旧)、[表示と実行の照合](phase-8-security/security.md#起動照合) |
+| 署名、接続、デスクトップ認証 | [OpenPGP と SSH](phase-5-credentials/credentials.md)、[Home Manager と診断](phase-6-desktop/desktop.md)、[Polkit と Pinentry](phase-9-auth-ux/auth-ux.md)、[GNOME Keyring](phase-11-desktop-auth/desktop-auth.md) |
+| 外部からの実行依頼 | [ローカル MCP と SSH 先の AI Sudo](phase-12-remote/remote.md) |

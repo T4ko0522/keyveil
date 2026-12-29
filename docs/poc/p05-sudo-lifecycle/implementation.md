@@ -55,7 +55,7 @@ nix develop -c cargo build -j1 -p keyveil-cli --bin keyveil -p keyveil-daemon --
 nix develop -c cargo test -j1 --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test microvm cli_mcp_and_ssh_in_disposable_guest -- --ignored --nocapture
 ```
 
-上記の試験では[ゲスト](../../../poc/agent/vm/default.nix)に外部ネットワーク、ホストの共有ディレクトリ、永続ボリュームを使わない。SSH の[接続先試験](../../phase-12-remote/remote.md#ssh部分検証済み非公開)もゲスト内で完結する。
+上記の試験では[ゲスト](../../../poc/agent/vm/default.nix)に外部ネットワーク、ホストの共有ディレクトリ、永続ボリュームを使わない。SSH の[接続先試験](../../phase-12-remote/remote.md#ssh-の先行検証)もゲスト内で完結する。
 
 ヘッドレス Sway、logind、systemd ユーザーサービス、本体のデーモンと実 sudo を使用した。CLI と MCP ではセキュリティキーのタッチに相当する応答を試験用の PAM 処理から返した。昇格後の子で空引数、空白、改行、引用符と作業場所を検査し、両経路で終了コード 0 と 7 が履歴と一致した。同一接続での MCP 要求 ID の再利用は拒否された。
 

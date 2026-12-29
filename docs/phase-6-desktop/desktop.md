@@ -17,7 +17,7 @@
 
 ## Home Manager の個別設定
 
-`services.keyveil.enable` だけを有効にすると、パッケージと常駐サービスを導入する。AI Sudo と以下の署名・認証連携は先に [NixOS の認可サービス](../../prompts/distribution/nixos.md#認可サービスの設定)を構成する。各項目は既定で無効。
+`services.keyveil.enable` だけを有効にすると、パッケージと常駐サービスを導入する。ローカルの AI Sudo、`sudo -A`、OpenPGP、SSH、Git HTTPS は先に [NixOS の認可サービス](../../prompts/distribution/nixos.md#認可サービスの設定)を構成する。以下のスイッチは既定で無効。
 
 | `services.keyveil` の項目 | 有効にしたときの変更 |
 | --- | --- |
@@ -28,8 +28,10 @@
 | `sudoAskpass` | 一般の `sudo -A` 用に `SUDO_ASKPASS` を設定する。システム側の `credentialBroker.sudo.enable` が必要。AI Sudo は対象外 |
 | `sudoAlias` | `sudoAskpass` と併用すると、ローカルの Wayland 対話シェルで `sudo` を `sudo -A` にする |
 | `polkitAgent` | グラフィカルセッションで `keyveil-polkit-agent` を起動する。既存のエージェントと登録が競合すると起動に失敗する |
+| `gnomeKeyring` | [GCR 4 のプロンプター](../phase-11-desktop-auth/desktop-auth.md#導入と復旧)を起動する。既存のプロンプターとの同時登録はできない |
 | `systemdPasswordAgentSystemWide` | `keyveil-systemd-agent --system` を起動し、管理者が許可したユーザーからシステム全体の要求に応答する |
-| `installSkill` | Keyveil のデータディレクトリに AI Sudo の Skill を配置する |
+| `claudePreToolUse` | [Claude Code の実行前フック](../phase-10-agent-integration/agents.md#連携のセットアップ)を追加する。Claude Code を有効にし、設定を Home Manager で固定する必要がある |
+| `installSkill` | `$XDG_DATA_HOME/keyveil/skills/keyveil-sudo/SKILL.md` に [AI Sudo の Skill](../../skills/keyveil-sudo/SKILL.md) を配置する |
 | `settings.plugins.ssh.enable` | [対話ログイン用の ssh](../../plugin/ssh/README.md) を優先し、入力から接続完了まで表示する |
 | `settings.plugins.age.enable` | [age と agenix の YubiKey 復号](../../plugin/age/README.md) で PIN 入力とタッチ待ちを表示する |
 | `settings.plugins.pkcs11.enable` | [PIV と PKCS#11](../../plugin/pkcs11/README.md) のツールを優先する |
@@ -70,7 +72,7 @@ services.keyveil.settings = {
 
 ## Home Manager を使わない場合
 
-Cargo で導入する場合は、リポジトリのルートから同じインストール先に配置する。[表示環境とホスト側の前提](../phase-7-compatibility/compatibility.md#機能ごとに残る依存)も確認する。
+以下はユーザー側の常駐処理とクライアントを Cargo で導入する手順。リポジトリのルートから同じインストール先に配置する。[認可サービス](../phase-7-compatibility/compatibility.md#認可サービスの導入と復旧)は別途管理者による導入が必要。[表示環境とホスト側の前提](../phase-7-compatibility/compatibility.md#機能ごとに残る依存)も確認する。
 
 ```sh
 cargo install --locked --path crates/cli --bin keyveil
@@ -93,9 +95,13 @@ cargo install --locked --path crates/credentials --bins
 
 `keyveil doctor` はこれに常駐処理、セッション、表示環境、システムコマンド、USB、タッチ待機ファイル、sudo の PAM 構成を加える。`pam.u2f` は sudo の auth 設定と参照先にあるモジュール名、`yubico.usb` はベンダー ID の有無を示す。指定したフォントを読めない場合や空の場合は `fonts` が `unavailable` になる。それ以外で未指定のフォントがあれば `system` とし、代替フォントの有無までは判定しない。登録情報を読まず、認証を試行しない。
 
+`wayland.presentation` は時刻付きの表示通知に必要なプロトコルの有無を示す。`doctor` が成功しても、実際に時刻付きの通知が届くことまでは保証しない。
+
+ユーザー起動のコンポジターでは対象のログインユーザーで `keyveil-display-connect --check`（AppImage は `/opt/keyveil/bin/keyveil-display-connect --check`）を実行する。`ok` はその時点で[表示先の実行ファイルとセッションの所属条件](../phase-8-security/security.md#起動照合)を確認できたことを示す。認可サービスは実際の要求時にも照合する。
+
 `compositor.config` は環境から判定した接続先の種類を示す。複数指定は `ambiguous`、不正な指定は `invalid`、未指定は `unset`。これらの場合、出力と配列の取得にコンポジター固有の IPC を使わない。実際の接続可否はこの項目では判定しない。
 
-両方とも `--json` で項目名と状態の一覧を返す。`doctor` は設定、指定されたフォント、デーモン、logind のセッション、Wayland の layer shell のどれかが利用できない場合に終了コード 1 を返す。その他の項目は参考情報で、`integrations` は未設定でも 0 を返す。不正な引数はどちらも 2。
+`keyveil doctor` と `keyveil integrations` はどちらも `--json` で項目名と状態の一覧を返す。`doctor` は設定、指定されたフォント、デーモン、logind のセッション、Wayland の layer shell のどれかが利用できない場合に終了コード 1 を返す。その他の項目は参考情報で、`integrations` は未設定でも 0 を返す。不正な引数はどちらも 2。
 
 ## セッション D-Bus
 
@@ -103,7 +109,10 @@ cargo install --locked --path crates/credentials --bins
 
 ## Git HTTPS の認証先
 
-NixOS の `services.keyveil.credentialBroker.git` で `enable` を有効にし、`repositories` に認証情報を含まない HTTPS URL を登録する。ポートとリポジトリのパスを含めて完全一致が必要。末尾のスラッシュ、クエリ、URL エンコード、リダイレクトは受け付けない。TLS 検証には管理者が用意した `caFile`（既定はシステムの CA 証明書）を使う。
+認証情報を含まない HTTPS URL を登録する。ポートとリポジトリのパスを含めて完全一致が必要。末尾のスラッシュ、クエリ、URL エンコード、リダイレクトは受け付けない。
+
+- NixOS では `services.keyveil.credentialBroker.git.enable` を有効にし、同じ設定の `repositories` に URL を指定する。`caFile` の既定値はシステムの CA 証明書。
+- [AppImage](../../prompts/distribution/appimage.md#認可サービスの設定) では `keyveil.json` の `git.repositories` と `git.ca_file` が両方必要。後者には root 管理の CA 証明書ファイルの絶対パスを指定する。
 
 個別に切り替える場合は `git clone keyveil::https://example.org/team/project.git` のように `keyveil::` を付ける。Home Manager の `gitAskpass` を有効にすると通常の `https://` も同じ経路になり、未登録のリポジトリは公開されていても取得できない。元の HTTPS に戻すにはこの設定を外し、明示した接頭辞をリモートの URL から取り除く。
 
@@ -111,7 +120,7 @@ NixOS の `services.keyveil.credentialBroker.git` で `enable` を有効にし�
 
 操作ごとに `/run/keyveil-git` に一時 bare リポジトリを取得するため、転送にはリポジトリを収容する空き容量と 120 秒以内に処理できる通信環境が必要。送信はブランチとタグに限り、取得時の先端が変わっていた場合や、複数の更新を一括で受理できない場合は拒否する。
 
-[隔離 VM](../../poc/agent/src/bin/managed/git.rs)で TLS と認証を要求する Git サーバーに接続し、`clone`、`push`、`fetch` と送信後の先端の一致を確認した。未登録 URL、別名の証明書、リダイレクトは入力前に拒否した。サーバー側の削除拒否を呼び出し元へ伝え、入力取消・ロック・切断後は更新が残らないことと後続の送信成功を確認した。
+[隔離 VM](../../poc/agent/src/bin/managed/git.rs)で TLS と認証を要求する Git サーバーに接続し、`clone`、`push`、`fetch` と送信後の先端の一致を確認した。`feature@work` ブランチと `機能` タグを含む一括送信も確認した。未登録 URL、別名の証明書、リダイレクトは入力前に拒否した。サーバー側の削除拒否を呼び出し元へ伝え、入力取消・ロック・切断後は更新が残らないことと後続の送信成功を確認した。
 
 ## sudo の応答先
 

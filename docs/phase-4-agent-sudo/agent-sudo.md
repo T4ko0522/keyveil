@@ -1,11 +1,11 @@
 # AI Sudo と実行履歴
 
-ローカルの CLI、MCP、nh には NixOS 側の[専用表示サービスの設定](../phase-8-security/security.md#起動照合)が必要。未設定の場合は sudo を起動しない。
+ローカルの CLI、MCP、nh は[専用表示サービス](../phase-8-security/security.md#起動照合)で表示先を照合する。[NixOS モジュール](../../prompts/distribution/nixos.md#認可サービスの設定)または [AppImage の管理者向け手順](../../prompts/distribution/appimage.md#認可サービスの設定)で AI Sudo を有効にする。AppImage では `/opt/keyveil/bin/keyveil` と同じ版の `keyveild` を使う。nh は NixOS 向け。表示先を確認できなければ sudo は起動しない。専用表示サービスには依頼元の[テーマや全画面時の非表示設定](../phase-2-overlay/overlay.md#表示設定と操作)は適用されない。
 
-## 追加の実装計画
+## 実行前の確認と履歴集計
 
 - [x] 実行ファイルと引数の差分、危険操作の強調、Git リポジトリ名・ブランチ名を実コマンドに添える。比較情報を共通 IPC に載せず、別セッション・別作業場所や識別不能時に以前の引数が出ないことを検証する。
-- [x] 起動判定に確認中・非表示の状態を追加する。キャッシュ設定の両方で展開、選択、折りたたみ、全画面時の非表示を試す。再表示前の起動を防ぎ、残り秒数からの再開と保留中の取消・失効を検証する。
+- [x] 起動判定に確認中・非表示の状態を追加する。キャッシュ設定の両方で展開、選択、折りたたみ、非表示を試す。再表示前の起動を防ぎ、残り秒数からの再開と保留中の取消・失効を検証する。
 - [x] `keyveil history --stats` に既存の絞り込みを適用する。受付だけの要求、終了記録との重複、結果不明、履歴が空の場合を確認する。
 
 ### 実行前プレビュー
@@ -21,7 +21,7 @@
 
 ## 認証方式の表示と入力
 
-ローカルの AI Sudo（CLI ・ MCP）と nh は `~/.config/keyveil/config.toml` の次の設定を共有する。[Home Manager](../phase-6-desktop/desktop.md#configtoml) では `services.keyveil.settings.agent_sudo.auth_mode` に同じ値を指定する。
+ローカルの AI Sudo（CLI ・ MCP）と nh は `$XDG_CONFIG_HOME/keyveil/config.toml`（既定 `~/.config/keyveil/config.toml`）の次の設定を共有する。[Home Manager](../phase-6-desktop/desktop.md#configtoml) では `services.keyveil.settings.agent_sudo.auth_mode` に同じ値を指定する。
 
 ```toml
 [agent_sudo]
@@ -42,11 +42,13 @@ auth_mode = "either"
 
 `keyveil sudo --impact 説明 -- /絶対パス [引数…]` は起動時の作業場所を保持し、引数を一つずつ引用して表示する。[実行元の判別](identity.md) では直近の既知ハーネスを検出し、環境マーカーと公開起動オプションを推定に使う。申告で検出を上書きしない。
 
-専用表示サービス、`keyveild`、CLI、nh プラグインは同じ版を使う。展開した内容の時刻付き提示通知と表示権を確認し、systemd user service で sudo を起動する。起動先はビルド時に固定し、NixOS 用は `/run/wrappers/bin/sudo`、一般 Linux 用は `/usr/bin/sudo` を使う。既定は `-k -A --`。sudo の標準入力は閉じ、認証案内を専用の制御端末で受け、標準出力と標準エラーは呼び出し元へ渡す。
+専用表示サービス、`keyveild`、CLI、nh プラグインは同じ版を使う。展開した内容の時刻付き提示通知と表示権を確認し、systemd user service で sudo を起動する。起動先はビルド時に固定し、NixOS 用は `/run/wrappers/bin/sudo`、一般 Linux 用は `/usr/bin/sudo` を使う。既定は `-k -A --`。sudo の標準入力は閉じ、認証案内を専用の制御端末で受け、CLI では標準出力と標準エラーを呼び出し元へ渡す。[MCP](../phase-12-remote/remote.md#mcp-サーバー) の応答には含めない。
 
 `auth_mode = "yubikey"` 以外では、sudo が `keyveil-ai-askpass` を呼ぶと実行内容を表示したまま入力を受け付ける。専用表示サービスが[応答先](../phase-6-desktop/desktop.md#sudo-の応答先)に加えて、起動した sudo と親の PID、引数列、作業場所を照合し、元のパイプへ直接回答する。sudo が再度 AskPass を呼ぶと、同じ確認画面で再入力できる。
 
-`agent_sudo.use_auth_cache = true` の場合は表示確認から 3 秒待ち、`-k` を外す。同じ daemon と呼び出し元のセッション ID の組に限り、専用端末を再利用する。端末は要求終了後に 5 分間使われなければ閉じる。認証記録の有効性は sudo が判定する。
+CLI と MCP で `agent_sudo.use_auth_cache = true` の場合は表示確認から 3 秒待ち、`-k` を外す。同じ daemon と呼び出し元のセッション ID の組に限り、専用端末を再利用する。端末は要求終了後に 5 分間使われなければ閉じる。認証記録の有効性は sudo が判定する。
+
+nh はこの設定にかかわらず `-k` を付け、AI セッションのキャッシュと前回のコマンドを使わない。
 
 一時サービスを起動するときは、[systemd 254 で追加された環境変数展開の制御](https://man7.org/linux/man-pages/man1/systemd-run.1.html)に依存しないよう、CLI と実行時ディレクトリのパスにドル記号、パーセント記号、引用符、バックスラッシュ、制御文字、親ディレクトリ要素がある場合は起動を拒否する。対象コマンドの引数はこの制限を受けない。
 
@@ -62,7 +64,7 @@ CLI と実行対象は一般ユーザーが書き換えられない root 管理�
 
 ## 診断と履歴
 
-`keyveil history --type agent-sudo --harness codex --since 24h` で絞り込む。`--result failed --json` は失敗した終了記録を JSON 配列で返す。`keyveil logs --follow` は user unit の journal を追跡する。
+`keyveil history --type agent-sudo --harness codex --since 24h` で CLI ・ MCP の昇格要求を絞り込む。SSH 先の実行は接続元で `--type ssh-sudo` を使う。`--result failed --json` は失敗した終了記録を JSON 配列で返す。`keyveil logs --follow` は user unit の journal を追跡する。
 
 履歴が有効な場合、受付記録を保存できなければ実行を開始しない。終了記録を保存できない場合、CLI は標準エラーに警告を出し、元の終了コードを返す。履歴に受付だけが残っても、対象の処理は完了している場合がある。
 

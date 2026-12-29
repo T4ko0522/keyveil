@@ -23,7 +23,7 @@ dbus-update-activation-environment --systemd XDG_RUNTIME_DIR XDG_SESSION_ID WAYL
 
 ### コンポジター固有の IPC（任意）
 
-既定の表示先はコンポジターが選びます。Wayland で出力名が取得できれば `overlay.output` で固定できます。どちらも以下の IPC 変数は不要です。
+既定の表示先はコンポジターが選びます。Wayland で出力名が取得できれば `overlay.output` で固定できます。どちらも以下の IPC 変数は不要です。[ローカルの AI Sudo と認可サービスの入力画面](../../docs/phase-2-overlay/overlay.md#表示設定と操作)には、依頼元のテーマや出力先の指定は反映されません。
 
 要求開始時の作業モニターの選択（`follow_active_output`）、モニター別設定、全画面判定、キーボード配列の表示には固有の IPC を使います。利用する場合だけ、上のコマンドに対象セッションの変数を 1 つ追加し、リンク先の手順で出力を照会してください。全画面状態が不明な場合も `hide_on_fullscreen = true` では表示が隠れます。
 
@@ -40,7 +40,7 @@ dbus-update-activation-environment --systemd XDG_RUNTIME_DIR XDG_SESSION_ID WAYL
 AI Sudo、`sudo -A`、OpenPGP、SSH、Git HTTPS には追加の条件があります。以下を満たさない場合は既存の認証先を維持し、常駐と通知の準備を進めてください。
 
 - logind セッションが `Type=wayland`、`Remote=no`、`Active=yes`、`LockedHint=no` の状態で確認します。
-- **ユーザーが起動する場合**は [NixOS の `services.keyveil.userCompositor`](../distribution/nixos.md#ユーザー起動のコンポジター) または [AppImage の `user_compositor`](../distribution/appimage.md#ユーザー起動のコンポジター) で実行ファイルと所属先を明示します。認証先を切り替える前に `keyveil-display-connect --check`（AppImage は `/opt/keyveil/bin/keyveil-display-connect --check`）で `seat0` の前景セッションと指定した所属先の条件を確認します。
+- **ユーザーが起動する場合**は、[NixOS](../distribution/nixos.md#ユーザー起動のコンポジター) で標準の Niri または Sway の片方だけが有効なら自動選択できます。それ以外では `services.keyveil.userCompositor`、[AppImage](../distribution/appimage.md#ユーザー起動のコンポジター) では `user_compositor` に実行ファイルと所属先を指定します。認証先を切り替える前に `keyveil-display-connect --check`（AppImage は `/opt/keyveil/bin/keyveil-display-connect --check`）で `seat0` の前景セッションと接続相手の照合結果を確認します。
 - **システムサービスとして起動する場合**は `systemctl show desktop-compositor.service -p ActiveState -p MainPID` に実際のサービス名を指定します。`active` なサービスの `MainPID` が Wayland 接続相手の PID と一致し、そのプロセスが対象ユーザーの UID で動作して対象のログインセッションに属する必要があります。専用ユーザーのソケットアクセスも確認してください。
 
 起動方法に合う表示先の指定は [NixOS](../distribution/nixos.md#認可サービスの設定) または [AppImage](../distribution/appimage.md#認可サービスの設定) の手順で確認してください。

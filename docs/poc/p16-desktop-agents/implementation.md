@@ -47,6 +47,8 @@ UID 1001 に別ユーザーのパスワードを渡すと終了コード 127 で
 
 ## 本体の systemd ユーザー要求
 
+この節と次の隔離 Sway の試験は、ユーザー向けの応答機能を廃止する前の記録。現行の `keyveil-systemd-agent` は `--user` を受け付けない。[システム全体向けの試験](#本体のシステム全体向け応答)を参照する。
+
 ```sh
 nix develop -c cargo build -p keyveil-credentials --bin keyveil-systemd-agent
 KEYVEIL_SYSTEMD_AGENT="$PWD/target/debug/keyveil-systemd-agent" nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-desktop-poc --test password_agent keyveil_withdraws -- --ignored

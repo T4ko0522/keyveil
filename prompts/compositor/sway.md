@@ -1,6 +1,8 @@
 # Sway
 
-[セッション共通の準備](common.md)に沿って、既存の起動方法と systemd 連携を確認してください。新規に起動する場合はディスプレイマネージャーの Sway セッション、またはログイン済み TTY で `sway` を使います。NixOS の[認可サービス](../distribution/nixos.md#ユーザー起動のコンポジター)では、標準の Sway を前景セッションの所属先で照合します。
+[セッション共通の準備](common.md)に沿って、既存の起動方法と systemd 連携を確認してください。新規に起動する場合はディスプレイマネージャーの Sway セッション、またはログイン済み TTY で `sway` を使います。
+
+[NixOS の自動設定](../distribution/nixos.md#ユーザー起動のコンポジター)では、標準の Sway が前景のログインセッションに属することを確認します（`placement` は `session`）。ユーザーサービスで起動する構成では `placement` に `user-manager` を指定します。[AppImage の設定例](../distribution/appimage.md#ユーザー起動のコンポジター)も実際の起動方法に合わせてください。
 
 [固有の IPC](common.md#コンポジター固有の-ipc任意) を使う場合は、`SWAYSOCK` が対象のソケットを指し、`swaymsg -t get_outputs` で有効な出力を取得できることを確認します。
 

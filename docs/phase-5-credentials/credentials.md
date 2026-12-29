@@ -6,6 +6,8 @@
 - [x] GPG 復号と OpenSSH の鍵読み込みで入力・省略・取消を試す。
 - [x] Git CLI ・ Lazygit の署名と SSH 接続で入力・省略・取消を試す。
 
+以下の直接起動による検証には[認可移行](../adr/0004-broker-trust-boundary.md)前の記録を含む。現行の管理対象は [OpenPGP](#認証元との接続) と [SSH](#ssh-の応答先) の各サービスを通す。
+
 ## 表示権の検証
 
 Rune Runtime で入力欄の Enter、確認ボタン、折りたたみと取消を検証した。入力・確認後はキーボードを解放し、`ContinueNotification` で同じ表示権を通知に切り替えてから回答を渡す。単独の入力・確認では回答の送信後に青いチェックで「完了」と表示する。実カードの残り回数取得は未検証。
@@ -20,9 +22,9 @@ Rune Runtime で入力欄の Enter、確認ボタン、折りたたみと取消�
 
 ## SSH の応答先
 
-NixOS で `services.keyveil.credentialBroker.ssh.enable` を有効にし、`keys` に鍵名、`destinations.<別名>` に `host`、`user`、`port`（既定 22）と任意の `identity`（鍵名）を登録する。専用 UID `keyveil-ssh` が読める `/var/lib/keyveil-ssh/known_hosts` に確認済みのホスト鍵を、同じディレクトリの `keys/<鍵名>` と `keys/<鍵名>.pub` に鍵ペアを別途配置する。秘密鍵は Nix ストアに入れない。ホスト鍵の自動登録、デスクトップの SSH 設定と agent の共有、転送は行わない。
+[AppImage](../../prompts/distribution/appimage.md#認可サービスの設定) では管理者の導入設定に鍵名と接続先を登録する。NixOS では `services.keyveil.credentialBroker.ssh.enable` を有効にし、`keys` に鍵名、`destinations.<別名>` に `host`、`user`、`port`（既定 22）と任意の `identity`（鍵名）を登録する。専用 UID `keyveil-ssh` が読める `/var/lib/keyveil-ssh/known_hosts` に確認済みのホスト鍵を、同じディレクトリの `keys/<鍵名>` と `keys/<鍵名>.pub` に鍵ペアを別途配置する。秘密鍵は Nix ストアに入れない。ホスト鍵の自動登録、デスクトップの SSH 設定と agent の共有、転送は行わない。
 
-- 接続は `keyveil-ssh [-t|-T] [-l ユーザー] [-p ポート] [ユーザー@]別名`。ユーザーとポートの指定は登録内容との一致を求める。
+- 接続は `keyveil-ssh [-t|-T] [-l ユーザー] [-p ポート] [ユーザー@]別名`。ユーザーとポートの指定は登録内容との一致を求める。対話接続は手元の端末サイズの変更に追従する。`-T` で端末を割り当てない場合は対象外。
 - 鍵の登録・確認・削除は `keyveil-ssh-add 鍵名`、`keyveil-ssh-add -T 鍵名`、`keyveil-ssh-add -d 鍵名`。Git の SSH 署名には `gpg.ssh.program` に `keyveil-ssh-keygen`、`user.signingKey` に登録した鍵名を指定する。
 
 サービスは操作ごとに OpenSSH の子プロセスと非公開の接続元を照合する。AskPass も応答直前に親の実行ファイルと読み取りパイプを再確認する。デスクトップからの直接呼び出しには応答しない。認証後の専用 `LocalCommand` を確認すると入力経路を閉じ、接続完了を通知する。署名完了は `ssh-keygen` が正常終了した場合に限る。
@@ -51,7 +53,7 @@ Git では Home Manager の [gitSigning](../phase-6-desktop/desktop.md) を使�
 
 ## 署名のタッチ待機
 
-OpenPGP は `BEGIN_SIGNING` の後、[検出器から転送されたヒント](../phase-3-daemon/daemon.md#openpgp-のタッチ待機)で「タッチ待ちの可能性」を表示する。SSH は管理下の OpenSSH から来た `SSH_ASKPASS_PROMPT=none` の通知が、[ユーザーの操作を求める署名](https://github.com/openssh/openssh-portable/blob/master/sshconnect2.c)の定型文と鍵種に一致した場合に限り待機を表示する。通知の終了だけでは成功を表示しない。専用 UID での実カード操作は未検証。
+OpenPGP は `BEGIN_SIGNING` の後、[検出器から転送されたヒント](../phase-3-daemon/daemon.md#openpgp-のタッチ待機)で「タッチ待ちの可能性」を表示する。SSH は管理下の OpenSSH から来た `SSH_ASKPASS_PROMPT=none` の通知が、[ユーザーの操作を求める署名](https://github.com/openssh/openssh-portable/blob/master/sshconnect2.c)の定型文と鍵種に一致した場合に限り待機を表示する。タッチ案内と署名結果は[クライアント側の通知](../../crates/credentials/src/signing.rs)で扱い、専用 UID の入力画面とは分ける。通知の終了だけでは成功を表示しない。専用 UID での実カード操作は未検証。
 
 ## 移行前の実機の SSH 接続
 
@@ -73,7 +75,7 @@ Pinentry の旧版で表示権が有効なまま約 371 ms で取消を決める
 
 ## 技術検証からの提言
 
-[P10](../poc/p10-secret-input/summary.md) の入力はアダプター内で要求ごとに生成する。応答先への書き込み後は即座に破棄し、失効後の再送を禁止する。[P11](../poc/p11-pinentry/summary.md) のカウンターにはキー・要求・ PIN 種別と鮮度の確認が必要。確認できない値は不明として扱う。AskPass の確認は終了状態だけを返す。ロック検出の遅延が残るため、既存の認証経路を維持する。
+[P10](../poc/p10-secret-input/summary.md) の入力値は要求ごとに分ける。応答先への書き込み後は即座に破棄し、失効後の再送を禁止する。[P11](../poc/p11-pinentry/summary.md) のカウンターにはキー・要求・ PIN 種別と鮮度の確認が必要。確認できない値は不明として扱う。AskPass の確認は終了状態だけを返す。ロック検出の遅延が残るため、既存の認証経路を維持する。
 
 ## 実機のロックと応答先切断
 

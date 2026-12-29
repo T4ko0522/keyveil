@@ -14,7 +14,7 @@
 - [x] [Assuan の処理](../../crates/credentials/src/pinentry.rs) に `SETREPEATERROR` と `SETREPEAT` を追加する。再入力を求められた `GETPIN` では同じ画面で 2 欄を照合し、一致した場合だけ `S PIN_REPEATED` をデータ応答の前に返す。不一致で認証を試行しない。
 - [x] `MESSAGE` を入力欄のない案内として扱う。`RESET`、取消、切断、ロック時に入力を破棄し、次の要求に確認欄やエラーを持ち越さない。
 
-完了条件は、通常入力・再入力の一致と不一致・取消・情報表示の応答順を模擬会話で確認し、既存の残り試行回数による入力停止を維持すること。
+完了条件は、通常入力・再入力の一致と不一致・取消・情報表示の応答順を模擬会話で確認し、[模擬カウンター](../poc/p11-pinentry/summary.md)で残り 1 回とロック時の入力停止を維持すること。実際の GnuPG から届く[残り回数の案内](../phase-5-credentials/credentials.md#pin-残り回数の接続調査)は表示だけに使う。
 
 参考 Psst の [再入力の指定](https://github.com/phisch/psst/blob/851c599c599e1dbaba48c6336ff41971f210826e/crates/pinentry/src/lib.rs#L152-L179)、[一致判定](https://github.com/phisch/psst/blob/851c599c599e1dbaba48c6336ff41971f210826e/crates/ui/src/lib.rs#L222-L245)、[応答順のテスト](https://github.com/phisch/psst/blob/851c599c599e1dbaba48c6336ff41971f210826e/crates/pinentry/src/lib.rs#L364-L375)。
 

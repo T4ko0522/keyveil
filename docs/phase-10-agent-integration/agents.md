@@ -11,15 +11,15 @@
 
 ## 連携のセットアップ
 
-CLI の登録・解除は `claude`、`codex`、`opencode`、`pi` を対象とする。Claude Code は[既存設定](../../integrations/claude/settings.json)と共存させる。Codex は `$CODEX_HOME/hooks.json`（未指定時は `~/.codex/hooks.json`）へ追記し、`config.toml` と信頼の設定は変更しない。OpenCode は `$XDG_CONFIG_HOME/opencode/plugins`（未指定時は `~/.config/opencode/plugins`）へ専用ファイルを置き、既存の実行元表示プラグインと権限設定を保持する。Home Manager の専用オプションがあるのは Claude Code のみ。
+CLI の登録・解除は `claude`、`codex`、`opencode`、`pi` を対象とする。Claude Code は[既存設定](../../integrations/claude/settings.json)と共存させる。Codex は `$CODEX_HOME/hooks.json`（未指定時は `~/.codex/hooks.json`）へ追記し、`config.toml` と信頼の設定は変更しない。OpenCode は `$XDG_CONFIG_HOME/opencode/plugins`（未指定時は `~/.config/opencode/plugins`）へ専用ファイルを置き、既存の実行元表示プラグインと権限設定を保持する。Pi は [専用の拡張](#pi-の閉域検証)を登録する。Home Manager の専用オプションがあるのは Claude Code のみ。
 
 AppImage 版では、イメージと同じディレクトリにそのファイルを指す `keyveil` シンボリックリンクを作成する。フックはこのリンクから毎回展開実行するため、FUSE がなくても動作する。以前の登録は `agents status` で更新の案内を確認する。
 
 | 操作 | 契約 |
 | --- | --- |
 | `keyveil agents status` | 全ハーネスの状態を読み取り専用で表示。設定先の異常や配置先・起動方式の変更は対象ごとに報告し、最後に終了コード 1 を返す |
-| `keyveil agents install` | 選択した連携を追加。配置先や起動方式が変わった場合は管理記録と一致する登録だけを更新 |
-| `keyveil agents uninstall` | Keyveil が追加したと確認できる項目だけを削除 |
+| `keyveil agents install <対象> [--apply]` | 登録・更新内容を表示。`--apply` で追加または管理記録と一致する登録を更新 |
+| `keyveil agents uninstall <対象> [--apply]` | 解除内容を表示。`--apply` で Keyveil が追加したと確認できる項目だけを削除 |
 
 配置先を変えたら、新しい CLI で `keyveil agents install <対象>` の差分を確認し、`--apply` を付けて再実行する。更新・解除が中断した場合は同じ操作を再実行する。処理中の管理記録から置換前後のどちらのファイルかを特定し、登録内容と照合する。古い退避ファイルだけでは管理元を判定しない。
 
@@ -34,7 +34,7 @@ AppImage 版では、イメージと同じディレクトリにそのファイ�
 
 参考 bb-auth の [設定の合成と更新判定](https://github.com/anthonyhab/bb-auth/blob/8dbe64985ce54ace1bb0d1de16decf69c655150e/integrations/agent/Installer.cpp#L211-L256)と [導入・解除のテスト](https://github.com/anthonyhab/bb-auth/blob/8dbe64985ce54ace1bb0d1de16decf69c655150e/tests/test_agents_installer.py#L72-L129)。
 
-## 部分検証済み
+## Claude Code の設定と検証
 
 対象は Claude Code の Bash。直接の sudo ・ pkexec だけを終了コード 2 で拒否する。判別不能な式、不正な入力、入力上限超過は許可を出さず通常判断へ戻す。登録には onFailure を指定しない。[公式フック仕様](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)では、起動失敗、タイムアウト、0 ・ 2 以外の終了は通常の権限判断へ進むため、権限境界には使えない。閉域での実測は以下に記す。参考は [bb-auth の BSD-3-Clause](https://github.com/anthonyhab/bb-auth/blob/8dbe64985ce54ace1bb0d1de16decf69c655150e/LICENSE)。
 

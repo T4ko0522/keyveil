@@ -1,7 +1,6 @@
 # 対応環境の拡張
 
-- [ ] Hyprland、Sway、NixOS 以外の環境で同じ操作を確認する。
-- [ ] PIV、PKCS#11、age、VPN、KeePassXC、OTP を経路ごとに評価する。
+[検証範囲](#検証範囲)には配布物と実行環境の組み合わせを、[経路別評価](#追加候補の経路別評価)には連携ごとの実測と未確認の操作を記す。
 
 ## 完了条件
 
@@ -10,17 +9,9 @@
 
 仕様の段階 4 に従い、確認できた機能と制約を環境別に公開する。
 
-## 外部依存の分離計画
-
-1. P0 配布元に署名と AskPass の実装を揃える。管理操作の実行パスをビルド時に確定し、ホストの PAM 設定を読み取り専用で診断する。
-2. P1 診断を表示・認証・常駐環境に広げる。配布用 unit と描画資源を一元管理し、Git 署名・ Pinentry ・ SSH を個別に選択できるようにする。
-3. P2 systemd と logind の呼び出しを集約し、コンポジターごとの差を分離する。一般 Linux の標準配置と各 IPC の応答を検証する。
-
-実機での切り替えは [移行判断](../adr/0002-host-integration.md) に従う。
-
 ## 配布とホストの分担
 
-NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linux` を選ぶ。Home Manager の `targets.genericLinux.enable` が有効なら `.#linux` が選ばれる。明示的に選ぶ場合は `services.keyveil.package = inputs.keyveil.packages.${pkgs.stdenv.hostPlatform.system}.linux;` を指定する。どちらも描画用ライブラリとフォントを配布し、ホストの sudo と管理対象コマンドの位置をビルド時に固定する。Nix を使わず Cargo でビルドする場合、これらの既定位置は `/usr/bin`。
+NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linux` を選ぶ。Home Manager の `targets.genericLinux.enable` が有効なら `.#linux` が選ばれる。明示的に選ぶ場合は `services.keyveil.package = inputs.keyveil.packages.${pkgs.stdenv.hostPlatform.system}.linux;` を指定する。どちらも描画用ライブラリとフォントを配布し、ホストの sudo と管理対象コマンドの位置をビルド時に固定する。通常の Linux 向けに Cargo でビルドする場合、ホストコマンドの既定位置は `/usr/bin`、AI Sudo の入力ヘルパーは `/opt/keyveil/bin/keyveil-ai-askpass`。PAM と鍵の管理はホスト側で行う。既存の常駐処理や署名設定からの切り替えは [移行判断](../adr/0002-host-integration.md) を参照する。
 
 ### 認可サービスの導入と復旧
 
@@ -46,11 +37,17 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 ### AppImage の作成
 
-標準の Linux 環境で `cargo build --locked --release --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials -p keyveil-distribution` を実行し、同じ CPU 向けの環境で `nix run .#appimage -- target/release` に渡す。Nix 用の実行ファイルは使えない。作業ディレクトリに AppImage と SHA-256 ファイルを出力する。
+[パッケージ処理](../../nix/appimage.nix)には、同じ CPU 向けの通常の Linux バイナリと `target/release/plugins` 以下の SSH ・ age ・ PKCS#11 が必要。Nix 用の実行ファイルは使えない。
+
+1. [ワークフローのビルド手順](../../.github/workflows/appimage.yml)に従い、Flake が固定した age-plugin-yubikey、yubico-piv-tool、OpenSC のソースをビルド環境内の `/sources/age`、`/sources/piv`、`/sources/opensc` に用意する。
+2. Debian 12 のビルド環境で依存パッケージを導入し、リポジトリのルートから [`bash packaging/appimage/plugins.sh`](../../packaging/appimage/plugins.sh) を実行する。同じ環境で `cargo build --locked --release --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials -p keyveil-distribution` を実行する。
+3. 成果物を共有する Nix 環境で `nix run .#appimage -- target/release` を実行する。作業ディレクトリに AppImage と SHA-256 ファイルを出力する。
 
 [配布用ワークフロー](../../.github/workflows/appimage.yml)は手動実行または `v*` タグで Debian 12 上の x86_64 版をビルドし、展開実行を検証し、FUSE を利用できるランナーでは通常起動も試して成果物を保存する。`v*` タグの push 時のみ、同じタグの GitHub Release を作成し、AppImage と SHA-256 ファイルを添付する。既存の Release では同名のファイルを上書きし、下書きなら公開する。[導入と復旧](../../prompts/distribution/appimage.md)を参照。
 
 ## 検証範囲
+
+以下のユーザー起動と AI Sudo のパスワード入力の検証結果は、[AppImage の公開タグ `v0.1.0` と `v0.1.1`](../../prompts/distribution/appimage.md#認可サービスの設定) には適用できない。
 
 [AppImage の実セッション試験](../../crates/distribution/tests/user_display_guest.rs)はネットワークを切った Debian 13 の KVM（x86_64、Linux 6.12、systemd 257.13、Sway 1.10.1）で実施した。Debian 12 向けのローカルビルドを展開実行し、greetd から UID 1000 でログインした。通常起動の `session` と `systemd-run --user --scope` による `user-manager` の両方で、出力したユーザー unit から常駐を開始し、`sudo -A` と AI Sudo でゲストの PAM パスワード認証後に `id -u` が `0` を返した。Esc による取消、所属先と実行ファイルの不一致の拒否、変更済み設定の保護、復元後の撤去も確認した。
 
@@ -68,13 +65,13 @@ Nix の `.#default` と `.#linux` でも同じ拒否・復元試験に成功し�
 
 同じ NixOS パッケージで [nh の構成切り替え](../poc/p05-sudo-lifecycle/implementation.md#nh-による構成の切り替え)と [Pinentry、SSH、sudo、Git HTTPS の正規操作・拒否](../../poc/agent/tests/managed.rs)も再検証した。秘密入力と PAM はゲスト内の試験用データで、カードのタッチは模擬した。
 
-以下には認可移行前の検証も含む。
+以下は環境別の補足記録。Pinentry と AskPass の直接起動は認可移行前の試験。
 
 | 対象 | 確認した範囲 |
 | --- | --- |
 | Git Flake | 認証用の実行ファイルと関連モジュールのソース一式の収録、起動元のプログラムと nh プラグインの指定を確認 |
 | Home Manager | 一般 Linux と NixOS のパッケージ選択、個別連携、配布版 unit の参照を評価。ホストには未適用 |
-| AppImage（x86_64） | [CI で FUSE 起動](https://github.com/T4ko0522/keyveil/actions/runs/51330341440)を確認。Debian 12 ・ Ubuntu 24.04.5 ・ Fedora 45 ・ Arch Linux のコンテナで展開実行し、CLI、Pinentry、固定リンク、Polkit ・ systemd への振り分けを確認。実セッションでの常駐と認証は未確認 |
+| AppImage（x86_64） | [CI で FUSE 起動](https://github.com/T4ko0522/keyveil/actions/runs/51330341440)を確認。Debian 12 ・ Ubuntu 24.04.5 ・ Fedora 45 ・ Arch Linux のコンテナで展開実行し、CLI、Pinentry、固定リンク、Polkit ・ systemd への振り分けを確認。これらのコンテナでは実セッションの常駐と認証は未検証 |
 | Debian Bookworm | Nix のないコンテナでコマンド配置、実行前プレビュー、CLI、診断、デーモンの対象 50 件と隔離 D-Bus でのセッション試験が成功。実機 D-Bus 用 2 件は対象外 |
 | Niri | 実セッションで出力・全画面状態、配列、layer shell、presentation を照会 |
 | Sway | 隔離した Sway 1.12 で [SSH AskPass のフォーカス・失効・クリップボード](../poc/p10-secret-input/implementation.md#実-cli-からのフォーカス要求と失効)を検証 |
@@ -97,12 +94,14 @@ nix develop --command cargo test --locked --manifest-path poc/Cargo.toml -p keyv
 | --- | --- |
 | 常駐と表示権 | 同一ユーザーの Unix ソケットと絶対パスの `XDG_RUNTIME_DIR` を使う。デーモンに対象の `XDG_SESSION_ID` が渡らない場合、または system bus で logind の状態を取得できない場合は要求を拒否する |
 | 表示と入力 | Wayland、layer shell、libwayland-client、libxkbcommon、フォントが必要。出力の追従・全画面判定・配列表示はコンポジターの IPC を使う。全画面時に隠す設定では状態不明でも隠す。Fcitx5 の入力方式とデスクトップ通知はセッションバスを使う |
-| AI Sudo | 専用 UID での時刻付きの表示確認、systemd ユーザーマネージャー、cgroup v2、procfs、制御端末、sudo が必要。取消に備え、専用サービスの `cgroup.events` を読めて `cgroup.kill` に書き込めることを起動前に確認する。PAM とキー登録はホストで管理する。認証拒否の判別とログ閲覧には journal の参照権限も必要 |
+| 認可用の表示先 | [システムサービスまたはユーザー起動のコンポジター](../phase-8-security/security.md#起動照合)を指定する。ユーザー起動では `SO_PEERPIDFD`、`GetUnitByPIDFD` と対象ユーザーからの `/proc/<PID>/exe` の参照が必要 |
+| ローカルの AI Sudo | 専用 UID での時刻付きの表示確認、systemd ユーザーマネージャー、cgroup v2、procfs、制御端末、sudo が必要。取消に備え、専用サービスの `cgroup.events` を読めて `cgroup.kill` に書き込めることを起動前に確認する。PAM とキー登録はホストで管理する。認証拒否の判別とログ閲覧には journal の参照権限も必要 |
 | タッチと装置 | sudo は待機ファイルと inotify、[OpenPGP](../phase-3-daemon/daemon.md#openpgp-のタッチ待機) は外部検出器、[SSH](../phase-5-credentials/credentials.md#署名のタッチ待機) は OpenSSH の AskPass 通知を使う。USB の sysfs で確認した Yubico 製品の接続だけではタッチを確定しない |
 | 署名・接続 | [管理用の鍵と接続先](../phase-5-credentials/credentials.md#ssh-の応答先)、専用のエージェントが必要。Git のローカル指定はユーザー設定より優先される |
+| GNOME Keyring ・ SSH 先の AI Sudo | Nix パッケージには `keyveil-keyring` と `keyveil-ssh-sudo` を収録。AppImage はどちらも収録しない |
 | 実行元と差分 | procfs の祖先プロセスとハーネス別の設定・フックを参照する。`/nix/store` の照合は Nix ラッパーの識別に限る。識別できない場合は前回の引数を表示しない |
 
-配布版の Claude フックは同じパッケージの CLI を直接呼ぶ。ソースの設定をそのまま使う場合だけ、CLI を PATH から解決する。
+Nix パッケージの Claude フックは同じパッケージの CLI を直接呼ぶ。ソースの設定をそのまま使う場合だけ、CLI を PATH から解決する。
 
 開発シェルは検証用に dbus-daemon、systemd-analyze、xkbcli、unshare を提供する。隔離画面での検証には、対象に応じて Sway、foot、grim、wl-clipboard、Niri、Xvfb などを別途用意する。
 
@@ -122,6 +121,8 @@ nix develop --command cargo test --locked --manifest-path poc/Cargo.toml -p keyv
 
 ### OpenVPN と KeePassXC の入力経路
 
+この節と後述の実 AskPass UI の試験は認可移行前の記録。現行の [SSH AskPass](../phase-5-credentials/credentials.md#ssh-の応答先) はデスクトップから直接起動しても回答しない。
+
 [Rust 試験](../../poc/credentials/tests/applications.rs)は bubblewrap で外部通信と実ホームを遮断する。試験用 UI からの回答と取消を、本体の `askpass::run` に渡す。本体モジュールをソース参照しており、アプリケーション側との接続は試験内のアダプターで行う。
 
 ```sh
@@ -134,11 +135,23 @@ nix develop -c nix shell nixpkgs#openvpn nixpkgs#keepassxc -c cargo test -j1 --l
 
 対象 3 件が成功。画面、表示権、ロック後の回答破棄はこの試験の対象外で、製品の専用連携は追加していない。
 
+### OpenVPN と実 AskPass UI
+
+外部通信を遮断し、OpenVPN 2.6.23 の管理用 Unix ソケットと実 SSH AskPass を専用 Sway ・実デーモン・模擬 logind で接続した。通常要求では入力後の Escape とロックで回答が破棄され、次の要求で管理チャネルがダミーのユーザー名とパスワードを受理した。
+
+[追加質問の試験](../../poc/overlay/tests/openvpn.rs)では、`static-challenge` を受けてパスワードと追加回答を別々の画面に入力した。追加回答の入力後に Escape またはロックで取り消すと、先のパスワードも含めて認証コマンドを送らなかった。次の要求では異なる 2 値を `SCRV1` にまとめ、管理チャネルがユーザー名と回答を受理した。3 条件とも管理ソケット切断後に OpenVPN が終了した。接続処理は試験専用で、実 VPN の認証や OTP の方式・期限は未検証。
+
+認可移行前の `keyveil-ssh-askpass` と `keyveild` を debug ビルドし、ソフトウェア Vulkan ドライバーの JSON を `VK_DRIVER_FILES` に指定して実行した。
+
+```sh
+nix develop -c nix shell nixpkgs#sway nixpkgs#openvpn -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-poc-overlay --test openvpn -- --ignored
+```
+
 ### KeePassXC と実 AskPass UI
 
 [隔離 Sway の試験](../../poc/overlay/src/bin/wayland/applications.rs)では、一時データベースと実 SSH AskPass、実デーモン、専用 logind の模擬バスを使う。Wayland の入力先への接続完了を待ち、専用画面だけに仮想入力を送る。入力後の Escape、入力中のロックはどちらも回答を返さず、データベースの解除に失敗した。次の要求では回答で解除でき、3 条件が成功した。
 
-本体の AskPass とデーモン、PoC の Wayland ドライバを用意し、Sway と KeePassXC CLI を使える開発シェルで実行する。
+認可移行前の AskPass とデーモン、PoC の Wayland ドライバを用意し、Sway と KeePassXC CLI を使える開発シェルで実行した。
 
 ```sh
 poc/target/debug/wayland target/debug/keyveil-ssh-askpass --applications target/debug/keyveild "$(command -v keepassxc-cli)"
@@ -167,15 +180,3 @@ nix develop -c nix shell nixpkgs#keepassxc nixpkgs#xorg-server nixpkgs#xdotool -
 Pi では一時 HOME に Home Manager の 2 世代を順に適用した。`home.file.".pi/agent/extensions/keyveil-pre-tool-use.js".text` に拡張を指定し、実行先は隔離環境に配置した CLI とした。専用のモジュール設定は使っていない。
 
 登録前と解除後は疑似 sudo が実行され、登録中だけ拒否された。登録中も通常操作は成功し、CLI からの登録・解除は終了コード 1 で管理対象のリンクを保持した。宣言を外した後も他の管理対象の拡張と利用者の拡張が残った。
-
-## OpenVPN と実 AskPass UI
-
-外部通信を遮断し、OpenVPN 2.6.23 の管理用 Unix ソケットと実 SSH AskPass を専用 Sway ・実デーモン・模擬 logind で接続した。通常要求では入力後の Escape とロックで回答が破棄され、次の要求で管理チャネルがダミーのユーザー名とパスワードを受理した。
-
-[追加質問の試験](../../poc/overlay/tests/openvpn.rs)では、`static-challenge` を受けてパスワードと追加回答を別々の画面に入力した。追加回答の入力後に Escape またはロックで取り消すと、先のパスワードも含めて認証コマンドを送らなかった。次の要求では異なる 2 値を `SCRV1` にまとめ、管理チャネルがユーザー名と回答を受理した。3 条件とも管理ソケット切断後に OpenVPN が終了した。接続処理は試験専用で、実 VPN の認証や OTP の方式・期限は未検証。
-
-本体の `keyveil-ssh-askpass` と `keyveild` を debug ビルドし、ソフトウェア Vulkan ドライバーの JSON を `VK_DRIVER_FILES` に指定して実行する。
-
-```sh
-nix develop -c nix shell nixpkgs#sway nixpkgs#openvpn -c cargo test --locked --manifest-path poc/Cargo.toml -p keyveil-poc-overlay --test openvpn -- --ignored
-```

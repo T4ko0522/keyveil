@@ -2,6 +2,8 @@
 
 ## 隔離した Hyprland での再現手順
 
+この試験での SSH AskPass の直接起動は認可移行前の手順。現行版は[専用の SSH サービス](../../phase-5-credentials/credentials.md#ssh-の応答先)を通す。
+
 `nix develop` 内で次の対象をビルドする。PoC は短い一時パス、仮想画面で使える GPU レンダラー、Hyprland の Lua 設定と仮想入力プロトコルを必要とする。
 
 ```sh

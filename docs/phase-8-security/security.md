@@ -53,9 +53,9 @@ Cargo で credentials の表示・メモリ 40 件、Pinentry 14 件、応答領
 
 ### 起動照合
 
-NixOS の [AI Sudo と認証ブローカー](../../prompts/distribution/nixos.md#認可サービスの設定)は既定で無効。管理者が指定した固定 UID の表示先と、有効かつ未ロックのローカル Wayland セッションを要求ごとに[照合する](../../crates/daemon/src/logind/display.rs)。システムサービスでは接続相手の PID が `MainPID` と一致し、logind がその PID の所属セッションを返す必要がある。
+ローカルの AI Sudo と認証ブローカーは、[NixOS モジュール](../../prompts/distribution/nixos.md#認可サービスの設定)または [AppImage の導入設定](../../prompts/distribution/appimage.md#認可サービスの設定)で管理者が明示的に有効にする。管理者が指定した固定 UID の表示先と、有効かつ未ロックのローカル Wayland セッションを要求ごとに[照合する](../../crates/daemon/src/logind/display.rs)。システムサービスでは接続相手の PID が `MainPID` と一致し、logind がその PID の所属セッションを返す必要がある。
 
-ユーザー起動時は、[ブローカーごとのソケット](../../nix/user-display.nix)から[接続役](../../crates/daemon/src/bin/keyveil-display-connect.rs)を要求時だけ起動する。接続役はログインユーザーの権限で動き、追加の Linux capability を持たない。ユーザーのランタイムディレクトリにある番号付き Wayland ソケットのうち、所有者・接続相手の UID と管理者が指定した実行ファイルが一致するものを選ぶ。照合不能な候補がある場合や、該当する候補が一つに決まらない場合は接続済み FD を渡さない。
+ユーザー起動時は、[配布時に設定したブローカーごとのソケット](../phase-7-compatibility/compatibility.md#ユーザー起動の表示先を配布する場合)から[接続役](../../crates/daemon/src/bin/keyveil-display-connect.rs)を要求時だけ起動する。接続役はログインユーザーの権限で動き、追加の Linux capability を持たない。ユーザーのランタイムディレクトリにある番号付き Wayland ソケットのうち、所有者・接続相手の UID と管理者が指定した実行ファイルが一致するものを選ぶ。照合不能な候補がある場合や、該当する候補が一つに決まらない場合は接続済み FD を渡さない。
 
 専用 UID のブローカーは探索前に [logind](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html) の通知を購読する。受け取った接続の UID を確認し、`SO_PEERPIDFD` で得た元の接続相手の pidfd を [systemd の GetUnitByPIDFD](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html) に渡す。[所属先の照合](../../crates/daemon/src/logind/display/user.rs)では `seat0` の前景とユーザーの表示先が一致することを求める。`session` は前景の scope に限定する。`user-manager` は[ログイン間で共有される](https://www.freedesktop.org/software/systemd/man/latest/pam_systemd.html)ユーザーマネージャー配下を許し、照合時に座席付きのログインがその 1 件だけであることを求める。指定した条件を満たせなくても他の方式に切り替えない。
 
@@ -65,7 +65,7 @@ NixOS の [AI Sudo と認証ブローカー](../../prompts/distribution/nixos.md
 
 実行ファイルの照合はログインユーザー権限の接続役に依存する。ユーザーが制御できる起動環境やライブラリ、実際の画面制御権は検証しない。同じ UID ・実行ファイル・所属先の別インスタンスが唯一の候補なら区別できず、同じプロセスの制御権返却・再取得も検知できない。[P22 の検証結果](../poc/p22-user-wayland/summary.md)
 
-CLI とビルド時に指定した nh プラグインは、実行ファイルと作業場所の参照を保持する。表示サービスは[提出内容](../../crates/cli/src/display/local/broker/submission.rs)から要求 ID、期限、キャッシュ設定、Invocation、両参照の識別情報を束ねたダイジェストを計算する。依頼元のテーマや出力先は採用しない。nh の元コマンドや差分は補足表示とし、実行する sudo の引数列を常に主表示に使う。
+CLI とビルド時に指定した nh プラグインは、実行ファイルと作業場所の参照を保持する。表示サービスは[提出内容](../../crates/cli/src/display/local/broker/submission.rs)から要求 ID、期限、キャッシュ設定、Invocation、両参照の識別情報を束ねたダイジェストを計算する。依頼元のテーマや出力先は採用しない。実行元の情報は申告として扱い、[認証方式の指定](../phase-4-agent-sudo/agent-sudo.md#認証方式の表示と入力)は案内とパスワード入力の可否にだけ使う。nh の元コマンドや差分は補足表示とし、実行する sudo の引数列を常に主表示に使う。
 
 時刻付きの提示通知を受けた後、キャッシュ有効時は表示サービスが 3 秒を計る。保留中は進めず、再提示後に残り時間を計る。実行サービスは[専用 UID からの直接接続](../../crates/cli/src/session/approval.rs)で、ダイジェスト、要求 ID、期限、キャッシュ設定、表示世代、提出元と実行先の PID、セッション ID を照合する。[デーモンの承認](../../crates/daemon/src/launch.rs)と許可ファイルも一度だけ消費し、起動直前に再照合する。ロック通知、期限切れ、接続断で失効し、実行中なら停止を要求する。管理対象の compositor は信頼する。提示通知は利用者が読んだことや明示的に同意したことを保証しない。
 

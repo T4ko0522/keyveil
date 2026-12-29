@@ -1,6 +1,6 @@
 # nh で NixOS を切り替える
 
-NixOS 側で [AI Sudo の専用表示サービス](../../docs/phase-8-security/security.md#起動照合)を構成し、Keyveil の [Home Manager モジュール](../../README.md) で次の設定を有効にする。表示サービスに接続できない場合は適用に進まない。
+NixOS 側で [AI Sudo の認可サービス](../../prompts/distribution/nixos.md#認可サービスの設定)を構成し、同じリビジョンの [Home Manager モジュール](../../prompts/distribution/nixos.md#home-manager-の連携設定) で次の設定を有効にする。表示サービスに接続できない場合は適用に進まない。
 
 ```nix
 services.keyveil = {

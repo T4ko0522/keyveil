@@ -230,6 +230,7 @@ in
 - `gitSigning` は OpenPGP と SSH の署名コマンドを両方切り替えます。既存リポジトリで使う署名方式のどれかが未準備なら `gitSigning = false;` にします。自動署名の設定は変わりません。
 - SSH プラグインで対話ログインを扱い、`sshAskpass` で `ssh-add` を管理します。SSH 連携を使わない場合は両方を `false` にします。プラグインだけを無効にすると `ssh` もエイリアスに変わります。[SSH の対象範囲](../../plugin/ssh/README.md)を確認してください。
 - [sudo の別名](../../docs/phase-6-desktop/desktop.md#端末での-sudo)には利用中のシェルを Home Manager で管理する必要があります。Polkit は既存のエージェントと競合しないようにし、切り戻し用に元の設定を控えます。
+- [GNOME Keyring](../../docs/phase-11-desktop-auth/desktop-auth.md#導入と復旧) の GCR 4 プロンプターを切り替える場合だけ `gnomeKeyring = true;` にします。既存のプロンプターと同時に登録できません。キーリングを保管するデーモンは停止しないでください。
 
 ```nix
 { config, lib, ... }:
@@ -248,8 +249,10 @@ in
     gitAskpass = true;
     sshAskpass = true;
     polkitAgent = true;
+    gnomeKeyring = false;
     systemdPasswordAgentSystemWide = true;
     settings = {
+      agent_sudo.mcp = false;
       touch = {
         openpgp_detector = true;
         waiting_file = lib.mkIf watchWaitingFile "/run/keyveil/pam-u2f-authpending";
@@ -264,6 +267,7 @@ in
   };
 
   systemd.user.services.keyveil-polkit-agent = lib.mkIf cfg.polkitAgent afterSession;
+  systemd.user.services.keyveil-keyring = lib.mkIf cfg.gnomeKeyring afterSession;
   systemd.user.services.keyveil-systemd-agent-system = lib.mkIf cfg.systemdPasswordAgentSystemWide afterSession;
 }
 ```
@@ -307,16 +311,22 @@ in
 
 `installSkill` は Keyveil のデータディレクトリに [AI Sudo の Skill](../../skills/keyveil-sudo/SKILL.md) を置きます。Codex の既存の承認ルールは維持し、切り替えを依頼されたときだけ引数なしの `codex-keyveil-switch` を使います。既存の専用ルールで旧ラッパーの絶対パスを指定している場合は、利用者の承認後に `lib.getExe' switch "codex-keyveil-switch"` の結果に更新してください。汎用の `nh` に許可を広げません。
 
-モデル表示と[実行前フック](../../docs/phase-10-agent-integration/agents.md#連携のセットアップ)は個別に選べます。実行前フックを希望する場合、Claude Code は `programs.claude-code.mutableSettings = false;` と `services.keyveil.claudePreToolUse = true;` を指定します。Codex ・ OpenCode は `keyveil agents install <対象>` で差分を確認し、承認後に `--apply` を付けて反映します。宣言管理されたファイルを CLI で上書きしません。
+モデル表示と[実行前フック](../../docs/phase-10-agent-integration/agents.md#連携のセットアップ)は個別に選べます。Claude Code の実行前フックを Home Manager で管理する場合は `programs.claude-code.mutableSettings = false;` と `services.keyveil.claudePreToolUse = true;` を指定します。フックを一括無効化している場合は有効にできません。
+
+CLI で管理する場合は `keyveil agents install <対象>` で差分を確認し、承認後に `--apply` を付けて反映します。対象は `claude`、`codex`、`opencode`、`pi` です。宣言管理されたファイルを CLI で上書きしません。
+
+[MCP](../../docs/phase-12-remote/remote.md#mcp-サーバー) を希望する場合だけ、AI Sudo の導入後に `services.keyveil.settings.agent_sudo.mcp = true;` を指定し、クライアントに `keyveil mcp` を stdio サーバーとして登録します。
 
 ## 動作確認
 
 1. [管理方法に応じて再適用](#本体の有効化と確認)し、新しい端末で `keyveil config check`、`keyveil reload`、`keyveil doctor`、`keyveil integrations` の順に実行します。[sudo の入力とタッチ通知](../authentication.md#一般の-sudo-の設定と確認)と有効にした認証の成功・取消を確認します。
-2. `systemctl --user is-active keyveil-polkit-agent.service keyveil-systemd-agent-system.service` のうち、有効にしたサービスだけを指定して稼働を確認します。実際の要求への応答は利用者の立ち会いで確認します。
+2. `keyveil-polkit-agent.service`、`keyveil-keyring.service`、`keyveil-systemd-agent-system.service` のうち、有効にしたサービスを 1 つずつ `systemctl --user is-active サービス名` で確認します。実際の要求への応答は利用者の立ち会いで確認します。
 3. `keyveil plugins list` で有効にした項目が `active` であることと、`command -v` で `ssh`、`nh`、[age-plugin-yubikey](../../plugin/age/README.md)、[pkcs11-tool と yubico-piv-tool](../../plugin/pkcs11/README.md) の参照先を確認します。カード操作には既存の PC/SC と対応する鍵が必要です。確認だけのためにシステム切り替えや昇格は実行しません。
 4. 対象の AI エージェントを再起動し、次回の通常利用時にモデル表示を確認します。実行前フックは `keyveil agents status` で確認し、Codex では利用者が `/hooks` で信頼設定を確認します。
 5. 失敗した連携は [Home Manager から順に戻し](#元の構成に戻す)、既存エージェント、フック、待機ファイル設定を復元します。システム要求への応答権限を撤回したら既存セッションを終了します。
 
 ## 元の構成に戻す
 
-進行中の処理を終了し、先に Home Manager の連携と手動設定を戻します。手動で指定した Git の `keyveil::` 付き URL を元に戻し、端末やアプリを開き直してください。NixOS の今回の設定を戻して再適用し、撤去した経路が `unavailable` になり、従来の認証手段が使えることを確認します。専用の鍵は自動削除されません。保管先の所有者とアクセス権を確認し、不要になった表示用のアクセス許可も取り消してください。
+進行中の処理を終了し、先に Home Manager の連携と手動設定を戻します。MCP の登録はクライアント側で外します。CLI で登録した実行前フックは `keyveil agents uninstall <対象>` で差分を確認してから `--apply` で解除します。手動で指定した Git の `keyveil::` 付き URL を元に戻し、端末やアプリを開き直してください。
+
+NixOS の今回の設定を戻して再適用し、撤去した経路が `unavailable` になり、従来の認証手段が使えることを確認します。専用の鍵は自動削除されません。保管先の所有者とアクセス権を確認し、不要になった表示用のアクセス許可も取り消してください。

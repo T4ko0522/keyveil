@@ -1,8 +1,10 @@
 # Phase 5　Pinentry と SSH
 
-隔離 Sway で SSH プラグインから一時鍵を使って接続し、認証後に[緑色の完了表示](credentials.md#ssh-接続の完了表示)を確認した。
+現行の[専用 UID による認証](credentials.md#認証元との接続)は [Phase 8](../phase-8-security/README.md) で検証した。以下の直接起動やデスクトップの agent を使った試験は認可移行前の記録。
 
-[SSH プラグイン](../../plugin/ssh/README.md)を実装。疑似端末と OpenSSH の設定評価で、非対話の呼び出し、`Match exec`、常駐サービス停止時の扱いを確認した。配布用の入口は[隔離接続で検証](credentials.md#ssh-接続の完了表示)。実機の設定は変更していない。
+隔離 Sway で SSH プラグインから一時鍵を使って接続し、認証後に[緑色の完了表示](credentials.md#ssh-の応答先)を確認した。
+
+[SSH プラグイン](../../plugin/ssh/README.md)を実装。疑似端末と OpenSSH の設定評価で、非対話の呼び出し、`Match exec`、常駐サービス停止時の扱いを確認した。配布用の入口は[隔離接続で検証](credentials.md#ssh-の応答先)。実機の設定は変更していない。
 
 単独の入力・確認では送信後に青いチェックを表示する。模擬応答で送信失敗・取消・切断時の抑止を確認し、隔離 Sway では Git AskPass の青いチェックと自動終了を確認した。
 
@@ -12,7 +14,7 @@ OpenPGP ・ SSH 署名の待機から完了まで同じパネルを維持する�
 
 [南京錠の解錠 #52](https://github.com/T4ko0522/keyveil/issues/52) を修正。当初は SSH 接続でも入力後に解錠していた。一時鍵で Git の SSH 署名・検証を行い、成功時だけ単独通知または模擬 AskPass への完了信号が出ることを確認した。実機のタッチ操作は未検証。
 
-[SSH のタッチ待機](credentials.md#ssh-のタッチ待機)を実装。[実機での SSH 署名](../poc/p07-touch/implementation.md#ssh-の待機通知)で待機表示とタッチ後の消去を確認した。模擬した OpenSSH の通知で鍵情報を含まない表示、待機列での終了、標準出力への応答がないことを確認した。
+[SSH のタッチ待機](credentials.md#署名のタッチ待機)を実装。[実機での SSH 署名](../poc/p07-touch/implementation.md#ssh-の待機通知)で待機表示とタッチ後の消去を確認した。模擬した OpenSSH の通知で鍵情報を含まない表示、待機列での終了、標準出力への応答がないことを確認した。
 
 実機の Niri 上で OpenPGP カードによる Git タグ署名と、SSH AskPass を使ったループバック接続に成功した。Pinentry と SSH AskPass の両方で、[認証元の切断後に表示待ちを取り消す修正](https://github.com/T4ko0522/keyveil/issues/37)を一時ソケットで検証した。実機での[ロックと応答先切断](credentials.md#実機のロックと応答先切断)も確認した。
 

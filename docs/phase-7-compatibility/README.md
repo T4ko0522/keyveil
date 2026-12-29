@@ -1,5 +1,9 @@
 # Phase 7　対応環境の拡張
 
+`v1.0.0` の配布に向け、本体 13 クレートと PoC が参照する本体 6 クレートの版を `cargo metadata --locked` で確認した。Nix の `default` と `linux` も `1.0.0` と評価された。
+
+[製品仕様](../../spec.md)・導入手順・検証記録を現行実装と照合し、認可移行前の実測と AppImage のリリース別の制約を明記した。見出しの参照切れ 4 件を修正し、Markdown 101 件の内部リンク、関連する Rust 試験、NixOS と Home Manager の設定評価、AppImage の設定例 2 通りの配置計画を確認した。
+
 [AppImage のユーザー起動の表示先 #114](https://github.com/T4ko0522/keyveil/issues/114) と [AI Sudo のパスワード入力 #112](https://github.com/T4ko0522/keyveil/issues/112) に対応。Debian 13 と Sway の[隔離 VM](compatibility.md#検証範囲)で両方の所属先について、通常の sudo と AI Sudo の認証、表示先不一致の拒否、撤去を確認した。
 
 [ユーザー起動の表示先 #114](https://github.com/T4ko0522/keyveil/issues/114) の検証条件を[配布設定](compatibility.md#ユーザー起動の表示先を配布する場合)に分離した。接続役、NixOS モジュール、実行ファイルと logind の関連試験 59 件が通過。隔離した名前空間でストア外の実行ファイルを使い、両方の検証条件で同じソケットを選択できた。
@@ -24,7 +28,7 @@ NixOS 以外の[導入案内](../../install.md)を更新。Sway 1.12、Niri 26.0
 
 [認可サービスの導入と復旧](compatibility.md#認可サービスの導入と復旧)を配布方法別に整理した。デスクトップへの AskPass と Pinentry の直接指定は廃止した。
 
-残る[環境別・経路別の評価](compatibility.md)は初回リリース後に進める。これまでに確認した範囲は引き続き対応表に残す。
+初回リリース以降も[環境別・経路別の評価](compatibility.md)を継続し、確認した範囲を対応表に残す。
 
 [KeePassXC の GUI と連携先](compatibility.md#keepassxc-の-gui-と連携先)で、解除の中止と再試行、SSH 鍵の登録・削除・再登録、ブラウザ用プロキシの公開鍵交換と未関連付け時の拒否を確認した。
 

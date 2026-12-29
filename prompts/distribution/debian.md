@@ -7,7 +7,7 @@
 | 表示と入力 | `libwayland-client0`、`libxkbcommon0`、`libfontconfig1`、`libvulkan1` |
 | 環境変数の引き継ぎ（`dbus-update-activation-environment`） | `dbus-bin` |
 | FUSE での起動（`fusermount3`） | `fuse3` |
-| Wayland ソケットの ACL 管理 | `acl` |
+| [システムサービス起動](appimage.md#システムサービス起動のコンポジター)の Wayland ソケットの ACL 管理 | `acl` |
 | Git | `git`、HTTPS には `ca-certificates` |
 | GPG、既存の Pinentry | `gnupg`、`gpg-agent`、`pinentry-curses` |
 | OpenPGP カード | `scdaemon` |

@@ -4,6 +4,8 @@
 
 新しく TTY から起動する場合は、[公式の起動手順](https://wiki.hypr.land/getting-started/master-tutorial/)に従い、対象ユーザーで `start-hyprland` を使います。
 
+[認可サービス](common.md#認可サービスを使う場合)を使う場合は、Hyprland 本体の実行ファイルと所属先を [NixOS](../distribution/nixos.md#ユーザー起動のコンポジター) または [AppImage](../distribution/appimage.md#ユーザー起動のコンポジター) で明示します。`start-hyprland` は起動用のため、照合先に指定しません。
+
 [固有の IPC](common.md#コンポジター固有の-ipc任意) を使う場合は、`HYPRLAND_INSTANCE_SIGNATURE` が対象のインスタンスを示し、`hyprctl monitors` で有効な出力を取得できることを確認してください。
 
 ## Keyveil 導入後

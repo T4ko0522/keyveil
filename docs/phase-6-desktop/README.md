@@ -6,7 +6,7 @@
 
 [Git SSH 署名の診断 #67](https://github.com/T4ko0522/keyveil/issues/67) を修正。SSH と OpenPGP の設定を分け、リポジトリ側の上書きと解除を含む 4 件で、選択した署名プログラムと設定元の表示を確認した。
 
-2026-12-25、[Niri 実機で配布版を検証](hardware.md)。署名、SSH 接続、age 復号、PKCS#11 ログイン、AI Sudo、ユーザー向け systemd 要求を確認。システム全体向け systemd 要求は再ログイン後に確認する。
+2026-12-25、[認可移行前の配布版を Niri 実機で検証](hardware.md)。署名、SSH 接続、age 復号、PKCS#11 ログイン、AI Sudo、ユーザー向け systemd 要求を確認した。現行の [systemd Password Agent](desktop.md#systemd-password-agent) はシステム全体の要求だけを扱う。
 
 [Home Manager での設定ファイル生成 #53](https://github.com/T4ko0522/keyveil/issues/53) を実装。別々のモジュールで指定した表示先とタッチ待機を統合し、生成した [config.toml](desktop.md#configtoml) が `keyveil config check` を通ることを確認した。無効時・設定なしの場合は既存のファイル管理に干渉しない。実機には未適用。
 
@@ -21,24 +21,20 @@ Home Manager でサービスと Git ・ sudo の設定の全 8 通りを評価�
 - [作業項目と完了条件](desktop.md)
 - [関連する製品仕様](../../spec.md)
 
-## 追加機能の実装計画
+## 関連機能と検証記録
 
-- [Phase 2 表示・操作と秘密入力の補助](../phase-2-overlay/overlay.md#追加の実装計画)
+- [Phase 2 表示・操作と秘密入力の補助](../phase-2-overlay/overlay.md#表示設定と操作)
 - [Phase 3 状態購読・抜き忘れ通知・設定管理](../phase-3-daemon/daemon.md#状態購読と設定)
-- [Phase 4 AI Sudo ・実行前プレビュー・履歴集計](../phase-4-agent-sudo/agent-sudo.md#追加の実装計画)
+- [Phase 4 AI Sudo ・実行前プレビュー・履歴集計](../phase-4-agent-sudo/agent-sudo.md#実行前の確認と履歴集計)
 - [Phase 6 デスクトップ連携と診断](desktop.md#状態連携と操作支援)
 
 隔離したセッション D-Bus で初回取得、変更通知、再接続、書き込みと操作の拒否を確認した。隔離した Sway と mako で待機通知の表示、待機終了時の消去、設定で無効にした後の再送防止を再確認した。
 
 [追加認証の PoC](../poc/p16-desktop-agents/summary.md) で、実 Polkit の登録競合と systemd のシステム全体向け要求を隔離検証した。使い捨て VM では一般ユーザー 2 人の認証成功と別ユーザーのパスワードの拒否を確認した。
 
-Polkit と systemd のユーザー向け Password Agent の本体統合に着手。認証元の取消と接続断を表示待ちから応答確定まで監視し、隔離環境で検証する。
+認可移行前には Polkit と systemd のユーザー向け Password Agent で表示関連 17 件、Home Manager の設定評価 5 件が成功した。systemd のユーザー要求では[表示待ちでの取消と次の要求への復帰](../poc/p16-desktop-agents/implementation.md#本体の-systemd-ユーザー要求)を確認した。システム全体向けの権限を付与せず、表示条件を満たせない Silent 要求は対象外とした。
 
-表示待ちの切断と応答確定時の取消を含む表示関連 17 件、Home Manager の設定評価 5 件が成功。Polkit の認証元消失と複数候補からの選択時に、取消後も処理が続かないことを確認する。
-
-systemd のユーザー要求を本体に接続し、[表示待ちでの取消と次の要求への復帰](../poc/p16-desktop-agents/implementation.md#本体の-systemd-ユーザー要求)を確認した。システム全体向けの権限を付与せず、表示条件を満たせない Silent 要求は対象外とした。
-
-Polkit の登録、UID 選択、認証会話と取消を実装。隔離 D-Bus を含む 4 件が成功し、送信元と cookie の照合を確認した。認証元の消失時は要求を失効させ、候補選択を取り消すと要求全体を終了する。Keyveil の画面と実 PAM を通した認証は未検証。
+Polkit の登録、UID 選択、認証会話と取消を実装。隔離 D-Bus を含む 4 件が成功し、送信元と cookie の照合を確認した。認証元の消失時は要求を失効させ、候補選択を取り消すと要求全体を終了する。その後、[隔離 VM で実 PAM による再認証](../phase-9-auth-ux/auth-ux.md#実装と検証)を確認した。
 
 [起動済みの Authority に登録できない問題 #44](https://github.com/T4ko0522/keyveil/issues/44) を修正。所有者がいない場合に限って起動を要求する。[専用バスで登録と認証元消失時の終了](../poc/p16-desktop-agents/implementation.md#本体の-polkit-登録と認証元の終了)を確認した。
 

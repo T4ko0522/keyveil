@@ -8,14 +8,16 @@
 
 `keyveil focus` の成功は daemon が要求を受け付けたことを表す。明示操作時だけ排他的入力を要求する。入力先を背面に戻すにはパネルを折りたたむか閉じる。
 
-## 追加の実装計画
+## 表示設定と操作
 
 - [x] ホバーによる一時展開と、ショートカットによる展開・フォーカス要求を分ける。背面への入力透過、離脱時の復帰、秘密入力の消去を検証する。
 - [x] [Sway でのショートカット操作後の入力先](../adr/0001-shortcut-focus.md)を決定し、選んだ方式で検証する。
 - [x] [常駐処理](../phase-3-daemon/daemon.md) から待機件数を受け取り、タッチ待ちの経過時間と期限のリングを描画する。期限不明時にリングが出ず、起動カウントダウンと独立に進むことを確認する。
-- [x] モニター別設定と要求開始時の作業モニター選択を追加する。全画面時の表示制御を出力切替・再展開時にも適用し、非表示を [AI Sudo](../phase-4-agent-sudo/agent-sudo.md) の起動判定に伝える。
+- [x] モニター別設定と要求開始時の作業モニター選択を追加する。全画面時の表示制御を出力切替・再展開時にも適用し、非表示中は起動カウントダウンが進まないことを検証する。
 - [x] 秘密入力中の Caps Lock 警告とキーボード配列を実装し、入力途中の切替と状態を取得できない場合を確認する。
 - [x] 既存の模擬画面を `keyveil preview` から選択できるようにし、認証元や sudo を起動せずに追加状態を再現する。
+
+ローカルの [AI Sudo](../../crates/cli/src/display/local/broker/server.rs) と[認可サービスの入力画面](../../crates/credentials/src/bin/broker/render.rs)は、`[theme]` と `[overlay]` に既定値を使う。依頼元の全画面時の非表示設定も適用しない。
 
 `[theme]` の `scale` は UI 全体の倍率（0.5〜2.0、既定 1.0）。`width` と `font_size` を基準に、余白やアイコン、入力欄も同じ倍率で表示する。
 
@@ -39,7 +41,7 @@ Wayland ではボタン、入力欄、選択できる本文とコード、スク
 nix develop -c cargo run -p keyveil-overlay --features rune-ui --bin keyveil-preview -- --scene long --snap /tmp/keyveil-long.png
 ```
 
-scene は touch、check、agent、secret、confirm、collapsed、countdown、running、success、error、unknown、english、long、expanded。認証やコマンドは起動しない。[AI Sudo](assets/agent-cpu.png) と [30 引数の日英混在文](assets/long-cpu.png) を CPU 描画し、視覚確認した。開発シェル外の Nix パッケージの結果は [P13](../poc/p13-performance/implementation.md) を参照。通常の UI は IBM Plex Sans JP Regular、コマンドは OpenMono Regular を使う。開発シェルと Nix パッケージがそれぞれ `KEYVEIL_FONT` と `KEYVEIL_CODE_FONT` にフォントファイルを設定し、プレビューとネイティブで共有する。
+`--scene` には `touch`、`agent`、`secret`、`confirm`、`collapsed`、`long`、`expanded` などの[模擬画面](../../crates/overlay/src/preview.rs)を指定できる。認証やコマンドは起動しない。[AI Sudo](assets/agent-cpu.png) と [30 引数の日英混在文](assets/long-cpu.png) を CPU 描画し、視覚確認した。開発シェル外の Nix パッケージの結果は [P13](../poc/p13-performance/implementation.md) を参照。通常の UI は IBM Plex Sans JP Regular、コマンドは OpenMono Regular を使う。開発シェルと Nix パッケージがそれぞれ `KEYVEIL_FONT` と `KEYVEIL_CODE_FONT` にフォントファイルを設定し、プレビューとネイティブで共有する。
 
 `keyveil preview --scene agent-password` で AI Sudo の入力欄を確認できる。方式の行を省く YubiKey 専用画面は `agent-yubikey`、どちらか一方は `agent-either`、両方の案内と nh の入力欄は `nh-password` を指定する。いずれも[表示設定](../phase-4-agent-sudo/agent-sudo.md#認証方式の表示と入力)ごとの模擬画面で、実際の認証は行わない。
 
@@ -49,7 +51,7 @@ scene は touch、check、agent、secret、confirm、collapsed、countdown、run
 
 本文とコードはドラッグで範囲選択、ダブルクリックで単語選択し、Ctrl+C でコピーできる。コピーボタンは省略中でも全文をコピーする。展開・縮小ボタンはその右に置き、両方のサイズをパネル幅と文字サイズに合わせる。ヘッダーを上に 16 px 以上ドラッグして離すと折りたたむ。詳細欄は折り返した本文が収まらない場合だけ、直接スクロールできる。秘密入力は Rune SecretInput を使用し、折りたたみと閉じる操作で消去する。送信アダプターは実装しない。
 
-ネイティブ設定は上辺中央、余白 0、幅 644、部分入力、on-demand キーボード。設定の `[overlay]` で `output` に出力名を指定できる。未設定・未接続時はコンポジターに配置を委ね、指定先の再接続で [表示を戻す](../poc/p02-layer-shell/implementation.md)。指紋からチェックへはクロスフェードを適用する。プレビューの成功表示は模擬状態のみ。
+標準倍率では上辺中央、余白 0、展開幅 604、装飾を含むサーフェス幅 644。操作領域だけで入力を受け、通常のキーボード入力は on-demand を使う。設定の `[overlay]` で `output` に出力名を指定できる。未設定・未接続時はコンポジターに配置を委ね、指定先の再接続で [表示を戻す](../poc/p02-layer-shell/implementation.md)。指紋からチェックへはクロスフェードを適用する。プレビューの成功表示は模擬状態のみ。
 
 連続フレームで [指紋からチェック](assets/keyveil-touch-strip.png)、[カウントダウン](assets/keyveil-countdown-strip.png)、[経過時間](assets/keyveil-running-strip.png)、[成功後の非表示](assets/keyveil-success-strip.png) を視覚確認した。
 
@@ -71,9 +73,9 @@ Wayland layer-shell の Overlay 層で `ExclusiveZone::Ignore` を指定し、�
 
 コードブロックは Rune Kit の組み込み Bash ハイライターと暗色テーマを使う。シェルによる解釈や実行は行わない。
 
-nh の承認画面では、長い起動コマンドの中央を省略し、展開すると昇格時のコマンドに切り替える。`--scene nh` で作業場所、Git ブランチ、パッケージ差分と `nh os switch` を確認できる。`--scene nh-version` はバージョン更新とサイズ・経過時間、`--scene nh-flake` は Flake を指定した例、`--scene nh-expanded` は展開した例。いずれも模擬データを使う。
+[nh の実行時](../../plugin/nh/README.md)は表示サービスが昇格用の sudo コマンドを主表示にし、元の起動コマンドを差分欄に添える。プレビューでは元のコマンドと昇格用コマンドの切り替えを模擬する。`--scene nh` で作業場所、Git ブランチ、パッケージ差分と `nh os switch` を確認できる。`--scene nh-version` はバージョン更新とサイズ・経過時間、`--scene nh-flake` は Flake を指定した例、`--scene nh-expanded` は展開した例。いずれも模擬データを使う。
 
-展開時と折りたたみ時はモデル名の左にハーネス、プロバイダーの順でロゴを並べ、名称は表示しない。接続先が OpenCode の場合は、DeepSeek や Kimi などの対応モデルに限り、右側にモデルのブランドロゴを表示する。接続先の記録は変えない。申告だけを明示する。失敗時はモデル名を残し、その右に失敗ステータスを表示する。未対応・不明は `?` を使う。ロゴには状態色を重ねず、単色の `currentColor` だけを黒背景用の白で描く。
+展開時と折りたたみ時はモデル名の左にハーネス、プロバイダーの順でロゴを並べ、名称は表示しない。接続先が OpenCode の場合は、DeepSeek や Kimi などの対応モデルに限り、右側にモデルのブランドロゴを表示する。接続先の記録は変えない。専用表示サービスは受け取った情報を[申告として表示する](../phase-4-agent-sudo/identity.md)。失敗時はモデル名を残し、その右に失敗ステータスを表示する。未対応・不明は `?` を使う。ロゴには状態色を重ねず、単色の `currentColor` だけを黒背景用の白で描く。
 
 [Gemini CLI](https://geminicli.com/brand-kit/)、[OpenCode](https://opencode.ai/brand)、[OpenRouter](https://openrouter.ai/brand/)、[LM Studio](https://lmstudio.ai/brand) は各社の配布 SVG、[Google](https://commons.wikimedia.org/wiki/File:Google_Favicon_2025.svg) はグラデーション版を使用する。その他は [Lobe Icons](https://github.com/lobehub/lobe-icons) 1.107.0 の SVG と [MIT ライセンス](../../crates/overlay/assets/lobe/LICENSE) を同梱する。
 
@@ -90,6 +92,8 @@ nh の承認画面では、長い起動コマンドの中央を省略し、展�
 [キー着脱 #34](https://github.com/T4ko0522/keyveil/issues/34) を実装。要求中は Yubico の USB デバイス数を 250 ms ごとに比較し、増減を 1.5 秒表示する。初回・監視復帰時・非表示中の抑制をテストした。同じ観測間隔内の同数の入れ替えは検出できない。
 
 ## コンポジターのキーバインド
+
+以下のキーバインドとキーなし入力の試験は[認可移行](../adr/0004-broker-trust-boundary.md)前の記録。現行の [SSH ・ Pinentry](../phase-5-credentials/credentials.md) と [sudo AskPass](../phase-6-desktop/desktop.md#sudo-の応答先) は、デスクトップからの直接起動では応答しない。
 
 隔離検証は `poc/target/debug/wayland target/debug/keyveil-ssh-askpass --hyprland --shortcut` と、`--hyprland` を `--niri` に替えた呼び出しを使う。Hyprland は KWin の仮想出力と仮想キーボード、Niri は Xvfb と xdotool を必要とする。Niri の追加ライブラリ探索先は [既存の隔離手順](../poc/p02-layer-shell/implementation.md)に従う。`TMPDIR=/dev/shm` は Nix シェルに入った後の実行環境に指定する。
 

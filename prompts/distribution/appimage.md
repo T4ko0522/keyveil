@@ -60,7 +60,7 @@ keyveil doctor
 
 対象は systemd が PID 1 で動作し、固定 UID の 1 ユーザーが[コンポジターと logind の条件](../compositor/common.md#認可サービスを使う場合)を満たす環境です。`keyveil.json` には起動方法に合う表示先を 1 つだけ指定します。`uid` は対象ユーザーの `id -u` に置き換えてください。
 
-**配布版の確認** v0.1.0 はユーザー起動の表示先と [AI Sudo のパスワード入力](https://github.com/T4ko0522/keyveil/issues/112)に未対応です。利用する版の導入計画に必要なファイルがなければ、既存の認証先を維持してください。
+ユーザー起動の表示先と [AI Sudo のパスワード入力](https://github.com/T4ko0522/keyveil/issues/112)を使うには `v1.0.0` 以降の AppImage が必要です。`v0.1.0` と `v0.1.1` はどちらにも未対応です。利用する版で設定が拒否される場合や、[導入計画](#計画の確認と導入)に必要なファイルがない場合は、既存の認証先を維持してください。
 
 `/usr/bin` に `systemd-sysusers`、`systemd-tmpfiles`、`systemctl`、`getent` と次のコマンドがあることを確認します。AI Sudo 以外の認可サービスには `/usr/lib/systemd/` または `/lib/systemd/` の `systemd-socket-proxyd` も必要です。
 
@@ -85,7 +85,9 @@ keyveil doctor
 }
 ```
 
-`placement` は前景ログインの scope 内なら `session`、systemd のユーザーマネージャー配下なら `user-manager` です。後者では座席付きログインが 1 件だけのときに限ります。自動切り替えはありません。
+`placement` は前景ログインの scope 内なら `session`、systemd のユーザーマネージャー配下なら `user-manager` です。後者では対象ユーザーの座席付きログインが 1 件だけのときに限ります。自動切り替えはありません。
+
+どちらも logind の表示先が `seat0` の前景セッションと一致し、`/run/user/<UID>/wayland-番号` のうち、対象ユーザーと実行ファイルが一致する接続先が 1 つだけ必要です。端末の `WAYLAND_DISPLAY` で認可サービスの表示先は指定できません。
 
 照合にはカーネルの `SO_PEERPIDFD`、systemd の `GetUnitByPIDFD`、対象ユーザーからの `/proc/<PID>/exe` の参照が必要です。同じ UID ・実行ファイル・所属先で起動した別インスタンスが唯一の候補の場合は区別できません。[照合の限界](../../docs/poc/p22-user-wayland/summary.md#信頼の限界)を確認してください。
 
@@ -121,7 +123,7 @@ SSH は `keys` と `destinations` を指定し、接続先ごとに `port` も�
 どちらの起動方法でも、上表から利用する機能を 1 つ以上選び、設定を `keyveil.json` に保存します。一般ユーザーで AppImage 側の `keyveil services plan keyveil.json` を実行し、配置先と専用アカウントを確認してください。ホスト上の実行ファイルや既存ファイル、アカウントとの競合は導入時に検査します。
 
 - ユーザー起動では `/etc/keyveil/compositor.json`、`/opt/keyveil/bin/keyveil-display-connect`、選んだ機能ごとの `-display.socket` が必要です。
-- AI Sudo のパスワード入力には `/opt/keyveil/bin/keyveil-ai-askpass` と `keyveil-ai-sudo-source.socket` が必要です。
+- AI Sudo では `/opt/keyveil/bin/` の `keyveil`、`keyveild`、`keyveil-ai-askpass`、`keyveil-sudo-source` と、`keyveil-ai-sudo-source.socket`、`keyveil-ai-sudo-source@.service` を確認します。
 
 承認後、管理者が同じ版の AppImage と設定を root 管理下に配置します。以下は配置先に既存ファイルがない場合の例です。配置後の SHA-256 と設定を管理者が配布元の値・承認内容と再照合し、一致しなければ実行しないでください。
 
@@ -147,6 +149,12 @@ AI Sudo を選んだ場合は対象ユーザーで `/opt/keyveil/bin/keyveil exp
 
 [OpenPGP](../../docs/phase-5-credentials/credentials.md#認証元との接続) と [SSH](../../docs/phase-5-credentials/credentials.md#ssh-の応答先) の鍵は専用の保管先に別途用意します。既存の鍵の移行や認証先の切り替えは自動では行いません。対象ユーザーで `keyveil integrations` を実行し、利用する[認可先](../../docs/phase-6-desktop/desktop.md#診断)が `socket` になってから[個別連携](../authentication.md#導入後の切り替え)を設定してください。ソケットだけでは表示・認証を確認できません。
 
+## AI エージェントと連携する
+
+AI Sudo の実行には `/opt/keyveil/bin/keyveil sudo` を指定します。[MCP](../../docs/phase-12-remote/remote.md#mcp-サーバー) を希望する場合だけ、`config.toml` の `[agent_sudo]` に `mcp = true` を設定し、クライアントに `/opt/keyveil/bin/keyveil mcp` を stdio サーバーとして登録します。
+
+[実行前フック](../../docs/phase-10-agent-integration/agents.md#連携のセットアップ)の登録にはユーザー側の `~/.local/bin/keyveil` を使います。`keyveil agents install <対象>` で差分を確認し、承認後に `--apply` を付けて再実行します。対象は `claude`、`codex`、`opencode`、`pi` です。`keyveil agents status` で登録を確認し、Codex では利用者が `/hooks` で信頼設定を確認します。
+
 ## 任意のプラグイン
 
 AppImage には SSH、age、PKCS#11 が同梱され、既定では無効です。必要な認可サービスや鍵を用意した後、`[plugins]` で使う項目の `enable` を `true` にし、[PATH を設定](../../plugin/README.md#有効化と解除)します。解除時は `false` に戻します。AppImage に含まれない `nh.enable` は `false` のままにしてください。
@@ -155,7 +163,7 @@ AppImage には SSH、age、PKCS#11 が同梱され、既定では無効です�
 
 ## 更新と削除
 
-進行中の処理を終了し、変更した認証先を元に戻します。プラグインを使っていた場合は設定を戻し、旧版の `~/.local/bin/keyveil plugins apply` で解除します。元の経路が使えることを確認してから、対象ユーザーで `systemctl --user stop keyveild.service` を実行します。
+進行中の処理を終了し、変更した認証先を元に戻します。撤去する場合は MCP の登録を外し、実行前フックは `keyveil agents uninstall <対象>` で差分を確認してから `--apply` で解除します。プラグインを使っていた場合は設定を戻し、旧版の `~/.local/bin/keyveil plugins apply` で解除します。元の経路が使えることを確認してから、対象ユーザーで `systemctl --user stop keyveild.service` を実行します。
 
 認可サービスを導入した場合だけ、管理者が導入時の版で次を実行します。
 

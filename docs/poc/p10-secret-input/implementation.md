@@ -11,6 +11,8 @@
 
 ## 仮想キーボードと表示権の失効
 
+以下の Pinentry ・ AskPass を直接起動する手順は認可移行前の記録。現行版は [OpenPGP](../p19-managed-agent/implementation.md#本体との統合)、[SSH](../../phase-5-credentials/credentials.md#ssh-の応答先)、[Git HTTPS](../../phase-6-desktop/desktop.md#git-https-の認証先)、[sudo](../../phase-6-desktop/desktop.md#sudo-の応答先) の各認可サービスを通す。
+
 2026-12-20、[隔離 Sway](../p03-input-region/implementation.md#仮想-2-出力での切替)で、開発版 SSH AskPass に模擬の表示権を付与した。開発シェル内で次のコマンドを使う。
 
 ```sh

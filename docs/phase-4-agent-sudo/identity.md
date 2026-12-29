@@ -2,6 +2,8 @@
 
 対象はコマンドを発行したツール呼び出し。Provider はハーネスが API を送る先のサービス、Model はそのリクエストのモデル ID とする。OpenCode が OpenRouter 経由で Claude を呼ぶ場合は `opencode`、`openrouter`、OpenRouter に送ったモデル ID を表示する。ゲートウェイの転送先や実際の配備モデルまでは追跡しない。
 
+[履歴](agent-sudo.md#診断と履歴)には CLI が判別した情報源を記録する。ローカルの[専用表示サービス](../../crates/cli/src/display/local/broker/submission.rs)は検出・推定を含む依頼元の情報をすべて申告として扱い、値がない項目は不明とする。
+
 ## 判別手順
 
 1. `keyveil-agent` の `identify_current` で、近い祖先から順に実行ファイルを調べる。Node 経由は既知の CLI エントリーポイントを実行位置で照合する。任意の引数内の名前は使わない。直近のハーネスだけを採用し、外側のセッションから欠損を補わない。実行ファイルで決まらない場合は、競合のない環境マーカーだけを推定に使う。

@@ -6,7 +6,7 @@
 
 ## Keyveil 導入後
 
-フォーカスキーと表示先モニターは個別に任意です。希望がない項目は追加・変更しません。表示先を固定する場合だけ、`niri msg outputs` で確認した接続中の出力名を利用者に選んでもらいます。Home Manager では `services.keyveil.settings.overlay.output = "DP-1";` の出力名を置き換えて再適用します。手動管理では `config.toml` の `[overlay]` に `output` を指定します。`keyveil config check`、`keyveil reload` の順に実行し、実際の表示先を確認してください。
+フォーカスキーと表示先モニターは個別に任意です。希望がない項目は追加・変更しません。表示先を固定する場合だけ、`niri msg outputs` で確認した接続中の出力名を利用者に選んでもらいます。Home Manager では `services.keyveil.settings.overlay.output = "DP-1";` の出力名を置き換えて再適用します。手動管理では `config.toml` の `[overlay]` に `output` を指定します。`keyveil config check`、`keyveil reload` の順に実行し、`keyveil preview --overlay touch` で表示先を確認してください。[認可サービスの表示先](common.md#認可サービスを使う場合)は別に照合します。
 
 [キーバインド](https://niri-wm.github.io/niri/Configuration:-Key-Bindings.html)を追加する場合は、使用中の `config.kdl` の `binds` に空いているキーを選んで統合します。FUSE を使わない AppImage でも `spawn` には各引数を個別に渡してください。
 

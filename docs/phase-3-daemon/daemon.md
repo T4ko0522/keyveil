@@ -24,15 +24,19 @@ logind の対象セッションで Lock、LockedHint、Active の変更を購読
 
 `[touch]` の `openpgp_detector = true` で [yubikey-touch-detector の Unix ソケット](https://github.com/max-baz/yubikey-touch-detector#notifierunix_socket)を購読する。既定は無効。接続先は `$XDG_RUNTIME_DIR/yubikey-touch-detector.socket` に固定し、同一 UID の相手から 5 バイト単位で読み取る。切断や不正なフレームで待機を破棄し、1 秒後に再接続を試す。
 
-転送先が決まらない場合は `GPG_1` で `keyveil notify --openpgp` を起動し、`GPG_0`、ロック、設定の無効化、120 秒の期限で閉じる。U2F と HMAC のイベントは無視する。
+転送先が決まらない場合は `GPG_1` で `keyveil notify --openpgp` を起動し、`GPG_0`、ロック、設定の無効化、120 秒の期限で閉じる。U2F と HMAC の信号は[検出器の種類別に管理](../phase-9-auth-ux/auth-ux.md#タッチ通知の検証)するが、通知の表示や署名側への転送には使わない。
 
 ## 状態購読と設定
 
-`keyveil status --watch --json` は初回と変更時に状態、要求種別、後続件数、経過ミリ秒（秒単位）を返す。購読接続は操作を受け付けない。未配信が 32 件を超えた購読は終了し、再接続時に現在値を返す。
+`keyveil status --watch --json` は初回と変更時に `state`（状態）、`kind`（要求種別）、`queued`（後続件数）、`elapsed_ms`（経過時間を秒単位で切り捨てたミリ秒値）を返す。購読接続は操作を受け付けない。未配信が 32 件を超えた購読は終了し、再接続時に現在値を返す。
 
-`keyveil config check` は設定を検証する。`keyveil reload` はデーモンのログレベル、待機ファイル、通知条件を再読み込みする。設定や監視の準備に失敗すると旧設定を保つ。進行中の AI Sudo は起動時に読み込んだ認証条件を使い続ける。
+`keyveil config check` は設定を検証する。ファイルがなければ既定値を使う。`keyveil reload` はデーモンのログレベル、待機ファイル、通知条件を再読み込みする。設定や監視の準備に失敗すると旧設定を保つ。進行中の AI Sudo は起動時に読み込んだ認証条件を使い続ける。
 
 `[notifications]` の `waiting_after_seconds` はタッチ待機、`key_left_after_seconds` はキーの接続が続いてから通知するまでの秒数。正の整数で指定し、省略時は無効。USB の Yubico ベンダー ID を調べ、個体は識別しない。待機終了、最後のキーの抜去で各通知を取り消し、ロック時は両方を取り消す。
+
+`[notifications]` の `desktop`（既定 true）、`sound`、`speech`（既定 false）で出力先を個別に選ぶ。効果音は `canberra-gtk-play`、読み上げは `spd-say` を PATH から起動するため、利用時は別途導入する。[効果音のイベント指定](https://manpages.ubuntu.com/manpages/bionic/man1/canberra-gtk-play.1.html)と[読み上げ](https://manpages.debian.org/bookworm/speech-dispatcher/spd-say.1)は待機・抜き忘れの固定文言だけを使う。音声は各状態の開始時、または状態が続いている間に出力を有効化したときに一回送信する。送信後の再生取消は行わない。無効化後は新たに送信しない。出力の失敗は認証処理に影響せず、音声の再試行は行わない。通知用スレッドは外部コマンドを最大 2 秒で停止する。
+
+デスクトップ通知には [suppress-sound](https://specifications.freedesktop.org/notification/latest-single/) を指定し、通知サーバー側の効果音を抑制する。対応しないサーバーでは抑制を保証できない。
 
 ## 検証
 
@@ -53,7 +57,3 @@ logind の対象セッションで Lock、LockedHint、Active の変更を購読
 #35 の選択応答と CLI の確認入力を対象テスト各 1 件で再確認した。実機での確認表示は今回未検証。
 
 [失効診断 #33](https://github.com/T4ko0522/keyveil/issues/33) を修正。表示権を失効させた最初の理由を保持し、期限切れ・ロック・取消を区別する。後続の期限切れや poll で理由が変わらず、重複記録しないことをテストした。 再検証で対象 3 件が通過した。
-
-`[notifications]` の `desktop`（既定 true）、`sound`、`speech`（既定 false）で出力先を個別に選ぶ。効果音は `canberra-gtk-play`、読み上げは `spd-say` を PATH から起動するため、利用時は別途導入する。[効果音のイベント指定](https://manpages.ubuntu.com/manpages/bionic/man1/canberra-gtk-play.1.html)と[読み上げ](https://manpages.debian.org/bookworm/speech-dispatcher/spd-say.1)は待機・抜き忘れの固定文言だけを使う。音声は各状態の開始時、または状態が続いている間に出力を有効化したときに一回送信する。送信後の再生取消は行わない。無効化後は新たに送信しない。出力の失敗は認証処理に影響せず、音声の再試行は行わない。通知用スレッドは外部コマンドを最大 2 秒で停止する。
-
-デスクトップ通知には [suppress-sound](https://specifications.freedesktop.org/notification/latest-single/) を指定し、通知サーバー側の効果音を抑制する。対応しないサーバーでは抑制を保証できない。

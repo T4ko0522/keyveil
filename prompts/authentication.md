@@ -10,7 +10,7 @@
 
 AI Sudo を使う場合は、[追加の前提](../docs/phase-7-compatibility/compatibility.md#機能ごとに残る依存)に従い、制御端末、cgroup v2、procfs、systemd ユーザーマネージャーを確認してください。導入のために sudoers を緩和したり、PAM を書き換えたりしないでください。
 
-AI Sudo のパスワード入力には専用の `keyveil-ai-askpass` と照合サービスが必要です。AppImage では[認可サービスの導入計画](distribution/appimage.md#認可サービスの設定)で両方を確認してください。通常の sudo 用の `SUDO_ASKPASS` では代用できません。
+AI Sudo のパスワード入力には専用の `keyveil-ai-askpass` と照合サービスが必要です。[AppImage の導入計画](distribution/appimage.md#計画の確認と導入)で両方を確認してください。[v0.1.0](https://github.com/T4ko0522/keyveil/issues/112) など両方が揃わない版ではパスワード入力を使えません。通常の sudo 用の `SUDO_ASKPASS` では代用できません。
 
 ### GPG と Git 署名
 

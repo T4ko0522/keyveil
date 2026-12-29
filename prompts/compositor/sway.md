@@ -1,6 +1,8 @@
 # Sway
 
-[セッション共通の準備](common.md)に沿って、既存の起動方法と systemd 連携を確認してください。新規に起動する場合はディスプレイマネージャーの Sway セッション、またはログイン済み TTY で `sway` を使います。`SWAYSOCK` が対象のソケットを指し、`swaymsg -t get_outputs` で有効な出力を取得できることを確認します。
+[セッション共通の準備](common.md)に沿って、既存の起動方法と systemd 連携を確認してください。新規に起動する場合はディスプレイマネージャーの Sway セッション、またはログイン済み TTY で `sway` を使います。NixOS の[認可サービス](../distribution/nixos.md#ユーザー起動のコンポジター)では、標準の Sway を前景セッションの所属先で照合します。
+
+[固有の IPC](common.md#コンポジター固有の-ipc任意) を使う場合は、`SWAYSOCK` が対象のソケットを指し、`swaymsg -t get_outputs` で有効な出力を取得できることを確認します。
 
 ## systemd 連携がない場合
 
@@ -14,7 +16,7 @@ Wants=graphical-session-pre.target
 After=graphical-session-pre.target
 ```
 
-`systemctl --user daemon-reload` を実行し、Sway の設定元に次の処理を追加してください。環境の引き継ぎと target の開始は順序を保つため 1 つの `exec` で実行します。
+`systemctl --user daemon-reload` を実行し、Sway の設定元に次の処理を追加してください。環境の引き継ぎと target の開始は順序を保つため 1 つの `exec` で実行します。固有の IPC を使わない場合は引き継ぎ対象から `SWAYSOCK` を除きます。
 
 ```text
 exec "dbus-update-activation-environment --systemd XDG_RUNTIME_DIR XDG_SESSION_ID WAYLAND_DISPLAY SWAYSOCK && systemctl --user start sway-session.target"

@@ -32,6 +32,18 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 [診断](../phase-6-desktop/desktop.md#診断)で対象の認可先を確認する。認可サービスや信頼できる表示先がない場合、AI Sudo、通常の sudo の AskPass、管理下の OpenPGP、SSH、Git HTTPS は拒否する。既存の端末入力やデスクトップの agent はそのまま使える。
 
+### ユーザー起動の表示先を配布する場合
+
+[接続役](../../crates/daemon/src/bin/keyveil-display-connect.rs)は root 管理の `/etc/keyveil/compositor.json` から実行ファイルの絶対パス、所属先、検証条件を読み込む。配布側は同じ `placement` からブローカーの引数 `user/session` または `user/user-manager` を生成する。設定の省略や不明な検証条件は拒否する。
+
+一般 Linux で、前景セッションの scope に所属する `/usr/bin/sway` を指定する例。
+
+```json
+{"executable":"/usr/bin/sway","placement":"session","trust":"root-managed"}
+```
+
+どの配布でも実行ファイルと経路全体の[所有者・権限](../../crates/core/src/executable.rs)を検証する。[NixOS モジュール](../../nix/user-display.nix)は `trust` に `{"read-only-under":"/nix/store"}` を指定し、リンク解決後の実体がストア内にあり、書き込み権限がないことも要求する。[AppImage のインストーラー](../../prompts/distribution/appimage.md#ユーザー起動のコンポジター)は `user_compositor` から `root-managed` の設定と各ブローカー専用の接続ソケットを生成する。接続役は要求ごとに対象のデスクトップ UID で起動する。
+
 ### AppImage の作成
 
 標準の Linux 環境で `cargo build --locked --release --bins -p keyveil-cli -p keyveil-daemon -p keyveil-credentials -p keyveil-distribution` を実行し、同じ CPU 向けの環境で `nix run .#appimage -- target/release` に渡す。Nix 用の実行ファイルは使えない。作業ディレクトリに AppImage と SHA-256 ファイルを出力する。
@@ -40,7 +52,15 @@ NixOS は `.#default`、通常の Linux 配置で Nix を使う場合は `.#linu
 
 ## 検証範囲
 
-AppImage の `services plan` は Debian 12、Ubuntu 24.04、Fedora、Arch Linux のコンテナで確認した。Debian 12（systemd 252）の [隔離 VM 試験](../../crates/distribution/tests/services_guest.rs)では、AI Sudo 単独、`sudo -A` 単独、全 5 経路で導入と撤去を確認した。途中失敗時の復旧と再導入に成功し、表示先不在での OpenPGP 操作、別 UID への鍵保管先の引き継ぎ、変更済みの設定の削除は拒否した。いずれも x86_64 版の展開実行で、実セッションでの認証成功は未確認。
+[AppImage の実セッション試験](../../crates/distribution/tests/user_display_guest.rs)はネットワークを切った Debian 13 の KVM（x86_64、Linux 6.12、systemd 257.13、Sway 1.10.1）で実施した。Debian 12 向けのローカルビルドを展開実行し、greetd から UID 1000 でログインした。通常起動の `session` と `systemd-run --user --scope` による `user-manager` の両方で、出力したユーザー unit から常駐を開始し、`sudo -A` と AI Sudo でゲストの PAM パスワード認証後に `id -u` が `0` を返した。Esc による取消、所属先と実行ファイルの不一致の拒否、変更済み設定の保護、復元後の撤去も確認した。
+
+AI Sudo の起動元照合は、CLI と常駐プロセスのユーザー名前空間が異なる場合に拒否された。[systemd のユーザーサービス](https://www.freedesktop.org/software/systemd/man/257/systemd.exec.html#ProtectHome=)でファイルシステム隔離を有効にすると、`PrivateUsers=no` を指定しても別の名前空間になった。[管理者が導入した AI Sudo 用の unit](../../prompts/distribution/appimage.md#計画の確認と導入)ではこの隔離を使わない。
+
+追加試験では AI Sudo 単独でも認証と取消を確認した。通常の sudo 単独ではユーザー配置の AppImage で常駐し、CLI の FUSE 起動と展開実行の両方で認証と取消を確認した。展開実行を繰り返すとシンボリックリンク作成の警告が出た。FUSE 起動では発生しなかった。
+
+再実行時は `rustc --edition 2024 --test` で上記の試験をビルドし、使い捨ての Debian VM の `/usr/local/bin` に実行ファイルを、`/root/Keyveil.AppImage` に検証用の配布物を配置する。未使用の UID 1000、greetd、Sway、wtype、仮想 GPU とキーボードが必要。カーネル引数に `keyveil.disposable=user-display` を指定し、ゲスト内で root として試験を `--ignored --nocapture` 付きで実行する。もう 1 台の新規ゲストでは `keyveil.placement=user-manager` を追加する。試験はゲストのログイン設定と sudoers を変更する。
+
+AppImage の `services plan` は Debian 12、Ubuntu 24.04、Fedora、Arch Linux のコンテナで確認した。Debian 12 と 13 の [隔離 VM 試験](../../crates/distribution/tests/services_guest.rs)では、AI Sudo 単独、`sudo -A` 単独、全 5 経路で導入と撤去を確認した。途中失敗時の復旧と再導入に成功し、表示先不在での OpenPGP 操作、別 UID への鍵保管先の引き継ぎ、変更済みの設定の削除は拒否した。Debian 13 ではユーザー起動用の全 5 経路の接続ソケットについて、各ブローカー専用の所有者と権限、撤去後の消失も確認した。
 
 [ADR 0004](../adr/0004-broker-trust-boundary.md) の配布回帰では、Debian 12 で作成した x86_64 のリリース用バイナリと AppImage を Debian 12、Ubuntu 24.04.5、Fedora 45、Arch Linux の隔離環境で検証した。ネットワークとホストのサービスを切り離し、5 経路の認可先の不在、起動・応答の拒否、設定の出力と復元を[共通の Rust 試験](../../crates/distribution/tests/support/standalone.rs)で確認した。AppImage は SHA-256 を照合し、展開実行で固定リンクの追加と撤去も確認した。
 

@@ -6,7 +6,7 @@
 
 ## 1. 環境を調べる
 
-対象ユーザーの Wayland セッションで作業してください。リンク先はこのファイルと同じリビジョンから読み、OS とコンポジターをそれぞれ 1 つ選んでください。以下は導入手順の対象です。[動作確認の範囲](docs/phase-7-compatibility/compatibility.md)は環境ごとに異なります。
+対象ユーザーの Wayland セッションで作業してください。リンク先はこのファイルと同じリビジョンから読み、`/etc/os-release` の ID と `uname -m` を確認します。次の表にない OS では変更せずに終了してください。
 
 | /etc/os-release の ID | 導入方法 |
 | --- | --- |
@@ -16,15 +16,9 @@
 | [ubuntu](prompts/distribution/ubuntu.md) | AppImage |
 | [fedora](prompts/distribution/fedora.md) | AppImage |
 
-| コンポジター | セッションの識別に使う変数 |
-| --- | --- |
-| [Sway](prompts/compositor/sway.md) | `SWAYSOCK` |
-| [Niri](prompts/compositor/niri.md) | `NIRI_SOCKET` |
-| [Hyprland](prompts/compositor/hyprland.md) | `HYPRLAND_INSTANCE_SIGNATURE` |
+どのコンポジターでも[セッション共通の準備](prompts/compositor/common.md)で、表示と認可の条件を機能ごとに確認します。[Sway](prompts/compositor/sway.md)、[Niri](prompts/compositor/niri.md)、[Hyprland](prompts/compositor/hyprland.md) には起動設定と任意の IPC 連携の手順もあります。個別手順がない場合も共通手順で進め、[確認済みの環境と機能](README.md#対応環境)を超える部分は未検証として扱ってください。
 
-KDE Plasma（KWin）、COSMIC、River、Wayfire、Labwc、GNOME（Mutter）など、上記以外のコンポジターは **今後対応予定** です。
-
-`/etc/os-release` の ID、`uname -m`、現在のコンポジターの接続先を確認してください。対象外の環境では変更せずに終了してください。識別変数が複数ある場合は対象セッションを特定してから進めてください。環境変数の値、鍵情報、生ログを報告に含めず、パスワードや PIN の入力は利用者の端末や認証画面に任せてください。
+環境変数の値、鍵情報、生ログを報告に含めず、パスワードや PIN の入力は利用者の端末や認証画面に任せてください。
 
 ## 2. 環境に合わせて導入内容を決める
 
@@ -49,7 +43,7 @@ AI Sudo、nh、`sudo -A`、OpenPGP、SSH、Git HTTPS を使う場合は、[NixOS
 OS 別、コンポジター別、認証別の手順から事前準備だけを集めてください。既存のパッケージ、設定の管理元、稼働中のエージェントを調べ、不足分と戻し方を提示してください。承認された変更だけを適用し、元の設定とサービスの有効状態を復元できるようにしてください。
 
 1. OS 別の手順で必要なパッケージと設定を用意してください。配布物が未公開でも、要件が確定した項目は進めてください。
-2. [セッション共通の準備](prompts/compositor/common.md)とコンポジター別の手順で、サービスへの接続と環境変数の引き継ぎを確認してください。
+2. [セッション共通の準備](prompts/compositor/common.md)で、サービスへの接続と環境変数の引き継ぎを確認してください。該当する場合はコンポジター別の手順も参照してください。
 3. 導入対象の認証機能を既存の経路で試してください。未解決の前提は対象機能ごとに記録し、他の準備を続けてください。
 
 事前準備のみの依頼なら、完了した項目と残った項目を報告して終了してください。再開時は既に満たした設定を再作成しないでください。
@@ -58,7 +52,7 @@ OS 別、コンポジター別、認証別の手順から事前準備だけを�
 
 OS 別の配布物と起動方法を確認してください。未提供なら事前準備の結果と再開に必要なものを報告し、ここで止めてください。別の配布方式に切り替えないでください。
 
-表示とセッションの前提が揃ったら、既存の常駐処理との競合を確認し、変更案の承認後に OS 別の手順で本体を導入してください。コンポジター別の起動設定を確認し、`systemctl --user is-active keyveild.service` と `keyveil doctor` で常駐、セッション、layer shell、コンポジターを確認してください。失敗したら認証先を切り替えないでください。
+表示とセッションの前提が揃ったら、既存の常駐処理との競合を確認し、変更案の承認後に OS 別の手順で本体を導入してください。`systemctl --user is-active keyveild.service` と `keyveil doctor` で[機能ごとの条件](prompts/compositor/common.md#導入後の自動起動とフォーカス)を確認し、条件を満たさない機能の認証先は切り替えないでください。
 
 導入対象の機能に認可サービスが必要なら、手順 2 のリンク先に従い、管理者の承認後に導入してください。AppImage を配置しただけでは認可サービスは起動しません。
 

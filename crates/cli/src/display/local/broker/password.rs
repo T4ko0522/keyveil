@@ -164,7 +164,7 @@ impl Password {
             Some(CredentialAnswer::Cancelled) => return Ok(Response::Cancelled),
             _ => return Err(DENIED.into()),
         };
-        if !connected(helper) || !connected(terminal) || !valid() {
+        if !valid() || !connected(helper) || !connected(terminal) {
             return Err(DENIED.into());
         }
         askpass::respond(secret, pipe).map_err(|_| DENIED)?;

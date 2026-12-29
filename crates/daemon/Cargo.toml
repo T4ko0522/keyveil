@@ -8,11 +8,13 @@ homepage.workspace = true
 description = "User daemon for the Keyveil authentication overlay"
 
 [dependencies]
+nix = { version = "0.31.4", features = ["socket"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rustix = { version = "1", features = ["net", "process", "fs", "event"] }
 keyveil-core = { path = "../core", features = ["zbus"] }
 zbus.workspace = true
+zruntime = { workspace = true, features = ["mpmc"] }
 futures-lite = "2"
 getrandom = { version = "0.4", features = ["std"] }
 uuid = "1"

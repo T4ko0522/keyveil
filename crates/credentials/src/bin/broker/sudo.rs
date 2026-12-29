@@ -32,14 +32,12 @@ pub(super) fn serve(target: &Target, mut caller: UnixStream, peer: Process) -> i
     if !active() {
         return Err(DENIED.into());
     }
-    let mut ui = Renderer::start(target, &response)?;
+    let mut ui = Renderer::sudo(target, &response)?;
     loop {
         if !active() {
             return Err(DENIED.into());
         }
-        if let Some(exit) =
-            ui.tick(|| verify(&caller, &response).ok() == Some(parent) && active())?
-        {
+        if let Some(exit) = ui.tick(|| verify(&caller, &response).ok() == Some(parent), active)? {
             let code = u8::from(!exit.success());
             return wire::send(&mut caller, &Event::Exit(code));
         }

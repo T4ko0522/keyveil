@@ -147,8 +147,15 @@ fn parent(id: u32) -> io::Result<u32> {
 #[derive(Default)]
 pub(super) struct Permit(bool);
 impl Permit {
-    pub(super) fn consume(&mut self, live: bool) -> bool {
-        !std::mem::replace(&mut self.0, true) && live
+    pub(super) fn consume(
+        &mut self,
+        verify_issuer: impl FnOnce() -> bool,
+        revalidate_display: impl FnOnce() -> bool,
+        live: impl FnOnce() -> bool,
+    ) -> bool {
+        // Issuer verification can block. Drain the display events after
+        // that wait, then check endpoints and deadlines without another RPC.
+        !std::mem::replace(&mut self.0, true) && verify_issuer() && revalidate_display() && live()
     }
 }
 
@@ -159,8 +166,26 @@ mod tests {
     fn a_response_cannot_be_replayed_or_revived() {
         for live in [true, false] {
             let mut permit = Permit::default();
-            assert_eq!(permit.consume(live), live);
-            assert!(!permit.consume(true));
+            assert_eq!(permit.consume(|| true, || true, || live), live);
+            assert!(!permit.consume(|| true, || true, || true));
         }
+    }
+
+    #[test]
+    fn a_lock_during_issuer_verification_or_a_disconnect_during_display_lookup_retires_the_permit()
+    {
+        use std::cell::Cell;
+        let live = Cell::new(true);
+        let interrupt = || {
+            live.set(false);
+            true
+        };
+        let mut locked = Permit::default();
+        assert!(!locked.consume(interrupt, || live.get(), || true));
+        live.set(true);
+        assert!(!locked.consume(|| true, || true, || true));
+        let mut disconnected = Permit::default();
+        assert!(!disconnected.consume(|| true, interrupt, || live.get()));
+        assert!(!disconnected.consume(|| true, || true, || true));
     }
 }

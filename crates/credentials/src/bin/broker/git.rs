@@ -13,6 +13,7 @@ use keyveil_credentials::managed::{
     git::{Direction, Operation, Policy, REPOSITORY},
     wire,
 };
+use keyveil_daemon::logind::DisplaySession;
 use std::{
     env,
     fs::{self, File},
@@ -29,13 +30,15 @@ use std::{
 
 struct Job<'a> {
     target: &'a Target,
+    guard: &'a DisplaySession,
     listener: Listener,
     title: String,
 }
 
 impl Job<'_> {
     fn execute(&self, mut cmd: Command, active: &impl Fn() -> bool) -> io::Result<()> {
-        if !active() {
+        let authorize = || self.guard.revalidate() && active();
+        if !authorize() {
             return Err(DENIED.into());
         }
         let mut child = Child(cmd.spawn()?);
@@ -46,7 +49,7 @@ impl Job<'_> {
                 return Err(DENIED.into());
             }
             if let Some(status) = child.0.try_wait()? {
-                return if status.success() && active() {
+                return if status.success() && authorize() {
                     Ok(())
                 } else {
                     Err(DENIED.into())
@@ -58,7 +61,11 @@ impl Job<'_> {
                         && authority::connected(socket)
                         && self.listener.issued(&issuer, socket).unwrap_or(false)
                 };
-                if !valid() || panel.tick(|| active() && valid())?.is_some() {
+                if !valid()
+                    || panel
+                        .tick(|| self.guard.revalidate(), || active() && valid())?
+                        .is_some()
+                {
                     ui.take();
                 }
             }
@@ -69,7 +76,7 @@ impl Job<'_> {
                     return Err(DENIED.into());
                 }
                 ui = Some((
-                    Renderer::with_title(self.target, &socket, &self.title)?,
+                    Renderer::for_operation(self.target, self.guard, &socket, &self.title)?,
                     socket,
                     adapter,
                 ));
@@ -143,6 +150,7 @@ pub(super) fn serve(
     };
     let job = Job {
         target,
+        guard: &guard,
         listener: Listener::bind(Role::Git)?,
         title: format!(
             "{}\n{}",

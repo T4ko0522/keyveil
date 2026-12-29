@@ -2,6 +2,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }:
@@ -16,19 +17,68 @@ let
     compositorUnit = lib.mkOption {
       type = lib.types.str;
       default = "";
-      description = "Trusted system service whose MainPID owns the user's Wayland compositor.";
+      description = "Explicit system compositor service. Omit both display options to discover a user compositor.";
     };
     waylandSocket = lib.mkOption {
       type = lib.types.str;
       default = "";
-      description = "Absolute Wayland socket path accessible to the selected service accounts.";
+      description = "Absolute Wayland socket for an explicit system compositor service.";
     };
   };
   credentials = cfg.credentialBroker;
+  protectedCredentials =
+    credentials.openpgp.enable
+    || credentials.sudo.enable
+    || credentials.ssh.enable
+    || credentials.git.enable;
+  displays =
+    lib.optional cfg.sudoBroker.enable cfg.sudoBroker ++ lib.optional protectedCredentials credentials;
+  usesUserCompositor = target: target.compositorUnit == "" && target.waylandSocket == "";
+  displayServices = import ./user-display.nix {
+    inherit lib usesUserCompositor;
+    inherit (cfg) package;
+    profile = import ./compositor-profile.nix {
+      inherit pkgs;
+      inherit (cfg) userCompositor;
+      inherit (config.programs) niri sway;
+      swayPackage = options.programs.sway.package;
+    };
+  };
 in
 {
   options.services.keyveil = {
     enable = lib.mkEnableOption "Keyveil system-wide package availability";
+    userCompositor = lib.mkOption {
+      default = null;
+      description = ''
+        Compositor for brokers without a system service and socket. By default,
+        select the single enabled Niri or Sway desktop. Set this explicitly for
+        other desktops, custom Sway packages or multiple enabled compositors.
+      '';
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            executable = lib.mkOption {
+              type = lib.types.pathWith {
+                inStore = true;
+                absolute = true;
+              };
+              description = "Nix store path to the running compositor executable behind any launcher.";
+            };
+            placement = lib.mkOption {
+              type = lib.types.enum [
+                "session"
+                "user-manager"
+              ];
+              description = ''
+                Require the foreground session scope or the user's service manager.
+                The latter also requires a single seated login for this user.
+              '';
+            };
+          };
+        }
+      );
+    };
     credentialBroker = display // {
       git = {
         enable = lib.mkEnableOption "Keyveil managed Git HTTPS transport";
@@ -93,6 +143,10 @@ in
     lib.mkMerge [
       {
         environment.systemPackages = [ cfg.package ];
+        assertions = map (target: {
+          assertion = (target.compositorUnit == "") == (target.waylandSocket == "");
+          message = "Keyveil display requires both compositorUnit and waylandSocket for a system service, or neither for automatic discovery.";
+        }) displays;
         users.groups.keyveil-password = lib.mkIf (cfg.systemdPasswordAgent.users != [ ]) {
           members = cfg.systemdPasswordAgent.users;
         };
@@ -126,37 +180,34 @@ in
           };
         };
       }
-      (lib.mkIf
-        (
-          credentials.openpgp.enable
-          || credentials.sudo.enable
-          || credentials.ssh.enable
-          || credentials.git.enable
-        )
-        (
-          import ./credential-broker.nix {
-            inherit lib pkgs;
-            package = cfg.package;
-            inherit (credentials)
-              user
-              compositorUnit
-              waylandSocket
-              git
-              openpgp
-              ssh
-              sudo
-              ;
-            sudoPackage = config.security.sudo.package;
-            uid = config.users.users.${credentials.user}.uid or null;
-          }
-        )
-      )
+      (lib.mkIf (lib.any usesUserCompositor displays) displayServices.settings)
+      (lib.mkIf protectedCredentials (
+        import ./credential-broker.nix {
+          inherit lib pkgs displayServices;
+          package = cfg.package;
+          inherit (credentials)
+            user
+            compositorUnit
+            waylandSocket
+            git
+            openpgp
+            ssh
+            sudo
+            ;
+          sudoPackage = config.security.sudo.package;
+          uid = config.users.users.${credentials.user}.uid or null;
+        }
+      ))
       (lib.mkIf cfg.sudoBroker.enable (
         import ./sudo-broker.nix {
-          inherit lib;
+          inherit lib displayServices;
           package = cfg.package;
           sudoPackage = config.security.sudo.package;
-          inherit (cfg.sudoBroker) user compositorUnit waylandSocket;
+          inherit (cfg.sudoBroker)
+            user
+            compositorUnit
+            waylandSocket
+            ;
           uid = config.users.users.${cfg.sudoBroker.user}.uid or null;
         }
       ))

@@ -5,9 +5,18 @@
   user,
   uid,
   compositorUnit,
+  displayServices,
   waylandSocket,
 }:
 let
+  display = displayServices.forBroker {
+    inherit
+      uid
+      user
+      compositorUnit
+      waylandSocket
+      ;
+  } "keyveil-sudo";
   source = import ./sudo-source.nix {
     inherit
       lib
@@ -18,21 +27,24 @@ let
     ai = true;
   };
 in
-{
+display.withConnector {
   assertions = [
     {
       assertion = uid != null && uid > 0;
       message = "services.keyveil.sudoBroker requires a non-root user with a static UID.";
     }
     {
-      assertion = builtins.match "[a-zA-Z0-9_.@:-]+[.]service" compositorUnit != null;
-      message = "services.keyveil.sudoBroker.compositorUnit must name a system service.";
+      assertion =
+        compositorUnit == "" || builtins.match "[a-zA-Z0-9_.@:-]+[.]service" compositorUnit != null;
+      message = "services.keyveil.sudoBroker.compositorUnit must name a service.";
     }
     {
       assertion =
-        lib.hasPrefix "/" waylandSocket
-        && builtins.match "[/a-zA-Z0-9_.+-]+" waylandSocket != null
-        && !(builtins.elem ".." (lib.splitString "/" waylandSocket));
+        waylandSocket == ""
+        ||
+          lib.hasPrefix "/" waylandSocket
+          && builtins.match "[/a-zA-Z0-9_.+-]+" waylandSocket != null
+          && !(builtins.elem ".." (lib.splitString "/" waylandSocket));
       message = "services.keyveil.sudoBroker.waylandSocket must be an absolute socket path without expansions.";
     }
     {
@@ -67,7 +79,7 @@ in
     serviceConfig = {
       User = "keyveil-sudo";
       Group = "keyveil-sudo";
-      ExecStart = "${lib.getExe' package "keyveil"} sudo-broker ${toString uid} ${compositorUnit} ${waylandSocket}";
+      ExecStart = "${lib.getExe' package "keyveil"} sudo-broker ${toString uid} ${display.arguments}";
       StandardInput = "socket";
       StandardOutput = "null";
       StandardError = "journal";

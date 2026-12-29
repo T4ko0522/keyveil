@@ -74,6 +74,8 @@ rustPlatform.buildRustPackage {
     install -Dm644 crates/overlay/assets/rune/LICENSE "$out/share/licenses/keyveil/rune/LICENSE"
     ln -s ${fontPaths.licenses} "$out/share/licenses/keyveil/fonts"
     for bin in "$out/bin/"*; do
+      # Socket activation needs no desktop graphics or command search paths.
+      if [ "$bin" = "$out/bin/keyveil-display-connect" ]; then continue; fi
       extraLibs=""
       if [ "$bin" = "$out/bin/keyveil-polkit-agent" ]; then
         extraLibs=":${
@@ -99,7 +101,7 @@ rustPlatform.buildRustPackage {
     done
   ''
   + lib.optionalString (!preview) ''
-    for program in keyveil keyveild git-remote-keyveil keyveil-git-publish keyveil-credential-broker keyveil-sudo-source keyveil-gpg keyveil-ssh-add keyveil-ssh-keygen keyveil-pinentry keyveil-ssh keyveil-ssh-sudo keyveil-keyring keyveil-{ssh,git,sudo,ai}-askpass keyveil-{polkit,systemd}-agent; do
+    for program in keyveil keyveild keyveil-display-connect git-remote-keyveil keyveil-git-publish keyveil-credential-broker keyveil-sudo-source keyveil-gpg keyveil-ssh-add keyveil-ssh-keygen keyveil-pinentry keyveil-ssh keyveil-ssh-sudo keyveil-keyring keyveil-{ssh,git,sudo,ai}-askpass keyveil-{polkit,systemd}-agent; do
       test -x "$out/bin/$program" || { echo "missing $program" >&2; exit 1; }
     done
     bundle="$out/libexec/keyveil/plugins"

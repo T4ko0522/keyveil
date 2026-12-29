@@ -3,11 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read};
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Config {
     pub uid: u32,
-    pub compositor_unit: String,
-    pub wayland_socket: String,
+    #[serde(flatten)]
+    pub display: Display,
     #[serde(default)]
     pub ai_sudo: bool,
     #[serde(default)]
@@ -16,6 +15,42 @@ pub struct Config {
     pub openpgp: bool,
     pub ssh: Option<ssh::Policy>,
     pub git: Option<git::Policy>,
+}
+
+// All remaining top-level fields must describe exactly one display source.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Display {
+    System {
+        compositor_unit: String,
+        wayland_socket: String,
+    },
+    User {
+        user_compositor: UserCompositor,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserCompositor {
+    pub executable: String,
+    pub placement: Placement,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Placement {
+    Session,
+    UserManager,
+}
+
+impl Placement {
+    pub fn selector(&self) -> &'static str {
+        match self {
+            Self::Session => "user/session",
+            Self::UserManager => "user/user-manager",
+        }
+    }
 }
 
 impl Config {
@@ -54,17 +89,28 @@ impl Config {
         if matches!(self.uid, 0 | 65534 | 65535 | u32::MAX) {
             return Err(invalid("uid must be a non-root desktop UID"));
         }
-        // These two fields become literal arguments in systemd ExecStart.
-        let unit = &self.compositor_unit;
-        if unit.len() > 255
-            || !unit
-                .strip_suffix(".service")
-                .is_some_and(|name| literal(name, b"_.@:-") && !name.ends_with('@'))
-        {
-            return Err(invalid("invalid compositor_unit"));
-        }
-        if self.wayland_socket.len() > 107 || !absolute(&self.wayland_socket) {
-            return Err(invalid("invalid wayland_socket"));
+        match &self.display {
+            Display::System {
+                compositor_unit,
+                wayland_socket,
+            } => {
+                // These two fields become literal arguments in systemd ExecStart.
+                if compositor_unit.len() > 255
+                    || !compositor_unit
+                        .strip_suffix(".service")
+                        .is_some_and(|name| literal(name, b"_.@:-") && !name.ends_with('@'))
+                {
+                    return Err(invalid("invalid compositor_unit"));
+                }
+                if wayland_socket.len() > 107 || !absolute(wayland_socket) {
+                    return Err(invalid("invalid wayland_socket"));
+                }
+            }
+            Display::User { user_compositor } => {
+                if !absolute(&user_compositor.executable) {
+                    return Err(invalid("invalid user_compositor.executable"));
+                }
+            }
         }
         if !self.ai_sudo && !self.credentials() {
             return Err(invalid("select at least one service"));

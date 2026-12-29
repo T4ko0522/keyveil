@@ -1,6 +1,8 @@
 # Phase 7　対応環境の拡張
 
-[AppImage の AI Sudo #112](https://github.com/T4ko0522/keyveil/issues/112) に専用の入力ヘルパーと照合用 unit を追加。AI Sudo 単独の導入計画と通常の sudo 併用時の systemd 設定を検証した。v0.1.1 の配布物を使って組み直した x86_64 版で、実行ファイルの収録と設定例の導入計画を確認。VM での導入・撤去と実機認証は未検証。
+[AppImage のユーザー起動の表示先 #114](https://github.com/T4ko0522/keyveil/issues/114) と [AI Sudo のパスワード入力 #112](https://github.com/T4ko0522/keyveil/issues/112) に対応。Debian 13 と Sway の[隔離 VM](compatibility.md#検証範囲)で両方の所属先について、通常の sudo と AI Sudo の認証、表示先不一致の拒否、撤去を確認した。
+
+[ユーザー起動の表示先 #114](https://github.com/T4ko0522/keyveil/issues/114) の検証条件を[配布設定](compatibility.md#ユーザー起動の表示先を配布する場合)に分離した。接続役、NixOS モジュール、実行ファイルと logind の関連試験 59 件が通過。隔離した名前空間でストア外の実行ファイルを使い、両方の検証条件で同じソケットを選択できた。
 
 [AppImage 用の設定例](../../prompts/distribution/config.toml)を現行の全 35 項目と照合した。初期設定とコメントを外した例は現行実装と配布版 v0.1.0 で読み込みに成功。標準・変更後の保存先でファイルの欠落と不正な設定を検出し、初期状態で全プラグインが無効になることを確認した。
 

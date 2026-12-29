@@ -2,7 +2,9 @@
 
 [セッション共通の準備](common.md)に沿って、既存の起動方法と `hyprctl version` を確認してください。現行版は [systemd のセッション連携](https://wiki.hypr.land/configuring/extra/systemd/)を内蔵しています。`graphical-session.target` が連動していれば手動の target や起動処理は追加しません。[UWSM](https://wiki.hypr.land/useful-utilities/uwsm/) を使用中なら既存の管理方法を維持します。
 
-新しく TTY から起動する場合は、[公式の起動手順](https://wiki.hypr.land/getting-started/master-tutorial/)に従い、対象ユーザーで `start-hyprland` を使います。`HYPRLAND_INSTANCE_SIGNATURE` が対象のインスタンスを示し、`hyprctl monitors` で有効な出力を取得できることを確認してください。
+新しく TTY から起動する場合は、[公式の起動手順](https://wiki.hypr.land/getting-started/master-tutorial/)に従い、対象ユーザーで `start-hyprland` を使います。
+
+[固有の IPC](common.md#コンポジター固有の-ipc任意) を使う場合は、`HYPRLAND_INSTANCE_SIGNATURE` が対象のインスタンスを示し、`hyprctl monitors` で有効な出力を取得できることを確認してください。
 
 ## Keyveil 導入後
 

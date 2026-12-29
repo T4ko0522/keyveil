@@ -17,7 +17,10 @@ use keyveil_credentials::{
     managed::{DENIED, Event, LIMIT, Operation, Role, wire},
     memory,
 };
-use keyveil_daemon::{logind::DisplaySession, streams};
+use keyveil_daemon::{
+    logind::{DisplaySession, DisplayTarget},
+    streams,
+};
 use rustix::{net::sockopt::socket_peercred, process::geteuid};
 use std::{
     env, fs, io,
@@ -63,15 +66,12 @@ fn spawn(mut command: process::Command, handle: impl AsFd) -> io::Result<Child> 
 struct Target {
     role: Role,
     uid: u32,
-    unit: String,
-    path: String,
+    display: DisplayTarget,
 }
 
 impl Target {
     fn display(&self) -> io::Result<(UnixStream, DisplaySession)> {
-        let display = UnixStream::connect(&self.path)?;
-        let guard = DisplaySession::verify(&display, self.uid, &self.unit)?;
-        Ok((display, guard))
+        self.display.connect(self.uid)
     }
 
     fn serve(&self) -> io::Result<()> {
@@ -121,7 +121,9 @@ impl Target {
         let listener = UnixListener::bind(&path)?;
         listener.set_nonblocking(true)?;
         let (mut source, mut child) = match (self.role, operation) {
-            (Role::Gpg, Operation::Gpg(op)) => gpg::Agent::start(op, input, output, active)?,
+            (Role::Gpg, Operation::Gpg(op)) => {
+                gpg::Agent::start(op, input, output, active, &guard)?
+            }
             _ => return Err(DENIED.into()),
         };
         let operation = authority::Process::new(child.0.id())?;
@@ -148,7 +150,15 @@ impl Target {
                 && (!authority::connected(adapter)
                     || !source.authorized(adapter)
                     || ui
-                        .tick(|| active() && operation.live() && source.authorized(adapter))?
+                        .tick(
+                            || guard.revalidate(),
+                            || {
+                                active()
+                                    && operation.live()
+                                    && source.authorized(adapter)
+                                    && authority::connected(adapter)
+                            },
+                        )?
                         .is_some())
             {
                 renderer.take();
@@ -163,7 +173,10 @@ impl Target {
                 }
                 if let Some((socket, received)) = pending.take() {
                     if source.authorized(&socket) {
-                        renderer = Some((render::Renderer::start(self, &socket)?, socket));
+                        renderer = Some((
+                            render::Renderer::for_operation(self, &guard, &socket, "")?,
+                            socket,
+                        ));
                     } else if received.elapsed() < Duration::from_secs(1)
                         && authority::connected(&socket)
                     {
@@ -190,11 +203,10 @@ fn run() -> io::Result<()> {
     };
     match args.as_slice() {
         [mode, name] if mode == "render" => render::run(role(name)?),
-        [mode, uid, unit, path] => Target {
+        [mode, uid, selector, endpoint] => Target {
             role: role(mode)?,
             uid: uid.parse().map_err(|_| DENIED)?,
-            unit: unit.clone(),
-            path: path.clone(),
+            display: DisplayTarget::parse(selector, endpoint)?,
         }
         .serve(),
         _ => Err(DENIED.into()),

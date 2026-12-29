@@ -5,6 +5,7 @@
   user,
   uid,
   compositorUnit,
+  displayServices,
   waylandSocket,
   openpgp,
   git,
@@ -54,9 +55,17 @@ let
   broker =
     role: mode: dependencies:
     let
+      display = displayServices.forBroker {
+        inherit
+          uid
+          user
+          compositorUnit
+          waylandSocket
+          ;
+      } role;
       requires = dependencies ++ [ "keyveil-credential-lease.socket" ];
     in
-    {
+    display.withConnector {
       users.groups.${role} = { };
       users.users.${role} = {
         isSystemUser = true;
@@ -87,7 +96,7 @@ let
         unitConfig.CollectMode = "inactive-or-failed";
         environment.XDG_RUNTIME_DIR = "/run/${role}";
         serviceConfig = owner role // {
-          ExecStart = "${lib.getExe' package "keyveil-credential-broker"} ${mode} ${toString uid} ${compositorUnit} ${waylandSocket}";
+          ExecStart = "${lib.getExe' package "keyveil-credential-broker"} ${mode} ${toString uid} ${display.arguments}";
           StandardInput = "socket";
           StandardOutput = "null";
           StandardError = "null";
@@ -113,14 +122,17 @@ lib.mkMerge [
         message = "services.keyveil.credentialBroker requires a distinct non-root desktop user with a static UID.";
       }
       {
-        assertion = builtins.match "[a-zA-Z0-9_.@:-]+[.]service" compositorUnit != null;
-        message = "services.keyveil.credentialBroker.compositorUnit must name a system service.";
+        assertion =
+          compositorUnit == "" || builtins.match "[a-zA-Z0-9_.@:-]+[.]service" compositorUnit != null;
+        message = "services.keyveil.credentialBroker.compositorUnit must name a service.";
       }
       {
         assertion =
-          lib.hasPrefix "/" waylandSocket
-          && builtins.match "[/a-zA-Z0-9_.+-]+" waylandSocket != null
-          && !(builtins.elem ".." (lib.splitString "/" waylandSocket));
+          waylandSocket == ""
+          ||
+            lib.hasPrefix "/" waylandSocket
+            && builtins.match "[/a-zA-Z0-9_.+-]+" waylandSocket != null
+            && !(builtins.elem ".." (lib.splitString "/" waylandSocket));
         message = "services.keyveil.credentialBroker.waylandSocket must be an absolute socket path without expansions.";
       }
     ];

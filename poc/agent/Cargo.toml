@@ -8,10 +8,14 @@ name = "ssh_guest"
 path = "vm/ssh.rs"
 
 [dependencies]
-rustix = { version = "1", features = ["pty", "termios"] }
+rustix = { version = "1", features = ["pty", "termios", "net", "process", "fs", "event"] }
+nix = { version = "0.31.4", features = ["socket"] }
 serde_json = "1"
 keyveil-agent = { path = "../../crates/agent" }
+keyveil-core = { path = "../../crates/core", features = ["zbus"] }
 keyveil-daemon = { path = "../../crates/daemon" }
+zbus.workspace = true
+futures-lite = "2"
 wayland-client = "0.31.11"
 wayland-protocols-misc = { version = "0.3.9", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3.9", features = ["client"] }

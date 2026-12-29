@@ -53,7 +53,17 @@ Cargo で credentials の表示・メモリ 40 件、Pinentry 14 件、応答領
 
 ### 起動照合
 
-NixOS では `services.keyveil.enable` と `services.keyveil.sudoBroker.enable` を有効にし、`sudoBroker` に固定 UID の利用者名 `user`、Wayland compositor を主プロセスとするシステムサービス名 `compositorUnit`、ソケットの絶対パス `waylandSocket` を指定する。対象は 1 ユーザーのローカルセッション。専用ユーザー `keyveil-sudo` に対象ソケットへの接続と親ディレクトリの通過を許す。keyveild が使う利用者のランタイムディレクトリは非公開のまま保つ。[モジュール](../../nix/sudo-broker.nix)は既定で無効。未設定、接続先の UID ・主 PID 不一致、logind で有効かつ未ロックと確認できない場合はローカル AI Sudo を拒否する。
+NixOS の [AI Sudo と認証ブローカー](../../prompts/distribution/nixos.md#認可サービスの設定)は既定で無効。管理者が指定した固定 UID の表示先と、有効かつ未ロックのローカル Wayland セッションを要求ごとに[照合する](../../crates/daemon/src/logind/display.rs)。システムサービスでは接続相手の PID が `MainPID` と一致し、logind がその PID の所属セッションを返す必要がある。
+
+ユーザー起動時は、[ブローカーごとのソケット](../../nix/user-display.nix)から[接続役](../../crates/daemon/src/bin/keyveil-display-connect.rs)を要求時だけ起動する。接続役はログインユーザーの権限で動き、追加の Linux capability を持たない。ユーザーのランタイムディレクトリにある番号付き Wayland ソケットのうち、所有者・接続相手の UID と管理者が指定した実行ファイルが一致するものを選ぶ。照合不能な候補がある場合や、該当する候補が一つに決まらない場合は接続済み FD を渡さない。
+
+専用 UID のブローカーは探索前に [logind](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html) の通知を購読する。受け取った接続の UID を確認し、`SO_PEERPIDFD` で得た元の接続相手の pidfd を [systemd の GetUnitByPIDFD](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html) に渡す。[所属先の照合](../../crates/daemon/src/logind/display/user.rs)では `seat0` の前景とユーザーの表示先が一致することを求める。`session` は前景の scope に限定する。`user-manager` は[ログイン間で共有される](https://www.freedesktop.org/software/systemd/man/latest/pam_systemd.html)ユーザーマネージャー配下を許し、照合時に座席付きのログインがその 1 件だけであることを求める。指定した条件を満たせなくても他の方式に切り替えない。
+
+ログインの特定後は logind のマネージャーと対象セッションの[通知を購読する](../../crates/daemon/src/logind/display/signals.rs)。ユーザー起動では座席とユーザー、システムサービス起動では対象 unit の通知も購読する。`user-manager` ではログインの増減時に一覧を再確認する。
+
+ロック通知、前景の切り替え、ログアウト、接続断などで処理中の要求を失効させる。定期照合に加え、起動許可や応答の引き渡し前にも再照合する。Git ・ SSH ・ OpenPGP の入力画面を開く際は、操作開始時の接続と同じ生存中のプロセスであることを確認する。
+
+実行ファイルの照合はログインユーザー権限の接続役に依存する。ユーザーが制御できる起動環境やライブラリ、実際の画面制御権は検証しない。同じ UID ・実行ファイル・所属先の別インスタンスが唯一の候補なら区別できず、同じプロセスの制御権返却・再取得も検知できない。[P22 の検証結果](../poc/p22-user-wayland/summary.md)
 
 CLI とビルド時に指定した nh プラグインは、実行ファイルと作業場所の参照を保持する。表示サービスは[提出内容](../../crates/cli/src/display/local/broker/submission.rs)から要求 ID、期限、キャッシュ設定、Invocation、両参照の識別情報を束ねたダイジェストを計算する。依頼元のテーマや出力先は採用しない。nh の元コマンドや差分は補足表示とし、実行する sudo の引数列を常に主表示に使う。
 

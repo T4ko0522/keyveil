@@ -1,5 +1,5 @@
 //! System service definitions for the native Linux binaries in an AppImage.
-use crate::Config;
+use crate::{Config, config::Display};
 use std::collections::BTreeMap;
 
 const SANDBOX: &str = "LimitCORE=0
@@ -64,6 +64,43 @@ impl Units {
             .insert(format!("/etc/systemd/system/keyveil-{name}.service"), unit);
     }
 
+    fn connector(&mut self, name: &str, uid: u32) -> String {
+        let connector = format!("{name}-display");
+        let path = format!("/run/keyveil-{connector}.sock");
+        self.socket(
+            &connector,
+            &format!(
+                "ListenStream={path}
+SocketUser=keyveil-{name}
+SocketMode=0600
+Accept=yes
+MaxConnections=16
+"
+            ),
+        );
+        self.service(
+            &format!("{connector}@"),
+            "",
+            &format!(
+                "User={uid}
+ExecStart=/opt/keyveil/bin/keyveil-display-connect {uid}
+StandardInput=socket
+StandardOutput=null
+StandardError=null
+RuntimeMaxSec=3
+InaccessiblePaths=-/home -/root
+ProcSubset=pid
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd
+"
+            ),
+        );
+        path
+    }
+
     fn display(&mut self, config: &Config, broker: Broker) {
         use Broker::*;
         let (name, mode, max, dependency) = match broker {
@@ -74,9 +111,28 @@ impl Units {
             Git => ("git", "git", 4, ""),
         };
         let uid = config.uid;
-        let unit = &config.compositor_unit;
-        let path = &config.wayland_socket;
         let role = format!("keyveil-{name}");
+        let mut requires = Vec::new();
+        if !matches!(broker, AiSudo) {
+            requires.push("keyveil-credential-lease.socket".to_string());
+        }
+        if !dependency.is_empty() {
+            requires.push(dependency.to_string());
+        }
+        let display = match &config.display {
+            Display::System {
+                compositor_unit,
+                wayland_socket,
+            } => {
+                format!("{compositor_unit} {wayland_socket}")
+            }
+            Display::User { user_compositor } => {
+                let endpoint = self.connector(name, uid);
+                requires.push(format!("{role}-display.socket"));
+                format!("{} {endpoint}", user_compositor.placement.selector())
+            }
+        };
+        let requires = requires.join(" ");
         let (home, account) = match broker {
             OpenPgp | Ssh => (
                 format!("/var/lib/{role}"),
@@ -108,7 +164,7 @@ PrivateDevices=yes
         );
         if matches!(broker, AiSudo) {
             settings.push_str(&format!(
-                "ExecStart=/opt/keyveil/bin/keyveil sudo-broker {uid} {unit} {path}
+                "ExecStart=/opt/keyveil/bin/keyveil sudo-broker {uid} {display}
 StandardError=journal
 RestrictAddressFamilies=AF_UNIX
 RuntimeDirectory=keyveil-sudo
@@ -116,7 +172,7 @@ RuntimeDirectoryMode=0700
 RuntimeMaxSec=130
 "
             ));
-            self.service("sudo@", dependency, &settings);
+            self.service("sudo@", &requires, &settings);
             return;
         }
         self.users
@@ -132,7 +188,7 @@ RuntimeMaxSec=130
             "130"
         };
         settings.push_str(&format!(
-            "ExecStart=/opt/keyveil/bin/keyveil-credential-broker {mode} {uid} {unit} {path}
+            "ExecStart=/opt/keyveil/bin/keyveil-credential-broker {mode} {uid} {display}
 StandardError=null
 RestrictAddressFamilies={families}
 ReadWritePaths=/run/{role}
@@ -145,8 +201,7 @@ RuntimeMaxSec={timeout}
         if matches!(broker, Git) {
             settings.push_str("RuntimeDirectory=keyveil-git/%i\nRuntimeDirectoryMode=0700\n");
         }
-        let requires = format!("keyveil-credential-lease.socket {dependency}");
-        self.service(&format!("{name}@"), requires.trim_end(), &settings);
+        self.service(&format!("{name}@"), &requires, &settings);
     }
 
     fn directory(&mut self, path: &str, role: &str) {
@@ -179,7 +234,7 @@ RestrictAddressFamilies=AF_UNIX
     }
 
     fn sudo_source(&mut self, uid: u32, ai: bool) {
-        let (name, owner, mode) = if ai {
+        let (name, owner, argument) = if ai {
             ("ai-sudo-source", "keyveil-sudo", " ai")
         } else {
             ("sudo-source", "keyveil-sudo-input", "")
@@ -201,7 +256,7 @@ MaxConnections=4
             &format!(
                 "DynamicUser=yes
 User=keyveil-{name}
-ExecStart=/opt/keyveil/bin/keyveil-sudo-source {uid} /usr/bin/sudo{mode}
+ExecStart=/opt/keyveil/bin/keyveil-sudo-source {uid} /usr/bin/sudo{argument}
 StandardInput=socket
 StandardOutput=null
 StandardError=null

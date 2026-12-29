@@ -37,7 +37,7 @@ Introduction: https://github.com/T4ko0522/keyveil/blob/main/install.md
 
 [Flake に Keyveil を追加](prompts/distribution/nixos.md#keyveil-の導入)したら、Home Manager の管理方法に応じて[単独構成](prompts/distribution/nixos.md#home-manager-単独構成)または [NixOS 組み込み構成](prompts/distribution/nixos.md#nixos-組み込み構成)の手順に進んでください。
 
-AI Sudo、`sudo -A`、OpenPGP、SSH、Git HTTPS には、コンポジターが対象ユーザーの権限でシステムサービスの主プロセスとして動作する必要があります。[認可条件](prompts/distribution/nixos.md#認可サービスの設定)を満たさない連携は `false` にし、既存の認証先を維持してください。
+AI Sudo、`sudo -A`、OpenPGP、SSH、Git HTTPS では表示先とローカルセッションを要求ごとに照合します。NixOS では標準の Niri または Sway を自動検出できます。Labwc など、ほかのコンポジターをユーザーが起動する場合は [`services.keyveil.userCompositor`](prompts/distribution/nixos.md#ユーザー起動のコンポジター) で実行ファイルと所属先を指定します。[認可条件と診断手順](prompts/distribution/nixos.md#認可サービスの設定)を確認し、条件を満たさない連携は `false` にしてください。
 
 ### その他の Linux 環境
 
@@ -93,7 +93,9 @@ Linux の Wayland セッションで、layer shell、systemd ユーザーサー�
 | [NixOS + Niri](docs/phase-6-desktop/hardware.md) | 実機で Git 署名、SSH 接続、sudo のタッチ通知などを確認 |
 | [Sway](docs/poc/p10-secret-input/summary.md) | 隔離環境で SSH AskPass のフォーカスと入力の破棄を確認 |
 | [Hyprland](docs/poc/p15-compatibility/summary.md) | 仮想環境で出力切り替え、全画面表示、SSH AskPass を確認 |
-| [Arch Linux ・ Debian ・ Ubuntu ・ Fedora](docs/phase-7-compatibility/compatibility.md#検証範囲) | コンテナで x86_64 版 AppImage を展開して実行。実セッションでの常駐と認証は未確認 |
+| [NixOS + Niri ・ Sway ・ Labwc](docs/poc/p18-sudo-display/implementation.md#sddm-でのユーザー起動) | 隔離 VM で固有 IPC を使わずに AI Sudo の表示と実行、ロックと再ログインによる失効を確認 |
+| [Debian 13 + Sway](docs/phase-7-compatibility/compatibility.md#検証範囲) | 隔離 VM の Wayland ログインで AppImage から認可サービスを導入し、ユーザー起動の Sway で `sudo -A` と AI Sudo のパスワード認証を確認 |
+| [Arch Linux ・ Debian 12 ・ Ubuntu ・ Fedora](docs/phase-7-compatibility/compatibility.md#検証範囲) | コンテナで x86_64 版 AppImage を展開して実行。これらの環境では実セッションでの認証は未確認 |
 
 ## ライセンス
 

@@ -17,8 +17,16 @@ mod secrets;
 mod session;
 #[path = "microvm/status.rs"]
 mod snapshot;
+#[path = "microvm/user_display.rs"]
+mod user_display;
 #[path = "../../../virtual_pointer.rs"]
 mod virtual_pointer;
+#[path = "microvm/wayland.rs"]
+mod wayland;
+#[path = "microvm/wayland_login.rs"]
+mod wayland_login;
+#[path = "microvm/wayland_peer.rs"]
+mod wayland_peer;
 #[cfg(test)]
 use session::allowed;
 use session::{LIMIT, OBSERVE, Process, SW, Session, WORK, guest_uid, wait_for};
@@ -43,6 +51,26 @@ fn main() -> ExitCode {
     };
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [mode] if mode == "wayland-driver" && euid == "1100" => {
+            wayland::driver();
+            ExitCode::SUCCESS
+        }
+        [mode] if mode == "wayland-connect" && euid == "1100" => {
+            wayland::connector();
+            ExitCode::SUCCESS
+        }
+        [mode, placement] if mode == "wayland-check" && euid == "1301" => {
+            wayland::check(placement);
+            ExitCode::SUCCESS
+        }
+        [mode] if mode == "user-display-driver" && euid == "1100" => {
+            user_display::driver();
+            ExitCode::SUCCESS
+        }
+        [mode, uid, selector, endpoint] if mode == "sudo" && uid == "1100" && euid == "1301" => {
+            user_display::check(endpoint, selector);
+            ExitCode::SUCCESS
+        }
         [mode] if mode == "display-driver" && euid == "1100" => {
             display::driver();
             ExitCode::SUCCESS

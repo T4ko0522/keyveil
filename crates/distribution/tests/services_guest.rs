@@ -139,6 +139,23 @@ fn check_native_clients() {
     }
     let unit = desktop_cli(&["export", "systemd"]);
     assert!(unit.contains("ExecStart=\"/opt/keyveil/bin/keyveild\"\n"));
+    for setting in [
+        "NoNewPrivileges=true",
+        "RestrictAddressFamilies=AF_UNIX",
+        "RestrictNamespaces=yes",
+        "SystemCallFilter=@system-service",
+        "SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd",
+    ] {
+        assert!(unit.lines().any(|line| line == setting), "{setting}");
+    }
+    for directive in [
+        "PrivateTmp=",
+        "ProtectSystem=",
+        "ProtectHome=",
+        "PrivateUsers=",
+    ] {
+        assert!(!unit.contains(directive), "{directive}");
+    }
     assert!(unit.lines().any(|line| {
         line.starts_with("ExecReload=")
             && line.ends_with(" -- \"/opt/keyveil/bin/keyveild\" --restart-when-idle $MAINPID")
@@ -174,20 +191,18 @@ fn require_disposable_guest() {
     assert!(!Path::new("/var/lib/keyveil-gpg").exists());
 }
 
-fn write_config() {
-    let mut config = fs::File::create_new(CONFIG).unwrap();
-    config
-        .write_all(
-            br#"{
-        "uid":1000, "compositor_unit":"desktop.service",
-        "wayland_socket":"/run/absent/wayland-0",
+const SYSTEM_DISPLAY: &str =
+    r#""compositor_unit":"desktop.service","wayland_socket":"/run/absent/wayland-0""#;
+
+fn all_routes(display: &str) -> String {
+    r#"{
+        "uid":1000, DISPLAY,
         "ai_sudo":true, "sudo":true, "openpgp":true,
         "ssh":{"keys":["main"],"destinations":{}},
         "git":{"repositories":["https://example.org/a.git"],
                "ca_file":"/etc/ssl/certs/ca-certificates.crt"}
-    }"#,
-        )
-        .unwrap();
+    }"#
+    .replace("DISPLAY", display)
 }
 
 fn check_sockets() {
@@ -199,6 +214,44 @@ fn check_sockets() {
         let link = format!("/etc/systemd/system/sockets.target.wants/keyveil-{role}.socket");
         assert!(Path::new(&link).is_file(), "{link}");
     }
+}
+
+fn check_user_display_installation() {
+    let config = all_routes(
+        r#""user_compositor":{"executable":"/usr/bin/true","placement":"user-manager"}"#,
+    );
+    fs::write(CONFIG, config).unwrap();
+    let install = services(&["install", CONFIG]);
+    assert!(install.status.success(), "{install:?}");
+    check_sockets();
+    for role in ROLES {
+        let identity = Command::new("/usr/bin/id")
+            .args(["-u", &format!("keyveil-{role}")])
+            .output()
+            .unwrap();
+        assert!(identity.status.success());
+        let uid: u32 = String::from_utf8(identity.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let meta = fs::symlink_metadata(format!("/run/keyveil-{role}-display.sock")).unwrap();
+        assert!(meta.file_type().is_socket());
+        assert_eq!((meta.uid(), meta.mode() & 0o777), (uid, 0o600));
+        let unit =
+            fs::read_to_string(format!("/etc/systemd/system/keyveil-{role}@.service")).unwrap();
+        assert!(unit.contains(&format!(
+            "user/user-manager /run/keyveil-{role}-display.sock\n"
+        )));
+    }
+    let uninstall = services(&["uninstall"]);
+    assert!(uninstall.status.success(), "{uninstall:?}");
+    for role in ROLES {
+        assert!(!Path::new(&format!("/run/keyveil-{role}-display.sock")).exists());
+    }
+    assert!(!Path::new("/etc/keyveil/compositor.json").exists());
+    assert!(!Path::new("/opt/keyveil/bin/keyveil-display-connect").exists());
+    fs::write(CONFIG, all_routes(SYSTEM_DISPLAY)).unwrap();
 }
 
 fn check_gpg_without_display() {
@@ -233,7 +286,10 @@ fn check_gpg_without_display() {
 #[ignore = "installs system services in a disposable VM only"]
 fn appimage_installs_and_removes_protected_services() {
     require_disposable_guest();
-    write_config();
+    fs::File::create_new(CONFIG)
+        .unwrap()
+        .write_all(all_routes(SYSTEM_DISPLAY).as_bytes())
+        .unwrap();
     check_preflight();
     check_single_route();
     let existing = Path::new("/opt/keyveil/share");
@@ -266,6 +322,7 @@ fn appimage_installs_and_removes_protected_services() {
     assert_ne!(owner, 0);
     assert_ne!(owner, 1000);
     check_reassignment_denied();
+    check_user_display_installation();
     let reinstall = services(&["install", CONFIG]);
     assert!(reinstall.status.success(), "{reinstall:?}");
     assert_eq!(fs::metadata("/var/lib/keyveil-gpg").unwrap().uid(), owner);

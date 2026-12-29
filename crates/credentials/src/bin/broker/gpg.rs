@@ -92,6 +92,7 @@ impl Agent {
         input: Stdio,
         output: Stdio,
         active: impl Fn() -> bool,
+        guard: &keyveil_daemon::logind::DisplaySession,
     ) -> io::Result<(Self, Child)> {
         op.validate()?;
         let issuer = Process::service("keyveil-gpg-agent.service")?;
@@ -126,7 +127,7 @@ impl Agent {
         }
         let (reader, writer) = io::pipe()?;
         let fd = writer.as_raw_fd();
-        if !active() || !issuer.live() {
+        if !guard.revalidate() || !active() || !issuer.live() {
             return Err(DENIED.into());
         }
         gpg.arg(format!("--status-fd={fd}"))

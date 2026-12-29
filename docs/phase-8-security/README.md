@@ -1,5 +1,11 @@
 # Phase 8　セキュリティ強化
 
+[ユーザー起動の表示先 #114](https://github.com/T4ko0522/keyveil/issues/114) は [P22](../poc/p22-user-wayland/summary.md) を採用し、root による常時監視を廃止した。[自動設定](../../nix/compositor-profile.nix)を共通の接続処理から分け、接続前に表示先の指定を検証する。[通知の絞り込み](security.md#起動照合)と、固有 IPC を使わない [Niri ・ Sway ・ Labwc の回帰試験](../poc/p18-sudo-display/implementation.md#sddm-でのユーザー起動)が通過した。
+
+従来の Sway 構成で [AI Sudo](../../poc/agent/tests/microvm.rs) と[通常の sudo、OpenPGP、SSH、Git HTTPS](../../poc/agent/tests/managed.rs) を再検証した。OpenPGP のキャッシュ確認中に[状態の読み取り](../../poc/agent/src/bin/microvm/status.rs)が 1 回失敗した。原因は未特定。条件を変えずに単独と Git HTTPS 直後の両方で成功した。
+
+Git HTTPS はクローンと削除拒否の試験で各 1 回中断した。原因は未特定。[試験](../../poc/agent/src/bin/managed/git.rs)で入力画面の切り替わりを状態通知で判別し、削除拒否はサーバーの応答まで確認するようにした。変更後は単独と連続実行の両方で成功した。
+
 [認可移行 #101](https://github.com/T4ko0522/keyveil/issues/101) は [PR #102](https://github.com/T4ko0522/keyveil/pull/102) で修正済み。 `79d3134` で表示権とローカル・ SSH の起動照合を再検証し、ダミー要求の試験 15 件が通過した。認証ヘルパーの受付と拒否は [Rust CI](https://github.com/T4ko0522/keyveil/actions/runs/52300802005/job/161747252479) で確認した。
 
 [対話 SSH の端末サイズ変更 #104](https://github.com/T4ko0522/keyveil/issues/104) を修正。隔離 NixOS VM で、接続先の端末が手元の 24 行 80 列から 40 行 120 列への変更に追従することを確認した。

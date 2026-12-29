@@ -10,7 +10,10 @@ use crate::{
     request::{PanelEvent, with_panel},
     session,
 };
-use keyveil_daemon::{Launch, logind::DisplaySession};
+use keyveil_daemon::{
+    Launch,
+    logind::{DisplaySession, DisplayTarget},
+};
 use keyveil_overlay::{CredentialAnswer, Scene, ui};
 use rustix::{
     net::sockopt::socket_peercred,
@@ -30,18 +33,18 @@ use std::{
 const DENIED: io::ErrorKind = io::ErrorKind::PermissionDenied;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-// Re-exec with the connected Wayland FD. The second entry verifies the actual
-// socket before Rune consumes it. Only systemd supplies the arguments.
-pub(crate) fn start(uid: &str, unit: &str, path: &str) -> io::Result<()> {
+// Re-exec with the system-provided endpoint. The second entry verifies
+// the actual Wayland socket before Rune consumes it.
+pub(crate) fn start(uid: &str, target: DisplayTarget) -> io::Result<()> {
     let client = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     check_owner(&client, uid)?;
-    let display = UnixStream::connect(path)?;
+    let (selector, endpoint) = target.open_for_exec()?;
     Err(Command::new(env::current_exe()?)
-        .args(["sudo-display", uid, unit])
+        .args(["sudo-display", uid, selector])
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .env("WAYLAND_SOCKET", "0")
-        .stdin(Stdio::from(OwnedFd::from(display)))
+        .stdin(Stdio::from(OwnedFd::from(endpoint)))
         .stdout(Stdio::from(OwnedFd::from(client)))
         .exec())
 }
@@ -58,12 +61,15 @@ fn check_owner(client: &UnixStream, uid: &str) -> io::Result<u32> {
     Ok(user)
 }
 
-pub(crate) fn serve(uid: &str, unit: &str) -> io::Result<()> {
+pub(crate) fn serve(uid: &str, selector: &str) -> io::Result<()> {
     keyveil_credentials::memory::protect()?;
     let mut client = UnixStream::from(io::stdout().as_fd().try_clone_to_owned()?);
     let user = check_owner(&client, uid)?;
-    let display = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
-    let guard = DisplaySession::verify(&display, user, unit)?;
+    let endpoint = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let (display, guard) = DisplaySession::from_endpoint(endpoint, user, selector)?;
+    // WAYLAND_SOCKET=0 must refer to the authenticated FD, including when a
+    // private connector handed it to us after exec.
+    rustix::stdio::dup2_stdin(&display)?;
     let peer = socket_peercred(&client)?;
     let presenter = peer.pid.as_raw_nonzero().get();
     let sid = getsid(Some(peer.pid))?.as_raw_nonzero().get();
@@ -120,6 +126,7 @@ impl Broker {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
         let deadline = self.launch.deadline_ms;
         let valid = || guard.active() && crate::now_ms() < deadline;
+        let authorize = || guard.revalidate() && crate::now_ms() < deadline;
         if !valid() {
             return Err(DENIED.into());
         }
@@ -141,7 +148,7 @@ impl Broker {
             // A silent or stalled submitter must not keep a dismissed UI's
             // connection to the terminal alive.
             if !self.finished && last_inspection.elapsed() >= TICK {
-                self.inspect(&panel, None, || valid() && password::connected(client))?;
+                self.inspect(&panel, None, || authorize() && password::connected(client))?;
                 last_inspection = Instant::now();
             }
             if events.is_empty() {
@@ -151,14 +158,16 @@ impl Broker {
             let reply = match request {
                 Request::Inspect(update) => {
                     last_inspection = Instant::now();
-                    self.inspect(&panel, update, || valid() && password::connected(client))?
+                    self.inspect(&panel, update, || {
+                        authorize() && password::connected(client)
+                    })?
                 }
                 Request::Present(g) if self.reviewing() => self.present(&panel, g)?,
                 Request::Commit {
                     generation,
                     terminal,
                 } if self.reviewing() => {
-                    if !valid() {
+                    if !authorize() {
                         return Err(DENIED.into());
                     }
                     let committed = self.gate.commit(generation, self.elapsed());

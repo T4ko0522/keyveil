@@ -37,22 +37,39 @@ pub(super) struct Renderer {
 }
 
 impl Renderer {
-    pub(super) fn start(target: &Target, recipient: &impl AsFd) -> io::Result<Self> {
-        Self::with_title(target, recipient, "")
+    pub(super) fn sudo(target: &Target, recipient: &impl AsFd) -> io::Result<Self> {
+        if target.role != Role::Sudo {
+            return Err(DENIED.into());
+        }
+        Self::spawn(Role::Sudo, recipient, "", target.display()?)
     }
-    pub(super) fn with_title(
+
+    pub(super) fn for_operation(
         target: &Target,
+        operation: &DisplaySession,
         recipient: &impl AsFd,
         title: &str,
     ) -> io::Result<Self> {
-        let (display, guard) = target.display()?;
+        let connection = target.display()?;
+        if !operation.permits_dialog(&connection.1) {
+            return Err(DENIED.into());
+        }
+        Self::spawn(target.role, recipient, title, connection)
+    }
+
+    fn spawn(
+        role: Role,
+        recipient: &impl AsFd,
+        title: &str,
+        (display, guard): (UnixStream, DisplaySession),
+    ) -> io::Result<Self> {
         let (mut control, worker) = UnixStream::pair()?;
         control.set_write_timeout(Some(Duration::from_secs(1)))?;
         let mut command = Command::new(env::current_exe()?);
         command
             .args([
                 "render",
-                match target.role {
+                match role {
                     Role::Git => "git",
                     Role::Gpg => "gpg",
                     Role::Sudo => "sudo",
@@ -78,7 +95,8 @@ impl Renderer {
     /// owner thread. A denial or an interrupted write retires the permit too.
     pub(super) fn tick(
         &mut self,
-        validate: impl FnOnce() -> bool,
+        verify_issuer: impl FnOnce() -> bool,
+        live: impl FnOnce() -> bool,
     ) -> io::Result<Option<std::process::ExitStatus>> {
         if let Some(exit) = self.child.0.try_wait()? {
             return Ok(Some(exit));
@@ -90,7 +108,13 @@ impl Renderer {
         {
             let mut request = [0];
             self.control.read_exact(&mut request)?;
-            if request != *b"R" || !self.permit.consume(validate() && self.guard.active()) {
+            if request != *b"R"
+                || !self.permit.consume(
+                    verify_issuer,
+                    || self.guard.revalidate(),
+                    || live() && self.guard.active() && connected(&self.control),
+                )
+            {
                 return Err(DENIED.into());
             }
             self.control.write_all(b"Y")?;

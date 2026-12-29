@@ -85,9 +85,9 @@ modules = [
 
 ## 認可サービスの設定
 
-対象は固定 UID を持つ 1 ユーザーのローカルセッションです。コンポジターがそのユーザーの権限でシステムサービスの `MainPID` として動作し、logind でセッションが有効かつ未ロックである必要があります。ユーザーサービスやログインシェルから起動したコンポジターだけでは要件を満たしません。
+対象は固定 UID を持つ 1 ユーザーの、有効かつ未ロックのローカル Wayland セッションです。管理者がコンポジターとその実行環境を信頼できる場合に限り有効にします。ユーザーが変更できる unit の内容や起動環境の完全性は検証しません。
 
-[コンポジターの主 PID と logind セッション](../compositor/common.md#認可サービスを使う場合)を確認します。通常の Niri セッションを起動しただけではこの条件を保証できません。条件が揃わなければ、該当する認可サービスと対応する Home Manager の連携を両方とも `false` にします。例えば AI Sudo が使えない場合は `sudoBroker.enable`、`settings.plugins.nh.enable`、`codexSwitch` を `false` にします。
+既存の認証先を維持したまま、利用する経路のシステム側ブローカーを先に有効化して適用します。[表示先と logind セッションの条件](../compositor/common.md#認可サービスを使う場合)を確認してから、対応する Home Manager の連携を有効にしてください。導入を見送る場合は両方を無効にします。例えば AI Sudo では `sudoBroker.enable`、`settings.plugins.nh.enable`、`codexSwitch` を `false` にします。
 
 NixOS のシステム構成も Flake で管理していることを確認してください。非 Flake 構成では、この例をそのまま適用できません。既存の認証先を維持し、移行する場合は先に変更案の承認を得てください。
 
@@ -98,21 +98,18 @@ NixOS のシステム構成も Flake で管理していることを確認して�
 inputs.keyveil.url = "github:T4ko0522/keyveil/<rev>";
 ```
 
-`nixpkgs.lib.nixosSystem` の `modules` に `inputs.keyveil.nixosModules.default` を追加します。次は 5 経路を使う場合のシステム側の例です。ユーザー名、既存のサービス名、ソケットの絶対パスと登録先を実環境に合わせてください。使わない経路は `enable = false;` を明記します。通常の `sudo -A` だけを使う場合は `services.keyveil.enable` と `credentialBroker.sudo.enable` を `true` にし、`sudoBroker`、`openpgp`、`ssh`、`git` の各 `enable` を `false` にします。
+`nixpkgs.lib.nixosSystem` の `modules` に `inputs.keyveil.nixosModules.default` を追加します。次は標準の Niri または Sway を自動検出して 5 経路を使う場合のシステム側の例です。ユーザー名と登録先を実環境に合わせてください。使わない経路は `enable = false;` を明記します。通常の `sudo -A` だけを使う場合は `services.keyveil.enable` と `credentialBroker.sudo.enable` を `true` にし、`sudoBroker`、`openpgp`、`ssh`、`git` の各 `enable` を `false` にします。
 
 ```nix
-let
-  display = {
-    user = "alice";
-    compositorUnit = "desktop-compositor.service";
-    waylandSocket = "/run/desktop-compositor/wayland-0";
-  };
-in
 {
   services.keyveil = {
     enable = true;
-    sudoBroker = display // { enable = true; };
-    credentialBroker = display // {
+    sudoBroker = {
+      enable = true;
+      user = "alice";
+    };
+    credentialBroker = {
+      user = "alice";
       sudo.enable = true;
       openpgp.enable = true;
       ssh = {
@@ -133,9 +130,62 @@ in
 }
 ```
 
-コンポジターの起動時に、利用する専用ユーザーだけにソケットへの接続と親ディレクトリの通過を許可してください。AI Sudo は `keyveil-sudo`、通常の sudo は `keyveil-sudo-input`、ほかは `keyveil-gpg`、`keyveil-ssh`、`keyveil-git` です。ユーザーのランタイムディレクトリ全体を公開しないでください。
-
 [OpenPGP](../../docs/phase-5-credentials/credentials.md#認証元との接続) と [SSH](../../docs/phase-5-credentials/credentials.md#ssh-の応答先) の鍵は専用の保管先で管理し、秘密鍵を Nix ストアに含めないでください。Git HTTPS は[登録したリポジトリ](../../docs/phase-6-desktop/desktop.md#git-https-の認証先)だけが対象です。
+
+### ユーザー起動のコンポジター
+
+標準の `niri-session` と Sway は通常の起動方法を維持できます。`programs.niri.enable` と `programs.sway.enable` の片方だけが有効なら、その実行ファイルと所属先を自動選択します。ソケット番号の指定やディレクトリの権限変更は不要です。
+
+| 所属先 | 標準構成 | 要求時の条件 |
+| --- | --- | --- |
+| `session` | Sway | 接続相手が `seat0` の前景セッションの scope に所属 |
+| `user-manager` | Niri | 対象ユーザーのサービスマネージャーに所属し、座席付きのログインが前景の 1 件だけ |
+
+どちらも logind がユーザーの表示先に選んだセッションが前景であることを確認します。`user-manager` では接続相手がそのセッションに属することまでは確認できません。両方式とも、同じ UID ・実行ファイル・所属先の別インスタンスが唯一の候補なら区別できません。[信頼の範囲](../../docs/phase-8-security/security.md#起動照合)を確認してください。
+
+両方を有効にする場合、標準の Sway ラッパーを確認できない場合、ほかのコンポジターを使う場合は、`services.keyveil.userCompositor` に実行中のバイナリの Nix ストアパス（`executable`）と上表の所属先（`placement`）を明示します。起動用のラッパーと実体を区別し、対象ユーザーのランタイムディレクトリにある `wayland-番号` の接続相手に合わせてください。
+
+標準の Labwc を使う場合は、`pkgs` を受け取る NixOS モジュールで次のように指定します。[SDDM の隔離 VM](../../docs/poc/p18-sudo-display/implementation.md#sddm-でのユーザー起動) でこの指定と Niri ・ Sway の自動設定を確認しました。
+
+```nix
+programs.labwc.enable = true;
+services.keyveil.userCompositor = {
+  executable = "${pkgs.labwc}/bin/labwc";
+  placement = "session";
+};
+```
+
+認証先を切り替える前に、対象ユーザーの端末で次を実行します。
+
+```sh
+keyveil-display-connect --check
+```
+
+`ok` はその時点で表示先を一つに特定できたことを示します。ブローカーや認証先の動作は別途確認してください。
+
+| 結果 | 確認すること |
+| --- | --- |
+| `socket-unavailable` / `ambiguous-display` | 実行ファイルが一致する `wayland-番号` が一つだけあるか。更新前の実行ファイルが動いていれば再ログインする |
+| `connect-failed` | 候補の接続権限と待ち受け状態 |
+| `discovery-limit` | ランタイムディレクトリの項目が 4096 件、または候補名が 32 件を超えていないか |
+| `invalid-configuration` / `untrusted-executable` | NixOS の設定が適用済みで、実行ファイルが書き込み不可の Nix ストア内にあるか |
+| `peer-executable` / `peer-pidfd` | ログインユーザーが接続相手の `/proc/<PID>/exe` を参照でき、カーネルが `SO_PEERPIDFD` に対応しているか |
+| `placement-mismatch` | 接続相手が指定した `session` または `user-manager` に所属しているか |
+| `ambiguous-session` | `user-manager` で同じユーザーの座席付きログインが複数ないか |
+| `unit-unavailable` | 接続相手の生存と [systemd の GetUnitByPIDFD](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html) 対応（253 で追加） |
+| `session-unavailable` | ロックやスリープの状態、`seat0` の前景と logind の表示先、システムバスへの接続 |
+| `peer-credentials` / `peer-mismatch` / `peer-disconnected` | 接続相手の UID とプロセスの終了・再起動 |
+
+### システムサービスのコンポジター
+
+システムサービスで起動する場合は、利用する `sudoBroker` や `credentialBroker` に次の 2 項目を両方指定します。この場合、自動探索は行いません。
+
+```nix
+compositorUnit = "desktop-compositor.service";
+waylandSocket = "/run/desktop-compositor/wayland-0";
+```
+
+コンポジターの起動時に、利用する専用ユーザーだけにソケットへの接続と親ディレクトリの通過を許可してください。AI Sudo は `keyveil-sudo`、通常の sudo は `keyveil-sudo-input`、ほかは `keyveil-gpg`、`keyveil-ssh`、`keyveil-git` です。
 
 ### システムのパスワード要求とタッチ通知
 

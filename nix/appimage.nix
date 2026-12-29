@@ -35,7 +35,7 @@ writeShellApplication {
     app="$tmp/AppDir"
     for name in keyveil keyveild keyveil-gpg keyveil-ssh-keygen keyveil-pinentry keyveil-ssh keyveil-ssh-add \
         git-remote-keyveil keyveil-{ssh,git,sudo,ai}-askpass keyveil-{polkit,systemd}-agent \
-        keyveil-services keyveil-credential-broker keyveil-sudo-source keyveil-git-publish; do
+        keyveil-services keyveil-display-connect keyveil-credential-broker keyveil-sudo-source keyveil-git-publish; do
       readelf -l "$bin/$name" | grep -E 'interpreter: /lib(64)?/ld-linux-${
         builtins.replaceStrings [ "_" ] [ "-" ] arch
       }\.so\.' >/dev/null || {

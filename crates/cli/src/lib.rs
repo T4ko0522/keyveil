@@ -12,7 +12,7 @@ mod plugins;
 pub mod request;
 mod session;
 mod status;
-use keyveil_daemon::streams;
+use keyveil_daemon::{logind::DisplayTarget, streams};
 mod sudo;
 mod terminal;
 use keyveil_agent::{
@@ -51,10 +51,13 @@ fn run() -> io::Result<u8> {
         .collect::<Result<Vec<_>, _>>()?;
     let (cmd, rest) = args.split_first().ok_or(io::ErrorKind::InvalidInput)?;
     match (cmd.as_str(), rest) {
-        ("sudo-broker", [uid, unit, path]) => {
-            return display::server::start(uid, unit, path).map(|_| 0);
+        ("sudo-broker", [uid, selector, endpoint]) => {
+            let target = DisplayTarget::parse(selector, endpoint)?;
+            return display::server::start(uid, target).map(|_| 0);
         }
-        ("sudo-display", [uid, unit]) => return display::server::serve(uid, unit).map(|_| 0),
+        ("sudo-display", [uid, selector]) => {
+            return display::server::serve(uid, selector).map(|_| 0);
+        }
         _ => (),
     }
     if cmd == "comparison-server" && rest.len() == 2 {

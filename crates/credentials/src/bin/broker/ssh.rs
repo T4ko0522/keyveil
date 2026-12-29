@@ -170,12 +170,13 @@ pub(super) fn serve(
     let mut terminal = Terminal::watch(op, &input)?;
     let (mut program, label) = command(op, input.into(), output.into())?;
     let deadline = Instant::now() + LIMIT;
-    let mut display = Some(target.display()?);
+    let display = target.display()?;
     let mut listener = Some(Listener::bind(Role::Ssh)?);
     let connected = || peer.live() && authority::connected(&caller);
-    if !connected() || !agent.live() || !display.as_ref().is_some_and(|(_, guard)| guard.active()) {
+    if !display.1.revalidate() || !connected() || !agent.live() {
         return Err(DENIED.into());
     }
+    let mut display = Some(display);
     let mut child = Child(program.spawn()?);
     let issuer = Process::new(child.0.id())?;
     let mut ui = None::<(Renderer, UnixStream, Process)>;
@@ -188,6 +189,13 @@ pub(super) fn serve(
             display.as_ref().is_some_and(|(_, guard)| guard.active())
                 && agent.live()
                 && Instant::now() < deadline
+        };
+        let authorize = || {
+            display
+                .as_ref()
+                .is_some_and(|(_, guard)| guard.revalidate())
+                && current()
+                && connected()
         };
         if listener.is_some() && !current() {
             return Err(DENIED.into());
@@ -217,7 +225,7 @@ pub(super) fn serve(
             };
             if !valid()
                 || panel
-                    .tick(|| current() && connected() && valid())?
+                    .tick(authorize, || current() && connected() && valid())?
                     .is_some()
             {
                 ui.take();
@@ -226,11 +234,18 @@ pub(super) fn serve(
         if ui.is_none()
             && let Some((mut sock, adapter, kind)) = channel.next(&issuer)?
         {
-            if !connected() || !current() {
+            if !authorize() {
                 return Err(DENIED.into());
             }
             match kind {
-                b'P' => ui = Some((Renderer::with_title(target, &sock, &label)?, sock, adapter)),
+                b'P' => {
+                    let (_, guard) = display.as_ref().ok_or(DENIED)?;
+                    ui = Some((
+                        Renderer::for_operation(target, guard, &sock, &label)?,
+                        sock,
+                        adapter,
+                    ));
+                }
                 b'T' if matches!(op, Operation::Connect { .. } | Operation::Sign { .. }) => {
                     wire::send(&mut replies, &Event::Status(Progress::Touch))?;
                     sock.write_all(b"Y")?;

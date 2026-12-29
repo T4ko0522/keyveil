@@ -301,6 +301,35 @@ fn portable_exports_bind_the_installed_siblings_without_activating_them() {
 }
 
 #[test]
+fn common_session_setup_probes_wayland_without_importing_compositor_ipc() {
+    // Model the documented import in a child process, without changing the user manager.
+    let setup = include_str!("../../../prompts/compositor/common.md");
+    let variables = setup
+        .lines()
+        .find_map(|line| line.strip_prefix("dbus-update-activation-environment --systemd "))
+        .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let display = std::os::unix::net::UnixListener::bind(home.path().join("wayland-7")).unwrap();
+    display.set_nonblocking(true).unwrap();
+    let mut command = inspect(home.path(), "doctor");
+    for variable in variables.split_whitespace() {
+        let value = match variable {
+            "XDG_RUNTIME_DIR" => home.path().as_os_str(),
+            "XDG_SESSION_ID" => "keyveil-test".as_ref(),
+            "WAYLAND_DISPLAY" => "wayland-7".as_ref(),
+            "SWAYSOCK" | "NIRI_SOCKET" => "/inherited/socket".as_ref(),
+            "HYPRLAND_INSTANCE_SIGNATURE" => "inherited".as_ref(),
+            _ => panic!("unexpected variable in session setup: {variable}"),
+        };
+        command.env(variable, value);
+    }
+    let out = command.output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["compositor.config"], "unset");
+    assert!(display.accept().is_ok(), "doctor did not contact Wayland");
+}
+
+#[test]
 fn doctor_reports_conflicting_compositor_settings_without_opening_either_socket() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("private-marker");

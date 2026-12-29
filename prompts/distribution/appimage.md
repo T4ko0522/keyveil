@@ -58,7 +58,9 @@ keyveil doctor
 
 ## 認可サービスの設定
 
-対象は systemd が PID 1 で動作し、固定 UID の 1 ユーザーが[コンポジターと logind の条件](../compositor/common.md#認可サービスを使う場合)を満たす環境です。ユーザー unit だけではこの条件を満たしません。
+対象は systemd が PID 1 で動作し、固定 UID の 1 ユーザーが[コンポジターと logind の条件](../compositor/common.md#認可サービスを使う場合)を満たす環境です。`keyveil.json` には起動方法に合う表示先を 1 つだけ指定します。`uid` は対象ユーザーの `id -u` に置き換えてください。
+
+**配布版の確認** v0.1.0 はユーザー起動の表示先と [AI Sudo のパスワード入力](https://github.com/T4ko0522/keyveil/issues/112)に未対応です。利用する版の導入計画に必要なファイルがなければ、既存の認証先を維持してください。
 
 `/usr/bin` に `systemd-sysusers`、`systemd-tmpfiles`、`systemctl`、`getent` と次のコマンドがあることを確認します。AI Sudo 以外の認可サービスには `/usr/lib/systemd/` または `/lib/systemd/` の `systemd-socket-proxyd` も必要です。
 
@@ -70,7 +72,26 @@ keyveil doctor
 | `ssh` | `ssh`、`ssh-add`、`ssh-agent`、`ssh-keygen`、`rm` |
 | `git` | `git` |
 
-次の例を `keyveil.json` に保存し、上表から使う項目だけを 1 つ以上残します。`uid` は対象ユーザーの `id -u`、`compositor_unit` は実際のシステムサービス名、`wayland_socket` はその Wayland ソケットの絶対パスです。識別用の IPC ソケットは指定しません。
+### ユーザー起動のコンポジター
+
+ログインセッション内で Sway を起動し、通常の `sudo -A` と AI Sudo を使う例です。`executable` には管理者が管理するコンポジター本体の絶対パスを指定します。起動スクリプトや IPC ソケットは指定できません。
+
+```json
+{
+  "uid": 1000,
+  "user_compositor": { "executable": "/usr/bin/sway", "placement": "session" },
+  "sudo": true,
+  "ai_sudo": true
+}
+```
+
+`placement` は前景ログインの scope 内なら `session`、systemd のユーザーマネージャー配下なら `user-manager` です。後者では座席付きログインが 1 件だけのときに限ります。自動切り替えはありません。
+
+照合にはカーネルの `SO_PEERPIDFD`、systemd の `GetUnitByPIDFD`、対象ユーザーからの `/proc/<PID>/exe` の参照が必要です。同じ UID ・実行ファイル・所属先で起動した別インスタンスが唯一の候補の場合は区別できません。[照合の限界](../../docs/poc/p22-user-wayland/summary.md#信頼の限界)を確認してください。
+
+### システムサービス起動のコンポジター
+
+`compositor_unit` は実際のシステムサービス名、`wayland_socket` はその Wayland ソケットの絶対パスです。`user_compositor` とは併用できません。
 
 SSH は `keys` と `destinations` を指定し、接続先ごとに `port` も記載します。公開鍵認証には `identity` に `keys` 内の鍵名を指定します。Git は登録先の HTTPS URL と、root が管理する CA 証明書ファイルの絶対パスを指定します。設定に秘密鍵やトークンを含めないでください。
 
@@ -95,9 +116,12 @@ SSH は `keys` と `destinations` を指定し、接続先ごとに `port` も�
 }
 ```
 
-一般ユーザーで AppImage 側の `keyveil services plan keyveil.json` を実行し、配置先と専用アカウントを確認してください。`plan` は設定を検証して計画を表示します。ホストのコマンドや既存ファイル、アカウントとの競合は導入時に検査します。
+### 計画の確認と導入
 
-`ai_sudo` でパスワード入力を使う場合は、計画に `/opt/keyveil/bin/keyveil-ai-askpass`、`keyveil-ai-sudo-source.socket`、`keyveil-ai-sudo-source@.service` が揃っていることを確認してください。[これらを含まない版](https://github.com/T4ko0522/keyveil/issues/112)では `ai_sudo` を省いてください。通常の `sudo -A` には `sudo` を指定します。
+どちらの起動方法でも、上表から利用する機能を 1 つ以上選び、設定を `keyveil.json` に保存します。一般ユーザーで AppImage 側の `keyveil services plan keyveil.json` を実行し、配置先と専用アカウントを確認してください。ホスト上の実行ファイルや既存ファイル、アカウントとの競合は導入時に検査します。
+
+- ユーザー起動では `/etc/keyveil/compositor.json`、`/opt/keyveil/bin/keyveil-display-connect`、選んだ機能ごとの `-display.socket` が必要です。
+- AI Sudo のパスワード入力には `/opt/keyveil/bin/keyveil-ai-askpass` と `keyveil-ai-sudo-source.socket` が必要です。
 
 承認後、管理者が同じ版の AppImage と設定を root 管理下に配置します。以下は配置先に既存ファイルがない場合の例です。配置後の SHA-256 と設定を管理者が配布元の値・承認内容と再照合し、一致しなければ実行しないでください。
 
@@ -114,9 +138,12 @@ sudo cat /root/keyveil.json
 sudo env APPIMAGE_EXTRACT_AND_RUN=1 /root/Keyveil.AppImage services install /root/keyveil.json
 ```
 
-AI Sudo を選んだ場合は対象ユーザーで `/opt/keyveil/bin/keyveil export systemd` を実行します。出力の `ExecStart` と `ExecReload` がどちらも `/opt/keyveil/bin/keyveild` を使うことを確認し、先ほどのユーザー unit をこの出力に切り替えてください。`systemctl --user daemon-reload` と `systemctl --user restart keyveild.service` を実行します。AI Sudo は CLI と常駐プロセスの両方が同じ root 管理の場所にあることを確認します。
+AI Sudo を選んだ場合は対象ユーザーで `/opt/keyveil/bin/keyveil export systemd` を実行します。出力の `ExecStart` と `ExecReload` が両方とも `/opt/keyveil/bin/keyveild` を使うことを確認します。
 
-コンポジターの起動時に、選択した専用ユーザーだけに Wayland ソケットへの接続と親ディレクトリの通過を ACL で許可してください。AI Sudo は `keyveil-sudo`、通常の sudo は `keyveil-sudo-input`、ほかは `keyveil-gpg`、`keyveil-ssh`、`keyveil-git` です。ランタイムディレクトリ全体は公開しないでください。
+この unit は起動元の照合に必要なため、CLI と同じユーザー名前空間で動きます。`NoNewPrivileges` と Unix ソケット限定の通信を維持し、システムコールと名前空間の作成を制限します。通常の AppImage 用 unit の `PrivateTmp`、`ProtectSystem`、`ProtectHome` は使わず、常駐プロセスはユーザー権限でホームなどに書き込めます。この条件を受け入れる場合だけ、先ほどのユーザー unit を出力内容に切り替え、`systemctl --user daemon-reload` と `systemctl --user restart keyveild.service` を実行してください。
+
+- **ユーザー起動**では、ログイン中の対象ユーザーで `/opt/keyveil/bin/keyveil-display-connect --check` を実行し、`ok` を確認します。接続時だけ対象ユーザーの権限で動作するため、Wayland ソケットへの ACL 追加は不要です。
+- **システムサービス起動**では、コンポジターの起動時に、選択した専用ユーザーだけに Wayland ソケットへの接続と親ディレクトリの通過を ACL で許可してください。AI Sudo は `keyveil-sudo`、通常の sudo は `keyveil-sudo-input`、ほかは `keyveil-gpg`、`keyveil-ssh`、`keyveil-git` です。ランタイムディレクトリ全体は公開しないでください。
 
 [OpenPGP](../../docs/phase-5-credentials/credentials.md#認証元との接続) と [SSH](../../docs/phase-5-credentials/credentials.md#ssh-の応答先) の鍵は専用の保管先に別途用意します。既存の鍵の移行や認証先の切り替えは自動では行いません。対象ユーザーで `keyveil integrations` を実行し、利用する[認可先](../../docs/phase-6-desktop/desktop.md#診断)が `socket` になってから[個別連携](../authentication.md#導入後の切り替え)を設定してください。ソケットだけでは表示・認証を確認できません。
 

@@ -51,19 +51,22 @@ fn appimage_dispatches_services_plan_without_installing() {
         }"#,
     )
     .unwrap();
-    let out = Command::new(image)
-        .args(["services", "plan"])
-        .arg(&config)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", &dir)
-        .env("APPIMAGE_EXTRACT_AND_RUN", "1")
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    fs::remove_dir_all(dir).unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let plan = String::from_utf8(out.stdout).unwrap();
+    let preview = || {
+        let out = Command::new(&image)
+            .args(["services", "plan"])
+            .arg(&config)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &dir)
+            .env("APPIMAGE_EXTRACT_AND_RUN", "1")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let plan = preview();
+    assert!(!plan.contains("keyveil-display-connect"));
     for file in [
         "/opt/keyveil/bin/keyveild",
         "/opt/keyveil/bin/keyveil-ai-askpass",
@@ -85,6 +88,23 @@ fn appimage_dispatches_services_plan_without_installing() {
             1,
             "{file} in {plan}"
         );
+    }
+    fs::write(
+        &config,
+        r#"{"uid":1000,"ai_sudo":true,"sudo":true,
+            "user_compositor":{"executable":"/usr/bin/sway","placement":"session"}}"#,
+    )
+    .unwrap();
+    let plan = preview();
+    fs::remove_dir_all(dir).unwrap();
+    for file in [
+        "/opt/keyveil/bin/keyveil-display-connect",
+        "/etc/keyveil/compositor.json",
+        "/etc/systemd/system/keyveil-sudo-input-display.socket",
+        "/etc/systemd/system/keyveil-sudo-display@.service",
+        "/etc/systemd/system/keyveil-ai-sudo-source.socket",
+    ] {
+        assert!(plan.lines().any(|path| path == file), "missing {file}");
     }
 }
 
@@ -125,6 +145,13 @@ fn appimage_dispatches_helpers_and_exports_stable_paths() {
     let unit = export("systemd");
     let daemon = dir.join("keyveild");
     assert!(unit.contains("Environment=APPIMAGE_EXTRACT_AND_RUN=1\n"));
+    for setting in [
+        "PrivateTmp=true",
+        "ProtectSystem=strict",
+        "ProtectHome=read-only",
+    ] {
+        assert!(unit.lines().any(|line| line == setting), "{setting}");
+    }
     assert!(unit.contains(&format!("ExecStart=\"{}\"", daemon.display())));
     assert!(unit.contains(&format!(
         " --setenv=APPIMAGE_EXTRACT_AND_RUN=1 -- \"{}\" --restart-when-idle $MAINPID",
@@ -229,6 +256,8 @@ fn app_run_routes_services_only_from_the_main_entry_point() {
     for name in [
         "keyveild",
         "keyveil-sudo-askpass",
+        "keyveil-ai-askpass",
+        "keyveil-display-connect",
         "git-remote-keyveil",
         "keyveil-credential-broker",
         "keyveil-git-publish",

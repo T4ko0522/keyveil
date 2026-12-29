@@ -1,4 +1,4 @@
-use crate::{Config, units};
+use crate::{Config, config::Display, units};
 use std::{collections::BTreeMap, io};
 
 pub const BASE: &str = "/opt/keyveil/";
@@ -17,14 +17,23 @@ impl Plan {
         let units = units::generate(config, proxy);
         let mut text = units.files;
         let mut bins = Vec::new();
+        if let Display::User { user_compositor } = &config.display {
+            bins.push("keyveil-display-connect");
+            let profile = serde_json::json!({
+                "executable": user_compositor.executable,
+                "placement": user_compositor.placement,
+                "trust": "root-managed",
+            });
+            text.insert("/etc/keyveil/compositor.json".into(), profile.to_string());
+        }
         if config.ai_sudo {
             bins.extend(["keyveil", "keyveild", "keyveil-ai-askpass"]);
         }
-        if config.credentials() {
-            bins.push("keyveil-credential-broker");
-        }
         if config.ai_sudo || config.sudo {
             bins.push("keyveil-sudo-source");
+        }
+        if config.credentials() {
+            bins.push("keyveil-credential-broker");
         }
         if config.sudo {
             bins.push("keyveil-sudo-askpass");

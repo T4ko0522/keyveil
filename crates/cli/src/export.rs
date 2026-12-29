@@ -1,12 +1,38 @@
 //! Render opt-in configuration for the binaries installed beside this CLI.
 //! Never launch a helper or edit the caller's service or Git settings.
+use keyveil_core::{executable::pin, host::Program};
 use std::{
+    borrow::Cow,
     env,
     io::{self, Write},
     os::unix::fs::PermissionsExt,
+    path::Path,
 };
 
 const UNIT: &str = include_str!("../../../systemd/keyveild.service");
+
+fn daemon_unit(path: &Path, appimage: bool) -> io::Result<Cow<'static, str>> {
+    let askpass = Program::AiAskpass.path();
+    if appimage || path != askpass.with_file_name("keyveild") {
+        return Ok(Cow::Borrowed(UNIT));
+    }
+    // Only the administrator-installed AI Sudo pair needs to inspect the
+    // presenting CLI in /proc. Filesystem namespacing in a user unit also
+    // isolates its user namespace, preventing that peer check.
+    pin(&env::current_exe()?)?;
+    pin(path)?;
+    pin(askpass)?;
+    let (before, after) = UNIT
+        .split_once("PrivateTmp=true\nProtectSystem=strict\nProtectHome=read-only\n")
+        .ok_or(io::ErrorKind::InvalidData)?;
+    Ok(Cow::Owned(format!(
+        "{before}Environment=TMPDIR=%t/keyveil
+RestrictNamespaces=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd
+{after}"
+    )))
+}
 
 pub(super) fn write(kind: &str, out: &mut impl Write) -> io::Result<()> {
     if kind == "git-signing" {
@@ -31,13 +57,14 @@ pub(super) fn write(kind: &str, out: &mut impl Write) -> io::Result<()> {
     }
     let path = sibling("keyveild")?;
     crate::session::service_path(&path)?;
-    let (before, reload) = UNIT
+    let appimage = env::var_os("KEYVEIL_APPIMAGE").is_some();
+    let unit = daemon_unit(&path, appimage)?;
+    let (before, reload) = unit
         .split_once("\nExecStart=keyveild\n")
         .ok_or(io::ErrorKind::InvalidData)?;
     let (reload, after) = reload
         .split_once(" -- keyveild ")
         .ok_or(io::ErrorKind::InvalidData)?;
-    let appimage = env::var_os("KEYVEIL_APPIMAGE").is_some();
     writeln!(out, "{before}")?;
     if appimage {
         writeln!(out, "Environment=APPIMAGE_EXTRACT_AND_RUN=1")?;

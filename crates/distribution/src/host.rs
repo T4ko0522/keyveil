@@ -1,5 +1,5 @@
 //! Only the explicit install and uninstall subcommands cross this boundary.
-use crate::{Config, PROXY, plan::Plan, units::Account};
+use crate::{Config, PROXY, config::Display, plan::Plan, units::Account};
 use keyveil_core::executable::{open_config, pin};
 use std::{
     env,
@@ -106,6 +106,9 @@ pub fn preflight(config: &Config, plan: &Plan) -> io::Result<()> {
         "/usr/bin/systemd-tmpfiles",
         "/usr/bin/getent",
     ];
+    if let Display::User { user_compositor } = &config.display {
+        commands.push(&user_compositor.executable);
+    }
     if config.ai_sudo || config.sudo {
         commands.push("/usr/bin/sudo");
     }
@@ -152,8 +155,8 @@ pub fn preflight(config: &Config, plan: &Plan) -> io::Result<()> {
         ));
     }
     for (enabled, name) in [
-        (config.ai_sudo, "keyveil-ai-sudo-source"),
         (config.sudo, "keyveil-sudo-source"),
+        (config.ai_sudo, "keyveil-ai-sudo-source"),
     ] {
         if enabled && (lookup("passwd", name)?.is_some() || lookup("group", name)?.is_some()) {
             return Err(io::Error::other(format!(

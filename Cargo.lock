@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-agent"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "http",
  "keyveil-core",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-cli"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "keyveil-agent",
  "keyveil-core",
@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-core"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "libc",
  "rustix",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-credentials"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "futures-lite",
  "keyveil-core",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-daemon"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "futures-lite",
  "getrandom",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-distribution"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "keyveil-core",
  "keyveil-credentials",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-history"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "keyveil-agent",
  "keyveil-core",
@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-overlay"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "keyveil-core",
  "rune",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-plugin-age"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "keyveil-credentials",
  "keyveil-overlay",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-plugin-nh"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "keyveil-agent",
  "keyveil-cli",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-plugin-pkcs11"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "keyveil-core",
  "keyveil-credentials",
@@ -417,14 +417,14 @@ dependencies = [
 
 [[package]]
 name = "keyveil-plugin-pkcs11-ffi"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "zeroize",
 ]
 
 [[package]]
 name = "keyveil-plugin-ssh"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "tempfile",
 ]

@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-agent"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "http",
  "keyveil-core",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-core"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "libc",
  "rustix",
@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-credentials"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "futures-lite",
  "keyveil-core",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-daemon"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "futures-lite",
  "getrandom",
@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-history"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "keyveil-agent",
  "keyveil-core",
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "keyveil-overlay"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "keyveil-core",
  "rune",

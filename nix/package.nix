@@ -126,6 +126,8 @@ rustPlatform.buildRustPackage {
     install -Dm644 integrations/claude/settings.json "$out/share/keyveil/integrations/claude/settings.json"
     sed -i "s|keyveil claude-hook|$out/bin/keyveil claude-hook|g" "$out/share/keyveil/integrations/claude/settings.json"
     install -Dm644 integrations/opencode/keyveil.js "$out/share/keyveil/integrations/opencode/keyveil.js"
+    substitute integrations/opencode/pre-tool-use.js "$out/share/keyveil/integrations/opencode/keyveil-pre-tool-use.js" \
+      --replace-fail __KEYVEIL_EXECUTABLE__ "$out/bin/keyveil"
     install -Dm644 skills/keyveil-sudo/SKILL.md "$out/share/keyveil/skills/keyveil-sudo/SKILL.md"
     install -Dm644 ${../assets/keyveil.svg} "$out/share/icons/hicolor/scalable/apps/keyveil.svg"
     # Notification servers may lack both the Nix icon search path and an SVG loader.

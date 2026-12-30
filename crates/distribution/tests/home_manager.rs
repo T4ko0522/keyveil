@@ -2,7 +2,7 @@ use std::process::Command;
 
 #[test]
 #[ignore = "builds two minimal HM generations, then activates only inside bubblewrap"]
-fn claude_pre_tool_use_activation_preserves_existing_hooks_on_removal() {
+fn agent_hooks_survive_reapplication_and_preserve_user_entries_on_removal() {
     use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
     fn success(command: &mut Command) -> Vec<u8> {
         let out = command.output().unwrap();
@@ -50,7 +50,7 @@ fn claude_pre_tool_use_activation_preserves_existing_hooks_on_removal() {
         let generations = fs::read_to_string("/etc/generations").unwrap();
         let generations: Vec<_> = generations.lines().collect();
         assert_eq!(generations.len(), 2);
-        for (index, generation) in generations.iter().enumerate() {
+        for (index, generation) in [0, 0, 1].into_iter().map(|i| (i, generations[i])) {
             success(&mut Command::new(format!("{generation}/activate")));
             let settings: serde_json::Value =
                 serde_json::from_slice(&fs::read("/home/fixture/.claude/settings.json").unwrap())
@@ -60,6 +60,42 @@ fn claude_pre_tool_use_activation_preserves_existing_hooks_on_removal() {
             assert_eq!(hooks.len(), 2);
             assert_eq!(hooks.contains(&serde_json::json!({"matcher":"Write","hooks":[{"type":"command","command":"user-declared-hook"}]})), index == 1);
             assert_eq!(has_keyveil_hook(&settings), index == 0);
+            for event in ["SessionStart", "PostModelSwitch", "SessionEnd"] {
+                let groups = settings["hooks"][event].as_array().unwrap();
+                assert_eq!(groups.len(), 2 - index);
+                assert_eq!(groups[0]["hooks"][0]["command"], "user-command");
+                if index == 0 {
+                    assert!(
+                        groups[1]["hooks"][0]["command"]
+                            .as_str()
+                            .unwrap()
+                            .ends_with("/bin/keyveil claude-hook")
+                    );
+                }
+            }
+            let codex: serde_json::Value =
+                serde_json::from_slice(&fs::read("/home/fixture/.codex/hooks.json").unwrap())
+                    .unwrap();
+            let groups = codex["hooks"]["PreToolUse"].as_array().unwrap();
+            assert_eq!(groups.len(), 2 - index);
+            assert_eq!(groups[0]["hooks"][0]["command"], "user-command");
+            if index == 0 {
+                assert_eq!(groups[1]["matcher"], "Bash");
+                assert!(
+                    groups[1]["hooks"][0]["command"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with("/bin/keyveil pre-tool-use codex")
+                );
+            }
+            let plugins = Path::new("/home/fixture/.config/opencode/plugins");
+            assert_eq!(
+                fs::read_to_string(plugins.join("other.js")).unwrap(),
+                "user"
+            );
+            for file in ["keyveil.js", "keyveil-pre-tool-use.js"] {
+                assert_eq!(plugins.join(file).is_symlink(), index == 0);
+            }
         }
         println!("\nKEYVEIL_HM_ACTIVATION_COMPLETE");
         return;
@@ -88,6 +124,7 @@ fn claude_pre_tool_use_activation_preserves_existing_hooks_on_removal() {
 let
   p = builtins.getFlake ("git+file://" + toString ./.);
   pkgs = p.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  userHook = [ { hooks = [ { type = "command"; command = "user-command"; } ]; } ];
   make = enabled: (p.inputs.home-manager.lib.homeManagerConfiguration {
     inherit pkgs;
     modules = [ p.homeManagerModules.default {
@@ -97,10 +134,30 @@ let
       services.keyveil = {
         enable = true;
         claudePreToolUse = enabled;
-        package = pkgs.writeTextDir "lib/systemd/user/keyveild.service" "[Unit]\nDescription=fixture only\n";
+        claudeModelDisplay = enabled;
+        codexPreToolUse = enabled;
+        opencodeModelDisplay = enabled;
+        opencodePreToolUse = enabled;
+        package = pkgs.linkFarm "fixture" (map (name: {
+          inherit name;
+          path = pkgs.writeText "fixture-file" "[Unit]\nDescription=fixture only\n";
+        }) [
+          "lib/systemd/user/keyveild.service"
+          "share/keyveil/integrations/opencode/keyveil.js"
+          "share/keyveil/integrations/opencode/keyveil-pre-tool-use.js"
+        ]);
+      };
+      xdg.configFile."opencode/plugins/other.js".text = "user";
+      programs.codex = {
+        enable = true;
+        package = null;
+        hooks.PreToolUse = userHook;
       };
       programs.claude-code = {
         enable = true;
+        settings.hooks.SessionStart = userHook;
+        settings.hooks.PostModelSwitch = userHook;
+        settings.hooks.SessionEnd = userHook;
         package = null;
         settings.hooks.PreToolUse = [ { matcher = "Read"; hooks = []; } ]
           ++ pkgs.lib.optionals (!enabled) [ {
@@ -244,7 +301,7 @@ in [ (make true) (make false) ]
             "--",
             "/hm-test",
             "--exact",
-            "claude_pre_tool_use_activation_preserves_existing_hooks_on_removal",
+            "agent_hooks_survive_reapplication_and_preserve_user_entries_on_removal",
             "--ignored",
             "--nocapture",
         ]);
@@ -1157,5 +1214,58 @@ in {
             "mutable": {"rejected":true,"failures":["services.keyveil.claudePreToolUse requires immutable Claude Code settings so disabling it removes the hook."]},
             "hooksDisabled": {"rejected":true,"failures":["services.keyveil.claudePreToolUse requires Claude Code hooks to remain enabled."]}
         })
+    );
+}
+
+#[test]
+#[ignore = "evaluates independent Home Manager integrations"]
+fn agent_hooks_are_independent_and_leave_codex_settings_alone() {
+    let result = Command::new("nix")
+        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args(["eval", "--json", "--impure", "--expr", r#"
+let
+  p = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = p.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  evaluate = options: let
+    c = (p.inputs.home-manager.lib.homeManagerConfiguration {
+      inherit pkgs;
+      modules = [ p.homeManagerModules.default {
+        home.username = "test";
+        home.homeDirectory = "/tmp/test";
+        home.stateVersion = "26.05";
+        services.keyveil = { enable = true; } // options;
+        programs.claude-code = { enable = true; package = null; };
+        programs.codex = { enable = true; package = null; };
+      } ];
+    }).config;
+  in {
+    claude = builtins.attrNames (c.programs.claude-code.settings.hooks or {});
+    codex = builtins.attrNames c.programs.codex.hooks;
+    settings = c.programs.codex.settings;
+    plugins = builtins.filter (pkgs.lib.hasPrefix "opencode/plugins/") (builtins.attrNames c.xdg.configFile);
+  };
+in [
+  (evaluate {})
+  (evaluate { claudeModelDisplay = true; opencodeModelDisplay = true; })
+  (evaluate { claudePreToolUse = true; opencodePreToolUse = true; })
+  (evaluate { codexPreToolUse = true; })
+]
+"#])
+        .output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let cases: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let settings = &cases[0]["settings"];
+    assert_eq!(
+        cases,
+        serde_json::json!([
+            {"claude":[], "codex":[], "settings":settings, "plugins":[]},
+            {"claude":["PostModelSwitch","SessionEnd","SessionStart"], "codex":[], "settings":settings, "plugins":["opencode/plugins/keyveil.js"]},
+            {"claude":["PreToolUse"], "codex":[], "settings":settings, "plugins":["opencode/plugins/keyveil-pre-tool-use.js"]},
+            {"claude":[], "codex":["PreToolUse"], "settings":settings, "plugins":[]}
+        ])
     );
 }

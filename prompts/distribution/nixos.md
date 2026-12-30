@@ -303,13 +303,12 @@ in
 
 ## AI エージェントと連携する
 
-次は Home Manager で [OpenCode と Claude Code のモデル表示](../../docs/phase-4-agent-sudo/identity.md#claude-code)を設定し、Codex からローカルの [nh](../../plugin/nh/README.md) を呼ぶ例です。使わないアプリの `openCode`、`claudeModels`、`codexSwitch` は `false` にします。既存の Claude Code 設定を別の方法で管理している場合は、`claudeModels` と `services.keyveil.claudePreToolUse` を両方 `false` にし、[配布版のフック](../../integrations/claude/settings.json)を既存の各イベント配列に追記してください。
+次は Home Manager で [OpenCode と Claude Code のモデル表示](../../docs/phase-4-agent-sudo/identity.md#claude-code)を設定し、Codex からローカルの [nh](../../plugin/nh/README.md) を呼ぶ例です。使わない連携は `false` にします。Claude Code 設定を別の方法で管理している場合は、`services.keyveil.claudeModelDisplay` と `services.keyveil.claudePreToolUse` を両方 `false` にし、[配布版のフック](../../integrations/claude/settings.json)を既存の各イベント配列に追記してください。
 
 ```nix
 { config, lib, pkgs, ... }:
 let
-  openCode = true;
-  claudeModels = true;
+  cfg = config.services.keyveil;
   codexSwitch = true;
   package = config.services.keyveil.package;
   switch = pkgs.writeShellScriptBin "codex-keyveil-switch" ''
@@ -318,17 +317,18 @@ let
   '';
 in
 {
-  services.keyveil.installSkill = true;
-  services.keyveil.claudePreToolUse = false;
-  xdg.configFile."opencode/plugins/keyveil.js" = lib.mkIf openCode {
-    source = "${package}/share/keyveil/integrations/opencode/keyveil.js";
+  services.keyveil = {
+    installSkill = true;
+    claudeModelDisplay = true;
+    claudePreToolUse = false;
+    codexPreToolUse = false;
+    opencodeModelDisplay = true;
+    opencodePreToolUse = false;
   };
-  programs.claude-code = lib.mkIf (claudeModels || config.services.keyveil.claudePreToolUse) {
+  programs.claude-code = lib.mkIf (cfg.claudeModelDisplay || cfg.claudePreToolUse) {
     package = null; # 既に導入済みの Claude Code を使う
     enable = true;
-    settings.hooks = lib.mkIf claudeModels (lib.genAttrs [ "SessionStart" "PostModelSwitch" "SessionEnd" ] (_: [
-      { hooks = [ { type = "command"; command = "${lib.getExe package} claude-hook"; } ]; }
-    ]));
+    mutableSettings = false;
   };
   home.packages = lib.optional (codexSwitch && (config.services.keyveil.settings.plugins.nh.enable or false)) switch;
 }
@@ -336,7 +336,7 @@ in
 
 `installSkill` は Keyveil のデータディレクトリに [AI Sudo の Skill](../../skills/keyveil-sudo/SKILL.md) を置きます。Codex の既存の承認ルールは維持し、切り替えを依頼されたときだけ引数なしの `codex-keyveil-switch` を使います。既存の専用ルールで旧ラッパーの絶対パスを指定している場合は、利用者の承認後に `lib.getExe' switch "codex-keyveil-switch"` の結果に更新してください。汎用の `nh` に許可を広げません。
 
-モデル表示と[実行前フック](../../docs/phase-10-agent-integration/agents.md#連携のセットアップ)は個別に選べます。Claude Code の実行前フックを Home Manager で管理する場合は `programs.claude-code.mutableSettings = false;` と `services.keyveil.claudePreToolUse = true;` を指定します。フックを一括無効化している場合は有効にできません。
+モデル表示と[実行前フック](../../docs/phase-10-agent-integration/agents.md#連携のセットアップ)は個別に選べます。Claude Code の両機能には固定設定とフックの許可が必要です。Codex の実行前フックは `programs.codex.enable = true;` を指定し、既存のフックは `programs.codex.hooks` に属性セットで宣言します。ファイルやディレクトリを指定したままでは合成できません。OpenCode の既存の手動配置や CLI で登録した同じフックは、移行前に解除してください。
 
 CLI で管理する場合は `keyveil agents install <対象>` で差分を確認し、承認後に `--apply` を付けて反映します。対象は `claude`、`codex`、`opencode`、`pi` です。宣言管理されたファイルを CLI で上書きしません。
 
@@ -347,7 +347,7 @@ CLI で管理する場合は `keyveil agents install <対象>` で差分を確�
 1. [管理方法に応じて再適用](#本体の有効化と確認)し、新しい端末で `keyveil config check`、`keyveil reload`、`keyveil doctor`、`keyveil integrations` の順に実行します。[sudo の入力とタッチ通知](../authentication.md#一般の-sudo-の設定と確認)と有効にした認証の成功・取消を確認します。
 2. `keyveil-polkit-agent.service`、`keyveil-keyring.service`、`keyveil-systemd-agent-system.service` のうち、有効にしたサービスを 1 つずつ `systemctl --user is-active サービス名` で確認します。実際の要求への応答は利用者の立ち会いで確認します。
 3. `keyveil plugins list` で有効にした項目が `active` であることと、`command -v` で `ssh`、`nh`、[age-plugin-yubikey](../../plugin/age/README.md)、[pkcs11-tool と yubico-piv-tool](../../plugin/pkcs11/README.md) の参照先を確認します。カード操作には既存の PC/SC と対応する鍵が必要です。確認だけのためにシステム切り替えや昇格は実行しません。
-4. 対象の AI エージェントを再起動し、次回の通常利用時にモデル表示を確認します。実行前フックは `keyveil agents status` で確認し、Codex では利用者が `/hooks` で信頼設定を確認します。
+4. 対象の AI エージェントを再起動し、次回の通常利用時にモデル表示を確認します。Home Manager の登録は生成ファイル、CLI の登録は `keyveil agents status` で確認します。Codex では利用者が `/hooks` で信頼設定を確認します。
 5. 失敗した連携は [Home Manager から順に戻し](#元の構成に戻す)、既存エージェント、フック、待機ファイル設定を復元します。システム要求への応答権限を撤回したら既存セッションを終了します。
 
 ## 元の構成に戻す

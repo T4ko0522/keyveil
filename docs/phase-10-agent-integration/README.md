@@ -1,5 +1,7 @@
 # Phase 10　AI エージェント統合
 
+[Home Manager 連携 #123](https://github.com/T4ko0522/keyveil/issues/123) で Claude Code ・ Codex ・ OpenCode の[設定](agents.md#連携のセットアップ)を追加。隔離環境で再適用時の重複がなく、解除後も利用者の登録が残ることを確認した。クライアントでの対話的な信頼確認は未検証。
+
 [Home Manager の `home.file` で Pi の拡張を登録・解除](../phase-7-compatibility/compatibility.md#実行前フックの配布と登録)し、登録中だけ疑似 sudo を拒否することと、他の拡張が残ることを確認した。
 
 [中断後の復旧と診断 #88](https://github.com/T4ko0522/keyveil/issues/88) と[利用者のフックの誤削除 #94](https://github.com/T4ko0522/keyveil/issues/94) を修正。4 ハーネスで実 CLI を強制終了し、初回登録 8 条件と更新・解除 16 条件で再試行と利用者の登録の保護を確認した。同じ PID での再試行と退避先の衝突も試験した。

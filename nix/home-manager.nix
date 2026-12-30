@@ -6,6 +6,22 @@
 }:
 let
   cfg = config.services.keyveil;
+  claudeHooks = cfg.claudePreToolUse || cfg.claudeModelDisplay;
+  claudeOption = if cfg.claudePreToolUse then "claudePreToolUse" else "claudeModelDisplay";
+  commandHook = args: {
+    hooks = [
+      {
+        type = "command";
+        command = "${lib.getExe' cfg.package "keyveil"} ${args}";
+      }
+    ];
+  };
+  preToolUse =
+    client:
+    lib.mkAfter [
+      ((commandHook "pre-tool-use ${client}") // { matcher = "Bash"; })
+    ];
+  opencodePlugins = "${cfg.package}/share/keyveil/integrations/opencode";
   settingsFormat = pkgs.formats.toml { };
   sudoAskpass = lib.getExe' cfg.package "keyveil-sudo-askpass";
   enableSudoAlias = cfg.sudoAskpass && cfg.sudoAlias;
@@ -60,6 +76,10 @@ in
     pinentry = lib.mkEnableOption "GnuPG clients for Keyveil managed Pinentry";
     sshAskpass = lib.mkEnableOption "managed SSH and ssh-add aliases (requires the system credential broker)";
     claudePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Claude Code";
+    claudeModelDisplay = lib.mkEnableOption "Claude Code session hooks for Keyveil model display";
+    codexPreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Codex";
+    opencodeModelDisplay = lib.mkEnableOption "OpenCode plugin for Keyveil model display";
+    opencodePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for OpenCode";
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
     gitAskpass = lib.mkEnableOption "managed Git HTTPS for registered repositories (requires the system credential broker)";
     sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
@@ -79,32 +99,35 @@ in
     warnings = lib.optional cfg.pinentry "Keyveil Pinentry requires the system credential broker. Use keyveil-gpg for signing and decryption. The desktop gpg-agent is unchanged.";
     assertions = [
       {
-        assertion = !cfg.claudePreToolUse || config.programs.claude-code.enable;
-        message = "services.keyveil.claudePreToolUse requires programs.claude-code.enable.";
+        assertion = !claudeHooks || config.programs.claude-code.enable;
+        message = "services.keyveil.${claudeOption} requires programs.claude-code.enable.";
       }
       {
-        assertion = !cfg.claudePreToolUse || !config.programs.claude-code.mutableSettings;
-        message = "services.keyveil.claudePreToolUse requires immutable Claude Code settings so disabling it removes the hook.";
+        assertion = !claudeHooks || !config.programs.claude-code.mutableSettings;
+        message = "services.keyveil.${claudeOption} requires immutable Claude Code settings so disabling it removes the hook.";
       }
       {
-        assertion =
-          !cfg.claudePreToolUse || !(config.programs.claude-code.settings.disableAllHooks or false);
-        message = "services.keyveil.claudePreToolUse requires Claude Code hooks to remain enabled.";
+        assertion = !claudeHooks || !(config.programs.claude-code.settings.disableAllHooks or false);
+        message = "services.keyveil.${claudeOption} requires Claude Code hooks to remain enabled.";
+      }
+      {
+        assertion = !cfg.codexPreToolUse || config.programs.codex.enable;
+        message = "services.keyveil.codexPreToolUse requires programs.codex.enable.";
       }
     ];
-    programs.claude-code.settings.hooks.PreToolUse = lib.mkIf cfg.claudePreToolUse (
-      lib.mkAfter [
-        {
-          matcher = "Bash";
-          hooks = [
-            {
-              type = "command";
-              command = "${lib.getExe' cfg.package "keyveil"} pre-tool-use claude";
-            }
-          ];
-        }
-      ]
+    programs.claude-code.settings.hooks = {
+      PreToolUse = lib.mkIf cfg.claudePreToolUse (preToolUse "claude");
+    }
+    // lib.genAttrs [ "SessionStart" "PostModelSwitch" "SessionEnd" ] (
+      _: lib.mkIf cfg.claudeModelDisplay (lib.mkAfter [ (commandHook "claude-hook") ])
     );
+    programs.codex.hooks = lib.mkIf cfg.codexPreToolUse { PreToolUse = preToolUse "codex"; };
+    xdg.configFile."opencode/plugins/keyveil.js" = lib.mkIf cfg.opencodeModelDisplay {
+      source = "${opencodePlugins}/keyveil.js";
+    };
+    xdg.configFile."opencode/plugins/keyveil-pre-tool-use.js" = lib.mkIf cfg.opencodePreToolUse {
+      source = "${opencodePlugins}/keyveil-pre-tool-use.js";
+    };
     home.packages = [ cfg.package ];
     home.sessionPath = [ "${config.xdg.dataHome}/keyveil/current/bin" ];
     home.activation.keyveilPlugins = lib.hm.dag.entryAfter [ "linkGeneration" ] ''

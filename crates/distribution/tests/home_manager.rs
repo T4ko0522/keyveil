@@ -434,7 +434,7 @@ let
   home.homeDirectory = "/tmp/keyveil-eval";
   home.stateVersion = "26.05";
   xdg.enable = true;
-  services.keyveil = { inherit enable installSkill; gitSigning = true; pinentry = true; sshAskpass = true; };
+  services.keyveil = { inherit enable installSkill; gitSigning.openpgp = true; pinentry = true; sshAskpass = true; };
  } ]; }).config;
  in {
  packagePresent = builtins.elem keyveil c.home.packages;
@@ -739,7 +739,11 @@ let
   home.username = "keyveil-eval";
   home.homeDirectory = "/tmp/keyveil-eval";
   home.stateVersion = "26.05";
-  services.keyveil = { enable = true; inherit gitSigning pinentry sshAskpass; };
+  services.keyveil = {
+    enable = true;
+    inherit pinentry sshAskpass;
+    gitSigning = { openpgp = gitSigning; ssh = gitSigning; };
+  };
   programs.git.enable = true;
   programs.git.settings.gpg.program = "/existing/gpg";
   programs.git.settings.gpg.format = "ssh";
@@ -817,28 +821,167 @@ in {
 }
 
 #[test]
-#[ignore = "evaluates agent services without activating them"]
+#[ignore = "reads generated Home Manager Git configurations without activating them"]
+fn git_signing_only_overrides_the_selected_programs() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let expression = r#"
+let
+  project = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  package = pkgs.emptyDirectory;
+  evaluate = openpgp: ssh: let
+    c = (project.inputs.home-manager.lib.homeManagerConfiguration {
+      inherit pkgs;
+      modules = [ project.homeManagerModules.default {
+        home = { username = "fixture"; homeDirectory = "/home/fixture"; stateVersion = "26.05"; };
+        services.keyveil = { enable = true; inherit package; gitSigning = { inherit openpgp ssh; }; };
+        programs.git.enable = true;
+        programs.git.settings = {
+          gpg.openpgp.program = "/existing/gpg";
+          gpg.ssh.program = "/existing/ssh-keygen";
+          gpg.format = "ssh";
+          user.signingKey = "fixture-key";
+          commit.gpgSign = true;
+          tag.gpgSign = false;
+        };
+      } ];
+    }).config;
+    file = c.xdg.configFile."git/config".source;
+  in {
+    inherit openpgp ssh;
+    gpg = c.programs.gpg.enable;
+    config = builtins.seq (builtins.readFile file) (toString file);
+  };
+in {
+  package = toString package;
+  cases = [ (evaluate false false) (evaluate true false) (evaluate false true) (evaluate true true) ];
+}
+"#;
+    let output = Command::new("nix")
+        .current_dir(repo)
+        .args(["eval", "--json", "--impure", "--expr", expression])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let package = result["package"].as_str().unwrap();
+    for case in result["cases"].as_array().unwrap() {
+        let get = |key: &str| {
+            let output = Command::new("git")
+                .args([
+                    "config",
+                    "--includes",
+                    "--file",
+                    case["config"].as_str().unwrap(),
+                    "--get",
+                    key,
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{key}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        assert_eq!(case["gpg"], case["openpgp"]);
+        for (kind, program) in [("openpgp", "gpg"), ("ssh", "ssh-keygen")] {
+            let expected = if case[kind] == true {
+                format!("{package}/bin/keyveil-{program}")
+            } else {
+                format!("/existing/{program}")
+            };
+            assert_eq!(get(&format!("gpg.{kind}.program")), expected);
+        }
+        assert_eq!(get("gpg.format"), "ssh");
+        assert_eq!(get("user.signingKey"), "fixture-key");
+        assert_eq!(get("commit.gpgSign"), "true");
+        assert_eq!(get("tag.gpgSign"), "false");
+    }
+}
+
+fn verify_agent_order(agents: &serde_json::Value, systemd: &str) {
+    use std::{fs, os::unix::fs::symlink};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let wants = root.join("graphical-session.target.wants");
+    fs::create_dir(&wants).unwrap();
+    // Without the bus socket systemd drops the Type=dbus keyring job.
+    fs::write(root.join("dbus.socket"), "[Socket]\nListenStream=%t/bus\n").unwrap();
+    fs::write(root.join("dbus.service"), "[Service]\nExecStart=true\n").unwrap();
+    let install = |name: &str, unit: &str| {
+        let file = format!("{name}.service");
+        fs::write(root.join(&file), unit).unwrap();
+        symlink(root.join(&file), wants.join(file)).unwrap();
+    };
+    install(
+        "keyveild",
+        include_str!("../../../systemd/keyveild.service"),
+    );
+    for (name, unit) in agents.as_object().unwrap() {
+        install(name, unit.as_str().unwrap());
+    }
+    let output = Command::new(format!("{systemd}/bin/systemd-analyze"))
+        .env(
+            "SYSTEMD_UNIT_PATH",
+            format!("{}:{systemd}/example/systemd/user", root.display()),
+        )
+        .env("XDG_RUNTIME_DIR", root)
+        .env("LC_ALL", "C")
+        .args([
+            "--user",
+            "--man=no",
+            "--generators=no",
+            "verify",
+            "graphical-session.target",
+        ])
+        .output()
+        .unwrap();
+    // A cycle can be broken by deleting an agent job with a successful exit status.
+    assert!(
+        output.status.success()
+            && !String::from_utf8_lossy(&output.stderr).contains("ordering cycle"),
+        "{output:?}"
+    );
+}
+
+#[test]
+#[ignore = "generates and verifies Home Manager agent units without activating them"]
 fn desktop_agents_are_independently_opted_in() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = Command::new("nix").current_dir(repo).args(["eval", "--json", "--impure", "--expr", r#"
 let
  project = builtins.getFlake ("git+file://" + toString ./.);
  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ package = pkgs.emptyDirectory;
  evaluate = options:
  let c = (project.inputs.home-manager.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
    home.username = "keyveil-eval";
    home.homeDirectory = "/tmp/keyveil-eval";
    home.stateVersion = "26.05";
-   services.keyveil = { enable = true; } // options;
+   services.keyveil = { enable = true; inherit package; } // options;
  } ]; }).config;
- in builtins.mapAttrs (_: v: { inherit (v.Service) ExecStart; inherit (v.Install) WantedBy; })
+ in builtins.mapAttrs (name: _: let
+   unit = c.xdg.configFile."systemd/user/${name}.service".source;
+   link = c.xdg.configFile."systemd/user/graphical-session.target.wants/${name}.service".source;
+ in assert unit == link; builtins.readFile unit)
    (pkgs.lib.filterAttrs (n: _: pkgs.lib.hasPrefix "keyveil-" n) c.systemd.user.services);
+ all = { polkitAgent = true; gnomeKeyring = true; systemdPasswordAgentSystemWide = true; };
 in {
  default = evaluate {};
- disabled = evaluate { enable = false; polkitAgent = true; systemdPasswordAgentSystemWide = true; };
+ disabled = evaluate (all // { enable = false; });
  polkit = evaluate { polkitAgent = true; };
+ keyring = evaluate { gnomeKeyring = true; };
  systemd = evaluate { systemdPasswordAgentSystemWide = true; };
- package = toString project.packages.${builtins.currentSystem}.default;
+ together = evaluate all;
+ package = toString package;
+ systemdPackage = toString pkgs.systemd;
 }
 "#]).output().unwrap();
     assert!(
@@ -850,19 +993,33 @@ in {
     for case in ["default", "disabled"] {
         assert_eq!(v[case], serde_json::json!({}));
     }
+    assert_eq!(v["together"].as_object().unwrap().len(), 3);
+    for scenario in ["polkit", "keyring", "systemd", "together"] {
+        verify_agent_order(&v[scenario], v["systemdPackage"].as_str().unwrap());
+    }
     for (kind, name, args) in [
         ("polkit", "keyveil-polkit-agent", ""),
+        ("keyring", "keyveil-keyring", ""),
         ("systemd", "keyveil-systemd-agent-system", " --system"),
     ] {
         let package = v["package"].as_str().unwrap();
         let executable = name.trim_end_matches("-system");
-        assert_eq!(
-            v[kind],
-            serde_json::json!({(name): {
-                "ExecStart": [format!("{package}/bin/{executable}{args}")],
-                "WantedBy": ["graphical-session.target"]
-            }})
-        );
+        assert_eq!(v[kind].as_object().unwrap().len(), 1);
+        assert_eq!(v[kind][name], v["together"][name]);
+        let unit = v[kind][name].as_str().unwrap();
+        for directive in [
+            "After=graphical-session.target",
+            "After=keyveild.service",
+            "Requires=keyveild.service",
+            "PartOf=graphical-session.target",
+            "WantedBy=graphical-session.target",
+            &format!("ExecStart={package}/bin/{executable}{args}"),
+        ] {
+            assert!(
+                unit.lines().any(|line| line == directive),
+                "{name}: {directive}"
+            );
+        }
     }
     let removed = Command::new("nix")
         .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))

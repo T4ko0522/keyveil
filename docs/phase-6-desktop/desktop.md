@@ -21,7 +21,8 @@
 
 | `services.keyveil` の項目 | 有効にしたときの変更 |
 | --- | --- |
-| `gitSigning` | Git と GnuPG を有効化し、OpenPGP 用に `keyveil-gpg`、SSH 用に `keyveil-ssh-keygen` を指定する。自動署名は設定しない |
+| `gitSigning.openpgp` | Git と GnuPG を有効化し、`gpg.openpgp.program` に `keyveil-gpg` を指定する |
+| `gitSigning.ssh` | Git を有効化し、`gpg.ssh.program` に `keyveil-ssh-keygen` を指定する |
 | `pinentry` | GnuPG クライアントを有効化する。署名・復号はシステム側の `credentialBroker.openpgp.enable` と `keyveil-gpg` が必要。ユーザーの gpg-agent は変更しない |
 | `sshAskpass` | [管理対象の SSH](../phase-5-credentials/credentials.md#ssh-の応答先) 用に `ssh` と `ssh-add` のエイリアスを設定する。プラグイン併用時は `ssh-add` のみ。既存の AskPass は変更しない |
 | `gitAskpass` | Git の HTTPS URL をすべて[管理対象の転送](#git-https-の認証先)に切り替える。既存の `GIT_ASKPASS` は変更しない |

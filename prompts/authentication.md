@@ -41,7 +41,7 @@ AppImage では `~/.local/bin` で、使うクライアント名から同じデ�
 | AI Sudo | `sudo.ai.broker` | システム側で `sudoBroker` を設定 | `/opt/keyveil/bin/keyveil sudo` と同じ場所の `keyveild` を使用 |
 | 通常の sudo | `sudo.broker` | `sudoAskpass` | `SUDO_ASKPASS=/opt/keyveil/bin/keyveil-sudo-askpass` をエクスポート |
 | GPG 署名・復号 | `gpg.broker` | `pinentry` で GnuPG を導入 | `keyveil-gpg` |
-| Git 署名 | `gpg.broker` または `ssh.broker` | `gitSigning` | `keyveil-gpg` と `keyveil-ssh-keygen` を用意し、[`keyveil export git-signing`](../docs/phase-6-desktop/desktop.md#home-manager-を使わない場合) の出力を確認して適用 |
+| Git 署名 | `gpg.broker` または `ssh.broker` | `gitSigning.openpgp` または `gitSigning.ssh` | `keyveil-gpg` と `keyveil-ssh-keygen` を用意し、[`keyveil export git-signing`](../docs/phase-6-desktop/desktop.md#home-manager-を使わない場合) の出力を確認して適用 |
 | Git HTTPS | `git.broker` | [全 HTTPS URL を切り替える](../docs/phase-6-desktop/desktop.md#git-https-の認証先)場合だけ `gitAskpass` | `git-remote-keyveil` |
 | SSH | `ssh.broker` | `sshAskpass` | `keyveil-ssh`、`keyveil-ssh-add` |
 

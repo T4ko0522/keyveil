@@ -19,15 +19,18 @@ let
       fi
     ''
   );
-  agent = name: args: {
+  agent = description: service: {
     Unit = {
-      Description = "Keyveil ${name} authentication agent";
+      Description = "Keyveil ${description}";
       PartOf = [ "graphical-session.target" ];
-      After = [ "keyveild.service" ];
+      # Prevent the target's implicit ordering from making it wait for this agent.
+      After = [
+        "graphical-session.target"
+        "keyveild.service"
+      ];
       Requires = [ "keyveild.service" ];
     };
-    Service = {
-      ExecStart = (lib.getExe' cfg.package "keyveil-${name}-agent") + args;
+    Service = service // {
       UMask = "0077";
     };
     Install.WantedBy = [ "graphical-session.target" ];
@@ -50,7 +53,10 @@ in
         Leave empty to manage the file separately.
       '';
     };
-    gitSigning = lib.mkEnableOption "Keyveil for Git signing";
+    gitSigning = {
+      openpgp = lib.mkEnableOption "Keyveil for OpenPGP Git signing";
+      ssh = lib.mkEnableOption "Keyveil for SSH Git signing";
+    };
     pinentry = lib.mkEnableOption "GnuPG clients for Keyveil managed Pinentry";
     sshAskpass = lib.mkEnableOption "managed SSH and ssh-add aliases (requires the system credential broker)";
     claudePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Claude Code";
@@ -108,41 +114,39 @@ in
       fi
     '';
     systemd.user.services = {
-      keyveil-keyring = lib.mkIf cfg.gnomeKeyring {
-        Unit = {
-          Description = "Keyveil GNOME Keyring system prompter";
-          PartOf = [ "graphical-session.target" ];
-          After = [ "keyveild.service" ];
-          Requires = [ "keyveild.service" ];
-        };
-        Service = {
+      keyveil-keyring = lib.mkIf cfg.gnomeKeyring (
+        agent "GNOME Keyring system prompter" {
           Type = "dbus";
           BusName = "org.gnome.keyring.SystemPrompter";
           ExecStart = lib.getExe' cfg.package "keyveil-keyring";
-          UMask = "0077";
-        };
-        Install.WantedBy = [ "graphical-session.target" ];
-      };
-      keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");
+        }
+      );
+      keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (
+        agent "polkit authentication agent" {
+          ExecStart = lib.getExe' cfg.package "keyveil-polkit-agent";
+        }
+      );
       keyveil-systemd-agent-system = lib.mkIf cfg.systemdPasswordAgentSystemWide (
-        agent "systemd" " --system"
+        agent "systemd authentication agent" {
+          ExecStart = "${lib.getExe' cfg.package "keyveil-systemd-agent"} --system";
+        }
       );
     };
-    programs.git = lib.mkIf (cfg.gitSigning || cfg.gitAskpass) {
+    programs.git = lib.mkIf (cfg.gitSigning.openpgp || cfg.gitSigning.ssh || cfg.gitAskpass) {
       enable = true;
       includes = lib.mkAfter (
         lib.optional cfg.gitAskpass {
           contents.url."keyveil::https://".insteadOf = "https://";
         }
-        ++ lib.optional cfg.gitSigning {
-          contents.gpg = {
-            openpgp.program = lib.getExe' cfg.package "keyveil-gpg";
-            ssh.program = lib.getExe' cfg.package "keyveil-ssh-keygen";
-          };
+        ++ lib.optional cfg.gitSigning.openpgp {
+          contents.gpg.openpgp.program = lib.getExe' cfg.package "keyveil-gpg";
+        }
+        ++ lib.optional cfg.gitSigning.ssh {
+          contents.gpg.ssh.program = lib.getExe' cfg.package "keyveil-ssh-keygen";
         }
       );
     };
-    programs.gpg.enable = lib.mkIf (cfg.gitSigning || cfg.pinentry) true;
+    programs.gpg.enable = lib.mkIf (cfg.gitSigning.openpgp || cfg.pinentry) true;
     programs.bash.initExtra = sudoAliasInit;
     programs.zsh.initContent = sudoAliasInit;
     programs.fish.interactiveShellInit = lib.mkIf enableSudoAlias (

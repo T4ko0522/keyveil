@@ -9,7 +9,7 @@ fn codex_session_infers_openai_without_a_declared_identity() {
         std::env::current_dir().unwrap(),
     )
     .unwrap();
-    let identity = identify_current(&request);
+    let identity = identify_current(&request, &Default::default());
     assert_eq!(identity.harness.value.as_deref(), Some("codex"));
     assert_eq!(identity.harness.source, Source::Detected);
     assert_eq!(identity.provider.value.as_deref(), Some("openai"));

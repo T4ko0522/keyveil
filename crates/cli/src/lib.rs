@@ -79,7 +79,7 @@ fn run() -> io::Result<u8> {
     if cmd == "pre-tool-use"
         && (rest == ["claude"] || rest == ["codex"] || rest == ["opencode"] || rest == ["pi"])
     {
-        return Ok(keyveil_agent::pre_tool::run());
+        return Ok(keyveil_agent::pre_tool::run(&rest[0]));
     }
     if cmd == "claude-hook" && rest.is_empty() {
         keyveil_agent::claude_hook::run();
@@ -214,7 +214,8 @@ fn run_request(
     // participate in an AI session's authentication cache or comparison broker.
     let cache = provider.is_none() && config.agent_sudo.use_auth_cache;
     let store = History::new(xdg_dir("XDG_STATE_HOME", ".local/state")?, config.audit);
-    let mut row = Record::received(&id, now_ms() / 1000, &inv, identify_current(&inv), cache);
+    let identity = identify_current(&inv, &config.agent_sudo);
+    let mut row = Record::received(&id, now_ms() / 1000, &inv, identity, cache);
     if provider.is_some() {
         row.kind = "plugin-sudo".into();
     }

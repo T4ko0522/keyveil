@@ -168,7 +168,10 @@ fn current_identity_retains_explicit_claim_provenance() {
     .unwrap();
     inv.model = Some("declared-model".into());
     assert_eq!(
-        identify_current(&inv).model.claim.as_deref(),
+        identify_current(&inv, &Default::default())
+            .model
+            .claim
+            .as_deref(),
         Some("declared-model")
     );
 }

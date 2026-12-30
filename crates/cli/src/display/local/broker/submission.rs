@@ -425,6 +425,36 @@ mod tests {
         submitted.invocation.arguments.push("nul\0".into());
         assert!(submitted.open(1, 12, 13).is_err());
     }
+
+    #[test]
+    fn codex_model_origin_changes_neither_heading_nor_launch() {
+        let (expected, _) = request(false).open(1, 12, 13).unwrap();
+        let settings = keyveil_agent::identify_sessions(
+            &[("codex".into(), vec!["-m".into(), "gpt-5.5".into()])],
+            None,
+            None,
+            None,
+        );
+        let mut call = settings.clone();
+        call.model_origin = Some(keyveil_agent::ModelOrigin::ToolCall);
+        let claim = keyveil_agent::identify(&["codex".into()], None, None, Some("gpt-5.5"));
+        for identity in [settings, call, claim] {
+            let mut submitted = request(false);
+            submitted.identity = identity;
+            let wire = serde_json::to_vec(&submitted).unwrap();
+            let received: super::Submission = serde_json::from_slice(&wire).unwrap();
+            let (launch, state) = received.open(1, 12, 13).unwrap();
+            let heading = if state.japanese {
+                "申告 gpt-5.5"
+            } else {
+                "claimed gpt-5.5"
+            };
+            assert_eq!(state.heading.as_deref(), Some(heading));
+            assert_eq!(state.model_id.as_deref(), Some("gpt-5.5"));
+            assert_eq!(launch, expected);
+        }
+    }
+
     #[test]
     fn public_identity_cannot_claim_verified_provenance() {
         let mut submitted = request(false);

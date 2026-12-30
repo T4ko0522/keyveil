@@ -43,7 +43,7 @@ fn probe(path: &Path) {
             env::current_dir().unwrap(),
         )
         .unwrap();
-        let id = keyveil_agent::identify_current(&invocation);
+        let id = keyveil_agent::identify_current(&invocation, &Default::default());
         assert_eq!(id.harness.value.as_deref(), Some("opencode"));
         assert_eq!(id.model.value.as_deref(), Some("deepseek-v4-flash"));
         assert_eq!(id.provider.source, keyveil_agent::Source::Unknown);

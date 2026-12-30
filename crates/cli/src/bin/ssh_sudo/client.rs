@@ -315,7 +315,7 @@ pub fn run(request: Request) -> io::Result<ResultCode> {
         &id,
         timestamp(),
         &request.inv,
-        keyveil_agent::identify_current(&request.inv),
+        keyveil_agent::identify_current(&request.inv, &config.agent_sudo),
         link.cache,
     );
     row.kind = "ssh-sudo".into();

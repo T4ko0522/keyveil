@@ -18,6 +18,8 @@ Rune Runtime で入力欄の Enter、確認ボタン、折りたたみと取消�
 
 [ADR 0004](../adr/0004-broker-trust-boundary.md) の第 3 段階から、Pinentry は `keyveil-gpg` が依頼した署名・復号だけを扱う。鍵は `keyveil-gpg` 専用 UID の `/var/lib/keyveil-gpg` で管理する。デスクトップの鍵やキャッシュは共有しない。
 
+NixOS では[カードへの接続と公開鍵の登録](../../prompts/distribution/nixos.md#yubikey-で-openpgp-署名する場合)を個別に指定できる。PC/SC を有効にすると、`keyveil-gpg-agent.service` だけに中継ソケットの補助グループを付け、サービス内の接続先をそのソケットに切り替える。Polkit が追加で許可するのは中継用の専用 UID `keyveil-gpg-pcsc` に対する `access_pcsc` と `access_card` だけ。エージェントと中継サービスはどちらも `NoNewPrivileges` を有効にする。
+
 サービスは、管理下の GPG が専用の状態出力に通知した Pinentry の PID、専用ソケットの接続元、systemd が管理する agent の親子関係を照合する。Pinentry も両方の Assuan パイプと親の実行ファイルを確認する。応答は表示ごとに一度だけ元の接続へ返す。デスクトップには署名や復号結果と必要な進捗だけが届く。表示先の失効、ロック、依頼元の切断、期限切れで中止する。[隔離 VM での確認](../poc/p19-managed-agent/implementation.md#本体との統合)を参照。
 
 ## SSH の応答先
@@ -45,7 +47,7 @@ OpenSSH 10.6p2 の専用 sshd をループバックに限定して起動。初�
 
 ## GPG 署名完了の表示
 
-Git では Home Manager の [gitSigning](../phase-6-desktop/desktop.md) を使い、署名鍵にはフィンガープリントを指定する。`keyveil-gpg` は `BEGIN_SIGNING`、`SIG_CREATED`、正常終了を確認して完了を表示する。署名・復号は管理サービスがなければ失敗する。`KEYVEIL_GPG_PROGRAM` が選べるのは公開鍵の一覧・署名検証・バージョン照会用の GPG だけ。
+Git では Home Manager の [`gitSigning.openpgp`](../phase-6-desktop/desktop.md#home-manager-の個別設定) を使い、署名鍵にはフィンガープリントを指定する。`keyveil-gpg` は `BEGIN_SIGNING`、`SIG_CREATED`、正常終了を確認して完了を表示する。署名・復号は管理サービスがなければ失敗する。`KEYVEIL_GPG_PROGRAM` が選べるのは公開鍵の一覧・署名検証・バージョン照会用の GPG だけ。
 
 ## 移行前の実機の OpenPGP カード
 

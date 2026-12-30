@@ -2,6 +2,8 @@
 
 本体と `keyveild.service` は対象ユーザーの Home Manager で管理します。AI Sudo、通常の sudo のパスワード入力、OpenPGP、SSH、Git HTTPS には別途 [NixOS の認可サービス](#認可サービスの設定)が必要です。両モジュールで同じリビジョンを使ってください。
 
+[同梱プラグインを絞る](../../plugin/README.md#nix-で同梱するプラグインを選ぶ)場合は、両モジュールの `services.keyveil.package` に同じパッケージを指定してください。
+
 使わない連携や前提が揃わない連携も設定に残し、明示的に `false` にします。既存設定は管理元で統合し、組み込み構成でも本体の起動確認、システム設定、ユーザー側の連携の順に進めます。
 
 ## Keyveil を使わない事前準備
@@ -111,7 +113,11 @@ inputs.keyveil.url = "github:T4ko0522/keyveil/<rev>";
     credentialBroker = {
       user = "alice";
       sudo.enable = true;
-      openpgp.enable = true;
+      openpgp = {
+        enable = true;
+        pcsc.enable = false;
+        publicKeys = [ ];
+      };
       ssh = {
         enable = true;
         keys = [ "main" ];
@@ -131,6 +137,28 @@ inputs.keyveil.url = "github:T4ko0522/keyveil/<rev>";
 ```
 
 [OpenPGP](../../docs/phase-5-credentials/credentials.md#認証元との接続) と [SSH](../../docs/phase-5-credentials/credentials.md#ssh-の応答先) の鍵は専用の保管先で管理し、秘密鍵を Nix ストアに含めないでください。Git HTTPS は[登録したリポジトリ](../../docs/phase-6-desktop/desktop.md#git-https-の認証先)だけが対象です。
+
+### YubiKey で OpenPGP 署名する場合
+
+PC/SC 経由でカードを使うには、NixOS の `services.pcscd.enable` と `security.polkit.enable` を有効にし、上の `openpgp` を次のように設定します。カードの署名鍵に対応する公開鍵ファイルを用意し、フィンガープリントを確認してください。
+
+```nix
+openpgp = {
+  enable = true;
+  pcsc.enable = true;
+  publicKeys = [ ./signing-public.asc ];
+};
+```
+
+`pcsc.enable` は専用の GPG エージェントにだけ `disable-ccid` と PC/SC のアクセス許可を設定します。利用者側で追加していた `scdaemon.conf` のマウントと同じ用途の Polkit ルールは外してください。
+
+`publicKeys` は PC/SC と独立して使えます。例のような Nix のパス値か、パッケージの出力を参照するパスを指定します。ファイルの更新を追跡できない絶対パスの文字列は指定できません。ストアに入れるファイルには公開鍵だけを含めてください。
+
+エージェントの起動時に `/var/lib/keyveil-gpg` の鍵リングへ追加・更新し、設定から外した鍵や手動で登録した鍵は削除しません。公開鍵の取り込み用に `keyveil-gpg-agent.service` に追加していた `ExecStartPost` は、`publicKeys` への移行時に外してください。Home Manager の `programs.gpg.publicKeys` はこの鍵リングには反映されません。
+
+[Home Manager の連携設定](#home-manager-の連携設定)で `gitSigning.openpgp` を有効にします。OpenPGP で署名するリポジトリの `user.signingKey` に署名鍵のフィンガープリントを指定し、SSH 署名用の鍵設定は維持してください。
+
+[仮想カードでの署名](../../docs/poc/p19-managed-agent/summary.md)を確認しました。実機の YubiKey はこの構成では未検証です。最初の署名時に Keyveil の PIN 入力を確認し、署名済みコミットを `git verify-commit HEAD` で検証してください。検証には利用者側の鍵リングにも公開鍵が必要です。
 
 ### ユーザー起動のコンポジター
 
@@ -227,17 +255,15 @@ in
 システム構成を再適用し、`keyveil integrations` で[有効にした認可先](../authentication.md#導入後の切り替え)が `socket` であることを確認します。ソケットの存在だけでは表示・認証を確認できません。上の例では常駐開始前に本人所有の待機ファイルを用意します。[待機ファイルの条件](../authentication.md#yubikey-のタッチ待ち表示)を満たせなければ `watchWaitingFile = false;` にします。
 
 - `gitAskpass` は全 HTTPS URL を切り替え、未登録のリポジトリは使えなくなります。個別に切り替える場合は `gitAskpass = false;` とし、登録した URL にだけ `keyveil::` を付けます。
-- `gitSigning` は OpenPGP と SSH の署名コマンドを両方切り替えます。既存リポジトリで使う署名方式のどれかが未準備なら `gitSigning = false;` にします。自動署名の設定は変わりません。
+- `gitSigning.openpgp` と `gitSigning.ssh` は署名コマンドを個別に切り替えます。準備した方式だけを有効にしてください。署名形式、署名鍵、自動署名の設定は変わりません。以前の `gitSigning = true;` は下の例のように両方を `true` に置き換え、`gitSigning = false;` は削除してください。
 - SSH プラグインで対話ログインを扱い、`sshAskpass` で `ssh-add` を管理します。SSH 連携を使わない場合は両方を `false` にします。プラグインだけを無効にすると `ssh` もエイリアスに変わります。[SSH の対象範囲](../../plugin/ssh/README.md)を確認してください。
 - [sudo の別名](../../docs/phase-6-desktop/desktop.md#端末での-sudo)には利用中のシェルを Home Manager で管理する必要があります。Polkit は既存のエージェントと競合しないようにし、切り戻し用に元の設定を控えます。
 - [GNOME Keyring](../../docs/phase-11-desktop-auth/desktop-auth.md#導入と復旧) の GCR 4 プロンプターを切り替える場合だけ `gnomeKeyring = true;` にします。既存のプロンプターと同時に登録できません。キーリングを保管するデーモンは停止しないでください。
 
 ```nix
-{ config, lib, ... }:
+{ lib, ... }:
 let
-  cfg = config.services.keyveil;
   watchWaitingFile = true;
-  afterSession.Unit.After = [ "graphical-session.target" ];
 in
 {
   services.keyveil = {
@@ -245,7 +271,8 @@ in
     sudoAskpass = true;
     sudoAlias = true;
     pinentry = true;
-    gitSigning = true;
+    gitSigning.openpgp = true;
+    gitSigning.ssh = true;
     gitAskpass = true;
     sshAskpass = true;
     polkitAgent = true;
@@ -265,12 +292,10 @@ in
       };
     };
   };
-
-  systemd.user.services.keyveil-polkit-agent = lib.mkIf cfg.polkitAgent afterSession;
-  systemd.user.services.keyveil-keyring = lib.mkIf cfg.gnomeKeyring afterSession;
-  systemd.user.services.keyveil-systemd-agent-system = lib.mkIf cfg.systemdPasswordAgentSystemWide afterSession;
 }
 ```
+
+`graphical-session.target` と `keyveild.service` の後に各エージェントが起動します。以前の例で追加した `afterSession` と各エージェントへの指定は削除できます。
 
 `systemPasswords` と `systemdPasswordAgentSystemWide` は同じ値にします。既存の `config.toml` があれば内容を `settings` に統合してから管理を移してください。[旧プラグイン設定](../../plugin/README.md#有効化と解除)の `plugins.*.package` は削除し、外部ラッパーが旧パッケージを直接参照していないか確認します。
 

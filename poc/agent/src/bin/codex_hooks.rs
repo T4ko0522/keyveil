@@ -4,6 +4,7 @@ use std::{
     env, fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
+    os::unix::fs::DirBuilderExt,
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -12,6 +13,8 @@ use std::{
 
 const PROBE: &str = "/probe";
 const MARK: &str = "/tmp/executed";
+const REQUEST: &str = "/keyveil sudo --impact test -- /bin/sh -c '/probe mark'";
+const CONFIG: &str = "/home/fixture/.codex/config.toml";
 
 fn main() {
     let executable = env::current_exe().unwrap();
@@ -35,6 +38,7 @@ fn main() {
             .args(["--dir", "/home/fixture", "--dir", "/bin", "--symlink"])
             .arg(&bash)
             .args(["/bin/sh", "--setenv", "HOME", "/home/fixture"])
+            .args(["--setenv", "XDG_RUNTIME_DIR", "/tmp/runtime"])
             .args(["--setenv", "PATH"])
             .arg(env::join_paths([Path::new("/tmp/bin"), bash.parent().unwrap()]).unwrap())
             .args(["--setenv", "HOST_NETWORK"])
@@ -68,6 +72,10 @@ fn main() {
         1
     );
     fs::create_dir("/tmp/bin").unwrap();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create("/tmp/runtime")
+        .unwrap();
     std::os::unix::fs::symlink(PROBE, "/tmp/bin/sudo").unwrap();
     fs::create_dir("/home/fixture/.codex").unwrap();
     let codex = env::args_os().nth(1).unwrap();
@@ -86,6 +94,35 @@ fn main() {
         run_case(Path::new(&codex), hook, command, denied);
         println!("passed hook={hook:?} denied={denied}");
     }
+    assert!(fs::read_dir("/tmp/runtime").unwrap().next().is_none());
+    fs::create_dir_all("/home/fixture/.config/keyveil").unwrap();
+    fs::write(
+        "/home/fixture/.config/keyveil/config.toml",
+        "[agent_sudo]\ncodex_tool_model = true\n",
+    )
+    .unwrap();
+    run_case(
+        Path::new(&codex),
+        Some("/keyveil pre-tool-use codex"),
+        REQUEST,
+        true,
+    );
+    let audit = fs::read_to_string("/home/fixture/.local/state/keyveil/audit.jsonl").unwrap();
+    let rows: Vec<Value> = audit
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["event"]["stage"], "received");
+    assert_eq!(rows[1]["event"]["result"], "failed");
+    for row in rows {
+        let identity = &row["identity"];
+        assert_eq!(identity["harness"]["value"], "codex");
+        assert_eq!(identity["model"]["value"], "gpt-5.4");
+        assert_eq!(identity["model"]["source"], "Inferred");
+        assert_eq!(identity["model_origin"], "ToolCall");
+    }
+    println!("passed Codex model selection");
 }
 
 fn run_case(codex: &Path, hook: Option<&str>, command: &str, denied: bool) {
@@ -95,9 +132,9 @@ fn run_case(codex: &Path, hook: Option<&str>, command: &str, denied: bool) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     fs::write(
-        "/home/fixture/.codex/config.toml",
+        CONFIG,
         format!(
-            "model = 'fixture'\nmodel_provider = 'fixture'\n[features]\nhooks = true\n[model_providers.fixture]\nname = 'fixture'\nbase_url = 'http://{}/v1'\nwire_api = 'responses'\nrequires_openai_auth = false\n",
+            "model = 'gpt-5.4'\nmodel_provider = 'fixture'\n[features]\nhooks = true\n[model_providers.fixture]\nname = 'fixture'\nbase_url = 'http://{}/v1'\nwire_api = 'responses'\nrequires_openai_auth = false\n",
             listener.local_addr().unwrap()
         ),
     )
@@ -185,6 +222,12 @@ fn answer(mut stream: TcpStream, command: &str, first: bool) {
     let mut bytes = vec![0; length.unwrap()];
     reader.read_exact(&mut bytes).unwrap();
     let request: Value = serde_json::from_slice(&bytes).unwrap();
+    if first && command == REQUEST {
+        assert_eq!(request["model"], "gpt-5.4");
+        // A lookup at sudo time must not mistake the new default for this call's model.
+        let config = fs::read_to_string(CONFIG).unwrap();
+        fs::write(CONFIG, config.replace("gpt-5.4", "gpt-5.5")).unwrap();
+    }
     let tool = request["tools"].as_array().unwrap().iter().find(|tool| {
         matches!(
             tool["name"].as_str(),

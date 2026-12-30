@@ -1,5 +1,7 @@
 # Phase 4　AI Sudo と実行履歴
 
+[Codex のスレッド別モデル表示 #127](https://github.com/T4ko0522/keyveil/issues/127) を実装。[モデルの情報源](identity.md#codex)は履歴に残し、承認画面ではモデル名に注記を付けない。日英の表示試験各 14 件が通過。[隔離試験](../poc/p08-agent-identity/summary.md)で履歴と並行スレッドの分離を確認。実画面でのモデル切り替えは未確認。
+
 [表示権の取得・監視・返却](../../crates/daemon/src/lease.rs)を共通化し、ローカルと SSH の起動判断を [Request Coordinator](../../crates/cli/src/request.rs) に移した。契約試験で旧世代からの起動拒否、承認の一回性、UI 終了後の返却と停止未確認時の切断を確認。隔離 Sway と専用 daemon では保留中の撤回、Pinentry の再入力とロック、Polkit の完了と撤回を確認した。[SSH 先での実行試験](../phase-12-remote/remote.md#ssh-本体の検証)はこの移行前に実施。ローカルでは移行後も[専用 UID での表示と実 sudo の起動](../poc/p05-sudo-lifecycle/implementation.md#専用-uid-の表示と起動許可)を確認した。
 
 隔離 VM の実 UI と実 sudo で、[文字選択中の起動保留と解除後の実行](../poc/p04-presentation/implementation.md#実-sudo-と文字選択)を確認した。

@@ -4,6 +4,7 @@
   lib,
   options,
   pkgs,
+  utils,
   ...
 }:
 let
@@ -122,7 +123,28 @@ in
         };
       };
       sudo.enable = lib.mkEnableOption "Keyveil protected sudo AskPass";
-      openpgp.enable = lib.mkEnableOption "Keyveil managed GPG agent and Pinentry";
+      openpgp = {
+        enable = lib.mkEnableOption "Keyveil managed GPG agent and Pinentry";
+        pcsc.enable = lib.mkEnableOption "PC/SC access for the Keyveil GPG agent (requires pcscd and Polkit)";
+        publicKeys = lib.mkOption {
+          type = lib.types.listOf (
+            (lib.types.addCheck lib.types.path (
+              file:
+              builtins.isPath file || (lib.types.pathInStore.check file && builtins.hasContext (toString file))
+            ))
+            // {
+              description = "Nix path value or store path with a tracked dependency";
+            }
+          );
+          default = [ ];
+          description = ''
+            OpenPGP public key files to import into the broker's keyring on agent startup.
+            Use Nix path values such as `./signing-public.asc` or paths from derivations so that
+            changing a file updates the service. Removing an entry leaves the key in
+            the keyring. Never supply private keys to the world-readable Nix store.
+          '';
+        };
+      };
     };
     sudoBroker = display // {
       enable = lib.mkEnableOption "Keyveil protected AI sudo display";
@@ -181,9 +203,22 @@ in
         };
       }
       (lib.mkIf (lib.any usesUserCompositor displays) displayServices.settings)
+      (lib.mkIf (credentials.openpgp.enable && credentials.openpgp.pcsc.enable) {
+        assertions = [
+          {
+            assertion = config.services.pcscd.enable && config.security.polkit.enable;
+            message = "services.keyveil.credentialBroker.openpgp.pcsc requires services.pcscd.enable and security.polkit.enable.";
+          }
+        ];
+      })
       (lib.mkIf protectedCredentials (
         import ./credential-broker.nix {
-          inherit lib pkgs displayServices;
+          inherit
+            lib
+            pkgs
+            displayServices
+            utils
+            ;
           package = cfg.package;
           inherit (credentials)
             user

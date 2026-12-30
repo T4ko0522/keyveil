@@ -78,6 +78,8 @@ fn managed_pinentry_in_disposable_guest() {
         &["keyveil-gpg", "keyveil-pinentry"],
         &[
             "GPG_SEEDED",
+            "GPG_PCSC_AGENT",
+            "GPG_PCSC_DENIED",
             "AGENT_PRIVATE",
             "GPG_CANCEL",
             "GPG_DISCONNECT",

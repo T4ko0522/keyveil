@@ -29,6 +29,9 @@ let
           brokerDisplay = if packaged then { inherit (display) VK_DRIVER_FILES; } else display;
           root = "/opt/keyveil-programs/bin";
           probe = "${root}/microvm";
+          pcscProbe = pkgs.runCommandCC "keyveil-pcsc-probe" { nativeBuildInputs = [ pkgs.rustc ]; } ''
+            rustc --edition 2024 ${./pcsc.rs} -L native=${lib.getLib pkgs.pcsclite}/lib -o "$out"
+          '';
           names = [
             "keyveil"
             "keyveild"
@@ -94,6 +97,8 @@ let
           };
           users.users.keyveil-ssh = lib.mkIf ssh { uid = 1303; };
           users.users.keyveil-gpg = lib.mkIf gpg { uid = 1302; };
+          services.pcscd.enable = lib.mkIf gpg true;
+          security.polkit.enable = lib.mkIf gpg true;
           environment.systemPackages = [
             pkgs.grim
             pkgs.libxkbcommon
@@ -114,6 +119,7 @@ let
               compositorUnit = "keyveil-compositor.service";
               waylandSocket = "/run/keyveil-compositor/selected";
               openpgp.enable = gpg;
+              openpgp.pcsc.enable = gpg;
               sudo.enable = sudo;
               ssh = lib.mkIf ssh {
                 enable = true;
@@ -209,7 +215,13 @@ let
           systemd.services."keyveil-git@" = lib.mkIf git { environment = brokerDisplay; };
           systemd.services."keyveil-sudo-input@" = lib.mkIf sudo { environment = brokerDisplay; };
           systemd.services."keyveil-gpg@" = lib.mkIf gpg { environment = brokerDisplay; };
-          systemd.services.keyveil-gpg-agent = lib.mkIf gpg { environment = brokerDisplay; };
+          systemd.services.keyveil-gpg-agent = lib.mkIf gpg {
+            environment = brokerDisplay;
+            serviceConfig = {
+              StandardOutput = "journal+console";
+              ExecStartPost = [ "${pcscProbe} agent" ];
+            };
+          };
           systemd.services.keyveil-managed-install.serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
@@ -217,11 +229,11 @@ let
           };
           systemd.services.keyveil-managed-seed = lib.mkIf gpg {
             after = [
-              "keyveil-gpg-agent.socket"
+              "keyveil-gpg-agent.service"
               "keyveil-managed-install.service"
             ];
             requires = [
-              "keyveil-gpg-agent.socket"
+              "keyveil-gpg-agent.service"
               "keyveil-managed-install.service"
             ];
             serviceConfig = logs // {
@@ -231,6 +243,7 @@ let
               RuntimeDirectoryMode = "0700";
               UMask = "0077";
               ExecStart = "${probe} seed";
+              ExecStartPost = [ "${pcscProbe} other" ];
               TimeoutStartSec = 70;
             };
           };

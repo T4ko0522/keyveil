@@ -55,6 +55,7 @@ mod tests {
         let c: Config = toml::from_str("").unwrap();
         assert!(
             !c.agent_sudo.mcp
+                && !c.agent_sudo.codex_tool_model
                 && !c.agent_sudo.use_auth_cache
                 && c.audit.enabled
                 && !c.audit.include_arguments
@@ -67,6 +68,7 @@ mod tests {
         );
         assert!(toml::from_str::<Config>("[logging]\nlevel='all'").is_err());
         assert!(toml::from_str::<Config>("[agent_sudo]\ncache=true").is_err());
+        assert!(toml::from_str::<Config>("[agent_sudo]\ncodex_tool_model='true'").is_err());
     }
 }
 
@@ -98,6 +100,7 @@ pub struct Overlay {
 pub struct AgentSudo {
     pub use_auth_cache: bool,
     pub mcp: bool,
+    pub codex_tool_model: bool,
     pub auth_mode: Option<SudoAuthMode>,
 }
 /// Presentation and AskPass input preference. Only sudo/PAM decides authentication.

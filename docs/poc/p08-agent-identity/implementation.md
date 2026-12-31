@@ -35,3 +35,9 @@
 [単独起動時の識別漏れ #43](https://github.com/T4ko0522/keyveil/issues/43) は引数解析を修正し、DeepSeek 直接・ OpenCode 経由・ OpenRouter 経由を単体試験で区別した。OpenCode の無料枠への実要求は HTTP 429 で、実モデルの応答は未確認。
 
 Codex セッション内で `nix develop -c cargo test --manifest-path poc/Cargo.toml -p keyveil-agent-poc --test codex_session -- --ignored` を実行し、祖先から Codex を検出し、申告なしに OpenAI を推定した。
+
+## Codex の呼び出し時のモデル
+
+[閉域試験の手順](../../phase-10-agent-integration/agents.md#codex-と-opencode-の閉域検証)で [codex_hooks](../../../poc/agent/src/bin/codex_hooks.rs) を実行した。Codex 0.180.0 で従来の 6 条件が通り、モデル取得を有効にする前は一時記録がなかった。
+
+有効化後、模擬 API が `gpt-5.4` の要求を受けた時点で Codex の設定を `gpt-5.5` に変更し、同じ応答から AI Sudo を呼び出した。受付と失敗の両方で `gpt-5.4`、`Inferred`、`ToolCall` を確認。昇格対象は実行していない。

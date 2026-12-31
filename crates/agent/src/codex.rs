@@ -1,5 +1,5 @@
 //! Codex user settings are hints. Never retain arbitrary config keys or log parse errors.
-use super::{Identity, Source, options::public_model, provider::endpoint};
+use super::{Identity, ModelOrigin, Source, options::public_model, provider::endpoint};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -185,6 +185,7 @@ pub(super) fn resolve(
     {
         id.model.value = Some(model);
         id.model.source = Source::Inferred;
+        id.model_origin = Some(ModelOrigin::Launch);
     }
     let provider = if launch.oss {
         if explicit_provider {

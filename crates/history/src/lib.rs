@@ -250,6 +250,7 @@ mod tests {
                 harness: field(),
                 provider: field(),
                 model: field(),
+                model_origin: None,
             },
             use_auth_cache: false,
             arguments: None,

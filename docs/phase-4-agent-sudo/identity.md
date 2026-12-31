@@ -24,7 +24,7 @@
 
 | Harness | モデルの推定 | 接続先の推定 |
 | --- | --- | --- |
-| Codex | `--model`、`-m`、設定の `model` | `--oss`、`model_provider`、接続先 URL、標準の OpenAI |
+| Codex | [呼び出し時の選択](#codex)（任意）、`--model`、`-m`、設定の `model` | `--oss`、`model_provider`、接続先 URL、標準の OpenAI |
 | Claude Code | セッション選択、起動引数、設定・環境のモデル | クラウド切替、対応する URL、標準の Anthropic |
 | OpenCode | プラグイン、起動引数、設定の provider/model、モデル ID の上書き | baseURL、OpenCode Zen を含む既知のサービス名 |
 | Gemini CLI | `--model`、`-m` | `GOOGLE_GENAI_USE_VERTEXAI` と `GOOGLE_VERTEX_BASE_URL` または `GOOGLE_GEMINI_BASE_URL`、標準の Google |
@@ -33,7 +33,7 @@
 | [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/cli/args.ts) | 現在の選択、起動引数、設定のモデル（思考レベルを除く） | 選択した Provider と models.json の上書き |
 | [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/README.md) | 内側のエージェントに従う | 同左 |
 
-Codex は起動引数（`-c`、`--config` を含む）、`--profile` で選択した `<name>.config.toml`、`$CODEX_HOME/config.toml`（既定は `~/.codex/config.toml`）の順で推定する。選択先の `model_providers.<id>.base_url` を照合し、OpenAI では `openai_base_url`、次に `OPENAI_BASE_URL` を手掛かりにする。未知の接続先や設定の解析失敗時は OpenAI と推定しない。システム・管理・プロジェクトの設定と、起動後のスレッド単位の変更は反映しない。
+Codex の起動設定は、引数（`-c`、`--config` を含む）、`--profile` で選択した `<name>.config.toml`、`$CODEX_HOME/config.toml`（既定は `~/.codex/config.toml`）の順で参照する。システム・管理・プロジェクトの設定は対象外。選択先の `model_providers.<id>.base_url` を照合し、OpenAI では `openai_base_url`、次に `OPENAI_BASE_URL` を手掛かりにする。未知の接続先や設定の解析失敗時は OpenAI と推定しない。
 
 Antigravity CLI は `agy`、Cursor CLI は `cursor-agent` または[公式配布版](https://cursor.com/install)の `cursor-agent/versions/<version>/index.js` を実行する Node から検出する。`agent` という実行名だけでは判別しない。`CURSOR_AGENT` は IDE でも使われるため推定に限る。
 
@@ -44,6 +44,21 @@ T3 Code は `t3`、`t3code`、`t3code-desktop`、npm 版の起動スクリプト
 ## 設定とセッションの連携
 
 起動引数と設定ファイルの解決は自動で行う。OpenCode では設定の読み取りや解析に失敗すると、セッション情報があっても推定を見送る。セッション連携は以下の方法で有効になる。いずれも選択情報は `Inferred` とし、実際に送信されたリクエストの証明には使わない。Nix パッケージには下記の連携ファイルを `share/keyveil/integrations/` 以下に同梱する。
+
+### Codex
+
+既定では起動設定からモデル名を推定する。既存の実行前フックを登録済みでも、呼び出し時のモデルは記録・参照しない。
+
+スレッドで選択したモデルを表示するには、[Codex の実行前フック](../phase-10-agent-integration/agents.md#連携のセットアップ)を登録し、Codex の `/hooks` で有効化と信頼確認を行う。Keyveil の `~/.config/keyveil/config.toml`（`XDG_CONFIG_HOME` 指定時はその配下の `keyveil/config.toml`）で次の設定を有効にする。
+
+```toml
+[agent_sudo]
+codex_tool_model = true
+```
+
+祖先プロセスから Codex を検出し、[Bash の PreToolUse](https://developers.openai.com/codex/hooks) とシェルのセッション・スレッド・呼び出し ID がすべて一致した場合に限り、シェルを開いた時点の公開モデル名を優先する。照合できなければ起動設定から推定する。情報源は履歴の `identity.model_origin` で確認できる。呼び出し時の選択は `ToolCall`、起動設定は `Launch` で、推定できないときは省略する。
+
+フックは本人専用の `XDG_RUNTIME_DIR` に ID の組み合わせのハッシュ、公開モデル名、時刻を最大 128 件保持する。10 分を過ぎた記録は参照せず、次の更新時に除く。`codex_tool_model` を無効にすると呼び出し時のモデルの記録・参照が止まり、起動設定からの推定と実行前フックの拒否判定は続く。
 
 ### Claude Code
 

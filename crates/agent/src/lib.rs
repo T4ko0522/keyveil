@@ -4,6 +4,7 @@
 mod claude;
 pub mod claude_hook;
 mod codex;
+mod codex_hook;
 mod context;
 mod gate;
 pub mod json;
@@ -129,11 +130,19 @@ pub struct IdentityField {
     pub source: Source,
     pub claim: Option<String>,
 }
+/// When the model was selected, independent of the trust placed in the field.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ModelOrigin {
+    Launch,
+    ToolCall,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Identity {
     pub harness: IdentityField,
     pub provider: IdentityField,
     pub model: IdentityField,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_origin: Option<ModelOrigin>,
 }
 fn field(detected: Option<&str>, claim: Option<&str>) -> IdentityField {
     IdentityField {
@@ -249,6 +258,7 @@ pub fn identify(
         harness: field(detected, harness),
         provider: field(None, provider),
         model: field(None, model),
+        model_origin: None,
     }
 }
 pub fn ancestor_executables() -> Vec<PathBuf> {
@@ -465,14 +475,14 @@ impl DirectChild {
 
 /// Detect the nearest known harness and consume only its supported public session flags.
 /// Failed reads leave the corresponding information unknown or explicitly declared.
-pub fn identify_current(inv: &Invocation) -> Identity {
+pub fn identify_current(inv: &Invocation, settings: &keyveil_core::AgentSudo) -> Identity {
     let hints = MARKERS
         .iter()
         .map(|(key, _)| key)
         .filter(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
         .map(|name| (*name, "present"))
         .collect::<Vec<_>>();
-    identify_processes(inv, &ancestor_processes(), &hints, |pid, exe| {
+    let mut id = identify_processes(inv, &ancestor_processes(), &hints, |pid, exe| {
         use std::io::Read;
         use zeroize::Zeroizing;
         // Bounded, transient buffer. Neither raw arguments nor environment values
@@ -497,7 +507,16 @@ pub fn identify_current(inv: &Invocation) -> Identity {
             .map(|s| String::from_utf8_lossy(s).into_owned())
             .collect::<Vec<_>>();
         Some(Zeroizing::new(args))
-    })
+    });
+    if settings.codex_tool_model
+        && id.harness.source == Source::Detected
+        && id.harness.value.as_deref() == Some("codex")
+        && let Some(model) = codex_hook::selection()
+    {
+        options::infer(&mut id.model, &model);
+        id.model_origin = Some(ModelOrigin::ToolCall);
+    }
+    id
 }
 fn identify_processes(
     inv: &Invocation,

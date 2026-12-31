@@ -8,7 +8,7 @@ use std::{
 #[ignore = "subprocess entry point for the Phase 10 process tests"]
 fn process_entry() {
     let code = match std::env::var("KEYVEIL_PHASE10_MODE").unwrap().as_str() {
-        "hook" => keyveil_agent::pre_tool::run(),
+        "hook" => keyveil_agent::pre_tool::run("claude"),
         "install" => keyveil_agent::setup::run(
             &["install".into(), "claude".into(), "--apply".into()],
             &keyveil_agent::setup::Launcher::Native(std::env::current_exe().unwrap()),

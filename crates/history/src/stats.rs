@@ -91,6 +91,7 @@ mod tests {
                 harness: field.clone(),
                 provider: field.clone(),
                 model: field,
+                model_origin: None,
             },
             false,
         );

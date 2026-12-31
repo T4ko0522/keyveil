@@ -13,7 +13,7 @@ struct Input {
     command: String,
 }
 
-fn blocks(bytes: &[u8]) -> bool {
+fn handle(harness: &str, bytes: &[u8]) -> bool {
     let Ok(hook) = serde_json::from_slice::<Hook>(bytes) else {
         return false;
     };
@@ -21,6 +21,19 @@ fn blocks(bytes: &[u8]) -> bool {
     if hook.hook_event_name != "PreToolUse" || hook.tool_name != "Bash" {
         return false;
     }
+    if direct_elevation(&command) {
+        return true;
+    }
+    // Display metadata must never affect a denial, even if the config is unreadable.
+    if harness == "codex"
+        && keyveil_core::Config::load().is_ok_and(|c| c.agent_sudo.codex_tool_model)
+    {
+        let _ = crate::codex_hook::record(bytes);
+    }
+    false
+}
+
+fn direct_elevation(command: &str) -> bool {
     // A small literal subset. Leave shell evaluation and compound expressions alone.
     let mut program = Zeroizing::new(String::new());
     let mut first_word = true;
@@ -56,7 +69,7 @@ fn blocks(bytes: &[u8]) -> bool {
                 && matches!(program.rsplit('/').next(), Some("sudo" | "pkexec"))))
 }
 
-pub fn run() -> u8 {
+pub fn run(harness: &str) -> u8 {
     const MAX: usize = 128 * 1024;
     let mut bytes = Zeroizing::new(Vec::with_capacity(MAX + 1));
     if std::io::stdin()
@@ -65,7 +78,7 @@ pub fn run() -> u8 {
         .read_to_end(&mut bytes)
         .is_ok()
         && bytes.len() <= MAX
-        && blocks(&bytes)
+        && handle(harness, &bytes)
     {
         eprintln!(
             "管理操作は keyveil sudo --impact '操作の影響' -- /絶対パス/コマンド 引数... で依頼してください。拒否・取消後は再試行しないでください。"
@@ -96,10 +109,10 @@ mod tests {
             ("echo x | sudo tee /etc/x", false),
         ] {
             let request = serde_json::json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd}});
-            assert_eq!(blocks(request.to_string().as_bytes()), denied);
+            assert_eq!(handle("claude", request.to_string().as_bytes()), denied);
         }
         for bytes in [b"{}".as_slice(), b"bad", br#"{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"command":"sudo id"}}"#] {
-            assert!(!blocks(bytes));
+            assert!(!handle("claude", bytes));
         }
     }
 }

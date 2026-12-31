@@ -2,6 +2,8 @@
 
 本体と `keyveild.service` は対象ユーザーの Home Manager で管理します。AI Sudo、通常の sudo のパスワード入力、OpenPGP、SSH、Git HTTPS には別途 [NixOS の認可サービス](#認可サービスの設定)が必要です。両モジュールで同じリビジョンを使ってください。
 
+[同梱プラグインを絞る](../../plugin/README.md#nix-で同梱するプラグインを選ぶ)場合は、両モジュールの `services.keyveil.package` に同じパッケージを指定してください。
+
 使わない連携や前提が揃わない連携も設定に残し、明示的に `false` にします。既存設定は管理元で統合し、組み込み構成でも本体の起動確認、システム設定、ユーザー側の連携の順に進めます。
 
 ## Keyveil を使わない事前準備
@@ -111,7 +113,11 @@ inputs.keyveil.url = "github:T4ko0522/keyveil/<rev>";
     credentialBroker = {
       user = "alice";
       sudo.enable = true;
-      openpgp.enable = true;
+      openpgp = {
+        enable = true;
+        pcsc.enable = false;
+        publicKeys = [ ];
+      };
       ssh = {
         enable = true;
         keys = [ "main" ];
@@ -131,6 +137,28 @@ inputs.keyveil.url = "github:T4ko0522/keyveil/<rev>";
 ```
 
 [OpenPGP](../../docs/phase-5-credentials/credentials.md#認証元との接続) と [SSH](../../docs/phase-5-credentials/credentials.md#ssh-の応答先) の鍵は専用の保管先で管理し、秘密鍵を Nix ストアに含めないでください。Git HTTPS は[登録したリポジトリ](../../docs/phase-6-desktop/desktop.md#git-https-の認証先)だけが対象です。
+
+### YubiKey で OpenPGP 署名する場合
+
+PC/SC 経由でカードを使うには、NixOS の `services.pcscd.enable` と `security.polkit.enable` を有効にし、上の `openpgp` を次のように設定します。カードの署名鍵に対応する公開鍵ファイルを用意し、フィンガープリントを確認してください。
+
+```nix
+openpgp = {
+  enable = true;
+  pcsc.enable = true;
+  publicKeys = [ ./signing-public.asc ];
+};
+```
+
+`pcsc.enable` は専用の GPG エージェントにだけ `disable-ccid` と PC/SC のアクセス許可を設定します。利用者側で追加していた `scdaemon.conf` のマウントと同じ用途の Polkit ルールは外してください。
+
+`publicKeys` は PC/SC と独立して使えます。例のような Nix のパス値か、パッケージの出力を参照するパスを指定します。ファイルの更新を追跡できない絶対パスの文字列は指定できません。ストアに入れるファイルには公開鍵だけを含めてください。
+
+エージェントの起動時に `/var/lib/keyveil-gpg` の鍵リングへ追加・更新し、設定から外した鍵や手動で登録した鍵は削除しません。公開鍵の取り込み用に `keyveil-gpg-agent.service` に追加していた `ExecStartPost` は、`publicKeys` への移行時に外してください。Home Manager の `programs.gpg.publicKeys` はこの鍵リングには反映されません。
+
+[Home Manager の連携設定](#home-manager-の連携設定)で `gitSigning.openpgp` を有効にします。OpenPGP で署名するリポジトリの `user.signingKey` に署名鍵のフィンガープリントを指定し、SSH 署名用の鍵設定は維持してください。
+
+[仮想カードでの署名](../../docs/poc/p19-managed-agent/summary.md)を確認しました。実機の YubiKey はこの構成では未検証です。最初の署名時に Keyveil の PIN 入力を確認し、署名済みコミットを `git verify-commit HEAD` で検証してください。検証には利用者側の鍵リングにも公開鍵が必要です。
 
 ### ユーザー起動のコンポジター
 
@@ -227,17 +255,15 @@ in
 システム構成を再適用し、`keyveil integrations` で[有効にした認可先](../authentication.md#導入後の切り替え)が `socket` であることを確認します。ソケットの存在だけでは表示・認証を確認できません。上の例では常駐開始前に本人所有の待機ファイルを用意します。[待機ファイルの条件](../authentication.md#yubikey-のタッチ待ち表示)を満たせなければ `watchWaitingFile = false;` にします。
 
 - `gitAskpass` は全 HTTPS URL を切り替え、未登録のリポジトリは使えなくなります。個別に切り替える場合は `gitAskpass = false;` とし、登録した URL にだけ `keyveil::` を付けます。
-- `gitSigning` は OpenPGP と SSH の署名コマンドを両方切り替えます。既存リポジトリで使う署名方式のどれかが未準備なら `gitSigning = false;` にします。自動署名の設定は変わりません。
+- `gitSigning.openpgp` と `gitSigning.ssh` は署名コマンドを個別に切り替えます。準備した方式だけを有効にしてください。署名形式、署名鍵、自動署名の設定は変わりません。以前の `gitSigning = true;` は下の例のように両方を `true` に置き換え、`gitSigning = false;` は削除してください。
 - SSH プラグインで対話ログインを扱い、`sshAskpass` で `ssh-add` を管理します。SSH 連携を使わない場合は両方を `false` にします。プラグインだけを無効にすると `ssh` もエイリアスに変わります。[SSH の対象範囲](../../plugin/ssh/README.md)を確認してください。
 - [sudo の別名](../../docs/phase-6-desktop/desktop.md#端末での-sudo)には利用中のシェルを Home Manager で管理する必要があります。Polkit は既存のエージェントと競合しないようにし、切り戻し用に元の設定を控えます。
 - [GNOME Keyring](../../docs/phase-11-desktop-auth/desktop-auth.md#導入と復旧) の GCR 4 プロンプターを切り替える場合だけ `gnomeKeyring = true;` にします。既存のプロンプターと同時に登録できません。キーリングを保管するデーモンは停止しないでください。
 
 ```nix
-{ config, lib, ... }:
+{ lib, ... }:
 let
-  cfg = config.services.keyveil;
   watchWaitingFile = true;
-  afterSession.Unit.After = [ "graphical-session.target" ];
 in
 {
   services.keyveil = {
@@ -245,7 +271,8 @@ in
     sudoAskpass = true;
     sudoAlias = true;
     pinentry = true;
-    gitSigning = true;
+    gitSigning.openpgp = true;
+    gitSigning.ssh = true;
     gitAskpass = true;
     sshAskpass = true;
     polkitAgent = true;
@@ -265,12 +292,10 @@ in
       };
     };
   };
-
-  systemd.user.services.keyveil-polkit-agent = lib.mkIf cfg.polkitAgent afterSession;
-  systemd.user.services.keyveil-keyring = lib.mkIf cfg.gnomeKeyring afterSession;
-  systemd.user.services.keyveil-systemd-agent-system = lib.mkIf cfg.systemdPasswordAgentSystemWide afterSession;
 }
 ```
+
+`graphical-session.target` と `keyveild.service` の後に各エージェントが起動します。以前の例で追加した `afterSession` と各エージェントへの指定は削除できます。
 
 `systemPasswords` と `systemdPasswordAgentSystemWide` は同じ値にします。既存の `config.toml` があれば内容を `settings` に統合してから管理を移してください。[旧プラグイン設定](../../plugin/README.md#有効化と解除)の `plugins.*.package` は削除し、外部ラッパーが旧パッケージを直接参照していないか確認します。
 
@@ -278,13 +303,12 @@ in
 
 ## AI エージェントと連携する
 
-次は Home Manager で [OpenCode と Claude Code のモデル表示](../../docs/phase-4-agent-sudo/identity.md#claude-code)を設定し、Codex からローカルの [nh](../../plugin/nh/README.md) を呼ぶ例です。使わないアプリの `openCode`、`claudeModels`、`codexSwitch` は `false` にします。既存の Claude Code 設定を別の方法で管理している場合は、`claudeModels` と `services.keyveil.claudePreToolUse` を両方 `false` にし、[配布版のフック](../../integrations/claude/settings.json)を既存の各イベント配列に追記してください。
+次は Home Manager で [OpenCode と Claude Code のモデル表示](../../docs/phase-4-agent-sudo/identity.md#claude-code)を設定し、Codex からローカルの [nh](../../plugin/nh/README.md) を呼ぶ例です。使わない連携は `false` にします。Claude Code 設定を別の方法で管理している場合は、`services.keyveil.claudeModelDisplay` と `services.keyveil.claudePreToolUse` を両方 `false` にし、[配布版のフック](../../integrations/claude/settings.json)を既存の各イベント配列に追記してください。
 
 ```nix
 { config, lib, pkgs, ... }:
 let
-  openCode = true;
-  claudeModels = true;
+  cfg = config.services.keyveil;
   codexSwitch = true;
   package = config.services.keyveil.package;
   switch = pkgs.writeShellScriptBin "codex-keyveil-switch" ''
@@ -293,17 +317,18 @@ let
   '';
 in
 {
-  services.keyveil.installSkill = true;
-  services.keyveil.claudePreToolUse = false;
-  xdg.configFile."opencode/plugins/keyveil.js" = lib.mkIf openCode {
-    source = "${package}/share/keyveil/integrations/opencode/keyveil.js";
+  services.keyveil = {
+    installSkill = true;
+    claudeModelDisplay = true;
+    claudePreToolUse = false;
+    codexPreToolUse = false;
+    opencodeModelDisplay = true;
+    opencodePreToolUse = false;
   };
-  programs.claude-code = lib.mkIf (claudeModels || config.services.keyveil.claudePreToolUse) {
+  programs.claude-code = lib.mkIf (cfg.claudeModelDisplay || cfg.claudePreToolUse) {
     package = null; # 既に導入済みの Claude Code を使う
     enable = true;
-    settings.hooks = lib.mkIf claudeModels (lib.genAttrs [ "SessionStart" "PostModelSwitch" "SessionEnd" ] (_: [
-      { hooks = [ { type = "command"; command = "${lib.getExe package} claude-hook"; } ]; }
-    ]));
+    mutableSettings = false;
   };
   home.packages = lib.optional (codexSwitch && (config.services.keyveil.settings.plugins.nh.enable or false)) switch;
 }
@@ -311,7 +336,7 @@ in
 
 `installSkill` は Keyveil のデータディレクトリに [AI Sudo の Skill](../../skills/keyveil-sudo/SKILL.md) を置きます。Codex の既存の承認ルールは維持し、切り替えを依頼されたときだけ引数なしの `codex-keyveil-switch` を使います。既存の専用ルールで旧ラッパーの絶対パスを指定している場合は、利用者の承認後に `lib.getExe' switch "codex-keyveil-switch"` の結果に更新してください。汎用の `nh` に許可を広げません。
 
-モデル表示と[実行前フック](../../docs/phase-10-agent-integration/agents.md#連携のセットアップ)は個別に選べます。Claude Code の実行前フックを Home Manager で管理する場合は `programs.claude-code.mutableSettings = false;` と `services.keyveil.claudePreToolUse = true;` を指定します。フックを一括無効化している場合は有効にできません。
+モデル表示と[実行前フック](../../docs/phase-10-agent-integration/agents.md#連携のセットアップ)は個別に選べます。Claude Code の両機能には固定設定とフックの許可が必要です。Codex の実行前フックは `programs.codex.enable = true;` を指定し、既存のフックは `programs.codex.hooks` に属性セットで宣言します。ファイルやディレクトリを指定したままでは合成できません。OpenCode の既存の手動配置や CLI で登録した同じフックは、移行前に解除してください。
 
 CLI で管理する場合は `keyveil agents install <対象>` で差分を確認し、承認後に `--apply` を付けて反映します。対象は `claude`、`codex`、`opencode`、`pi` です。宣言管理されたファイルを CLI で上書きしません。
 
@@ -322,7 +347,7 @@ CLI で管理する場合は `keyveil agents install <対象>` で差分を確�
 1. [管理方法に応じて再適用](#本体の有効化と確認)し、新しい端末で `keyveil config check`、`keyveil reload`、`keyveil doctor`、`keyveil integrations` の順に実行します。[sudo の入力とタッチ通知](../authentication.md#一般の-sudo-の設定と確認)と有効にした認証の成功・取消を確認します。
 2. `keyveil-polkit-agent.service`、`keyveil-keyring.service`、`keyveil-systemd-agent-system.service` のうち、有効にしたサービスを 1 つずつ `systemctl --user is-active サービス名` で確認します。実際の要求への応答は利用者の立ち会いで確認します。
 3. `keyveil plugins list` で有効にした項目が `active` であることと、`command -v` で `ssh`、`nh`、[age-plugin-yubikey](../../plugin/age/README.md)、[pkcs11-tool と yubico-piv-tool](../../plugin/pkcs11/README.md) の参照先を確認します。カード操作には既存の PC/SC と対応する鍵が必要です。確認だけのためにシステム切り替えや昇格は実行しません。
-4. 対象の AI エージェントを再起動し、次回の通常利用時にモデル表示を確認します。実行前フックは `keyveil agents status` で確認し、Codex では利用者が `/hooks` で信頼設定を確認します。
+4. 対象の AI エージェントを再起動し、次回の通常利用時にモデル表示を確認します。Home Manager の登録は生成ファイル、CLI の登録は `keyveil agents status` で確認します。Codex では利用者が `/hooks` で信頼設定を確認します。
 5. 失敗した連携は [Home Manager から順に戻し](#元の構成に戻す)、既存エージェント、フック、待機ファイル設定を復元します。システム要求への応答権限を撤回したら既存セッションを終了します。
 
 ## 元の構成に戻す

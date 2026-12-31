@@ -21,7 +21,8 @@
 
 | `services.keyveil` の項目 | 有効にしたときの変更 |
 | --- | --- |
-| `gitSigning` | Git と GnuPG を有効化し、OpenPGP 用に `keyveil-gpg`、SSH 用に `keyveil-ssh-keygen` を指定する。自動署名は設定しない |
+| `gitSigning.openpgp` | Git と GnuPG を有効化し、`gpg.openpgp.program` に `keyveil-gpg` を指定する |
+| `gitSigning.ssh` | Git を有効化し、`gpg.ssh.program` に `keyveil-ssh-keygen` を指定する |
 | `pinentry` | GnuPG クライアントを有効化する。署名・復号はシステム側の `credentialBroker.openpgp.enable` と `keyveil-gpg` が必要。ユーザーの gpg-agent は変更しない |
 | `sshAskpass` | [管理対象の SSH](../phase-5-credentials/credentials.md#ssh-の応答先) 用に `ssh` と `ssh-add` のエイリアスを設定する。プラグイン併用時は `ssh-add` のみ。既存の AskPass は変更しない |
 | `gitAskpass` | Git の HTTPS URL をすべて[管理対象の転送](#git-https-の認証先)に切り替える。既存の `GIT_ASKPASS` は変更しない |
@@ -31,6 +32,9 @@
 | `gnomeKeyring` | [GCR 4 のプロンプター](../phase-11-desktop-auth/desktop-auth.md#導入と復旧)を起動する。既存のプロンプターとの同時登録はできない |
 | `systemdPasswordAgentSystemWide` | `keyveil-systemd-agent --system` を起動し、管理者が許可したユーザーからシステム全体の要求に応答する |
 | `claudePreToolUse` | [Claude Code の実行前フック](../phase-10-agent-integration/agents.md#連携のセットアップ)を追加する。Claude Code を有効にし、設定を Home Manager で固定する必要がある |
+| `claudeModelDisplay` | Claude Code の固定設定にモデル表示用のセッションフックを追加する |
+| `codexPreToolUse` | `programs.codex.hooks` に Bash の実行前フックを追加する。Codex での信頼確認が必要 |
+| `opencodeModelDisplay`、`opencodePreToolUse` | OpenCode のモデル表示と実行前フックをプラグインとして個別に配置する |
 | `installSkill` | `$XDG_DATA_HOME/keyveil/skills/keyveil-sudo/SKILL.md` に [AI Sudo の Skill](../../skills/keyveil-sudo/SKILL.md) を配置する |
 | `settings.plugins.ssh.enable` | [対話ログイン用の ssh](../../plugin/ssh/README.md) を優先し、入力から接続完了まで表示する |
 | `settings.plugins.age.enable` | [age と agenix の YubiKey 復号](../../plugin/age/README.md) で PIN 入力とタッチ待ちを表示する |

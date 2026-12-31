@@ -11,7 +11,7 @@
 
 ## 連携のセットアップ
 
-CLI の登録・解除は `claude`、`codex`、`opencode`、`pi` を対象とする。Claude Code は[既存設定](../../integrations/claude/settings.json)と共存させる。Codex は `$CODEX_HOME/hooks.json`（未指定時は `~/.codex/hooks.json`）へ追記し、`config.toml` と信頼の設定は変更しない。OpenCode は `$XDG_CONFIG_HOME/opencode/plugins`（未指定時は `~/.config/opencode/plugins`）へ専用ファイルを置き、既存の実行元表示プラグインと権限設定を保持する。Pi は [専用の拡張](#pi-の閉域検証)を登録する。Home Manager の専用オプションがあるのは Claude Code のみ。
+CLI の登録・解除は `claude`、`codex`、`opencode`、`pi` を対象とする。Claude Code は[既存設定](../../integrations/claude/settings.json)と共存させる。Codex は `$CODEX_HOME/hooks.json`（未指定時は `~/.codex/hooks.json`）へ追記し、`config.toml` と信頼の設定は変更しない。OpenCode は `$XDG_CONFIG_HOME/opencode/plugins`（未指定時は `~/.config/opencode/plugins`）へ専用ファイルを置き、既存の実行元表示プラグインと権限設定を保持する。Pi は [専用の拡張](#pi-の閉域検証)を登録する。Claude Code、Codex、OpenCode は [Home Manager の設定例](../../prompts/distribution/nixos.md)に従って宣言管理できる。
 
 AppImage 版では、イメージと同じディレクトリにそのファイルを指す `keyveil` シンボリックリンクを作成する。フックはこのリンクから毎回展開実行するため、FUSE がなくても動作する。以前の登録は `agents status` で更新の案内を確認する。
 
@@ -38,7 +38,7 @@ AppImage 版では、イメージと同じディレクトリにそのファイ�
 
 対象は Claude Code の Bash。直接の sudo ・ pkexec だけを終了コード 2 で拒否する。判別不能な式、不正な入力、入力上限超過は許可を出さず通常判断へ戻す。登録には onFailure を指定しない。[公式フック仕様](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)では、起動失敗、タイムアウト、0 ・ 2 以外の終了は通常の権限判断へ進むため、権限境界には使えない。閉域での実測は以下に記す。参考は [bb-auth の BSD-3-Clause](https://github.com/anthonyhab/bb-auth/blob/8dbe64985ce54ace1bb0d1de16decf69c655150e/LICENSE)。
 
-`keyveil agents status` で確認する。`keyveil agents install claude` と `keyveil agents uninstall claude` は差分のみ、末尾に `--apply` を付けた場合に限り反映する。既定の ~/.claude に限定し、管理記録と登録が一致しない場合は設定を書き換えない。Home Manager は programs.claude-code.enable と services.keyveil.claudePreToolUse で合成する。mutableSettings は false、disableAllHooks は未指定または false が前提。宣言を削除しても設定が残る構成とフック無効化を拒否する。[Issue #59](https://github.com/T4ko0522/keyveil/issues/59)。
+`keyveil agents status` で確認する。`keyveil agents install claude` と `keyveil agents uninstall claude` は差分のみ、末尾に `--apply` を付けた場合に限り反映する。既定の ~/.claude に限定し、管理記録と登録が一致しない場合は設定を書き換えない。Home Manager は `programs.claude-code.enable` を前提に `claudePreToolUse` で実行前フック、`claudeModelDisplay` で SessionStart ・ PostModelSwitch ・ SessionEnd のフックを追加する。mutableSettings は false、disableAllHooks は未指定または false が前提。宣言を削除しても設定が残る構成とフック無効化を拒否する。[Issue #59](https://github.com/T4ko0522/keyveil/issues/59)。
 
 Rust の判別 1 件、一時ディレクトリの設定試験 3 件、環境変数を引き継がない独立プロセス試験 2 件が成功。プロセス試験では終了コードによる拒否と通常判断への復帰、宣言的な設定のシンボリックリンクを CLI が変更しないことを確認した。Home Manager は 2 件の実モジュール評価で、既存フックの保持、オプトインの有効・無効、生成先、前提違反の拒否を確認。前提違反の試験は修正前に失敗し、修正後に成功した。レビュー後、拒否の検出に加えて失敗した assertion のメッセージも照合し、各ケースで対象の前提違反だけが失敗することを再確認した。
 

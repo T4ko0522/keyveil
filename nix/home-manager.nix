@@ -6,6 +6,22 @@
 }:
 let
   cfg = config.services.keyveil;
+  claudeHooks = cfg.claudePreToolUse || cfg.claudeModelDisplay;
+  claudeOption = if cfg.claudePreToolUse then "claudePreToolUse" else "claudeModelDisplay";
+  commandHook = args: {
+    hooks = [
+      {
+        type = "command";
+        command = "${lib.getExe' cfg.package "keyveil"} ${args}";
+      }
+    ];
+  };
+  preToolUse =
+    client:
+    lib.mkAfter [
+      ((commandHook "pre-tool-use ${client}") // { matcher = "Bash"; })
+    ];
+  opencodePlugins = "${cfg.package}/share/keyveil/integrations/opencode";
   settingsFormat = pkgs.formats.toml { };
   sudoAskpass = lib.getExe' cfg.package "keyveil-sudo-askpass";
   enableSudoAlias = cfg.sudoAskpass && cfg.sudoAlias;
@@ -19,15 +35,18 @@ let
       fi
     ''
   );
-  agent = name: args: {
+  agent = description: service: {
     Unit = {
-      Description = "Keyveil ${name} authentication agent";
+      Description = "Keyveil ${description}";
       PartOf = [ "graphical-session.target" ];
-      After = [ "keyveild.service" ];
+      # Prevent the target's implicit ordering from making it wait for this agent.
+      After = [
+        "graphical-session.target"
+        "keyveild.service"
+      ];
       Requires = [ "keyveild.service" ];
     };
-    Service = {
-      ExecStart = (lib.getExe' cfg.package "keyveil-${name}-agent") + args;
+    Service = service // {
       UMask = "0077";
     };
     Install.WantedBy = [ "graphical-session.target" ];
@@ -50,10 +69,17 @@ in
         Leave empty to manage the file separately.
       '';
     };
-    gitSigning = lib.mkEnableOption "Keyveil for Git signing";
+    gitSigning = {
+      openpgp = lib.mkEnableOption "Keyveil for OpenPGP Git signing";
+      ssh = lib.mkEnableOption "Keyveil for SSH Git signing";
+    };
     pinentry = lib.mkEnableOption "GnuPG clients for Keyveil managed Pinentry";
     sshAskpass = lib.mkEnableOption "managed SSH and ssh-add aliases (requires the system credential broker)";
     claudePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Claude Code";
+    claudeModelDisplay = lib.mkEnableOption "Claude Code session hooks for Keyveil model display";
+    codexPreToolUse = lib.mkEnableOption "Keyveil PreToolUse for Codex";
+    opencodeModelDisplay = lib.mkEnableOption "OpenCode plugin for Keyveil model display";
+    opencodePreToolUse = lib.mkEnableOption "Keyveil PreToolUse for OpenCode";
     installSkill = lib.mkEnableOption "Keyveil Agent Skill";
     gitAskpass = lib.mkEnableOption "managed Git HTTPS for registered repositories (requires the system credential broker)";
     sudoAskpass = lib.mkEnableOption "Keyveil AskPass for sudo -A";
@@ -73,32 +99,35 @@ in
     warnings = lib.optional cfg.pinentry "Keyveil Pinentry requires the system credential broker. Use keyveil-gpg for signing and decryption. The desktop gpg-agent is unchanged.";
     assertions = [
       {
-        assertion = !cfg.claudePreToolUse || config.programs.claude-code.enable;
-        message = "services.keyveil.claudePreToolUse requires programs.claude-code.enable.";
+        assertion = !claudeHooks || config.programs.claude-code.enable;
+        message = "services.keyveil.${claudeOption} requires programs.claude-code.enable.";
       }
       {
-        assertion = !cfg.claudePreToolUse || !config.programs.claude-code.mutableSettings;
-        message = "services.keyveil.claudePreToolUse requires immutable Claude Code settings so disabling it removes the hook.";
+        assertion = !claudeHooks || !config.programs.claude-code.mutableSettings;
+        message = "services.keyveil.${claudeOption} requires immutable Claude Code settings so disabling it removes the hook.";
       }
       {
-        assertion =
-          !cfg.claudePreToolUse || !(config.programs.claude-code.settings.disableAllHooks or false);
-        message = "services.keyveil.claudePreToolUse requires Claude Code hooks to remain enabled.";
+        assertion = !claudeHooks || !(config.programs.claude-code.settings.disableAllHooks or false);
+        message = "services.keyveil.${claudeOption} requires Claude Code hooks to remain enabled.";
+      }
+      {
+        assertion = !cfg.codexPreToolUse || config.programs.codex.enable;
+        message = "services.keyveil.codexPreToolUse requires programs.codex.enable.";
       }
     ];
-    programs.claude-code.settings.hooks.PreToolUse = lib.mkIf cfg.claudePreToolUse (
-      lib.mkAfter [
-        {
-          matcher = "Bash";
-          hooks = [
-            {
-              type = "command";
-              command = "${lib.getExe' cfg.package "keyveil"} pre-tool-use claude";
-            }
-          ];
-        }
-      ]
+    programs.claude-code.settings.hooks = {
+      PreToolUse = lib.mkIf cfg.claudePreToolUse (preToolUse "claude");
+    }
+    // lib.genAttrs [ "SessionStart" "PostModelSwitch" "SessionEnd" ] (
+      _: lib.mkIf cfg.claudeModelDisplay (lib.mkAfter [ (commandHook "claude-hook") ])
     );
+    programs.codex.hooks = lib.mkIf cfg.codexPreToolUse { PreToolUse = preToolUse "codex"; };
+    xdg.configFile."opencode/plugins/keyveil.js" = lib.mkIf cfg.opencodeModelDisplay {
+      source = "${opencodePlugins}/keyveil.js";
+    };
+    xdg.configFile."opencode/plugins/keyveil-pre-tool-use.js" = lib.mkIf cfg.opencodePreToolUse {
+      source = "${opencodePlugins}/keyveil-pre-tool-use.js";
+    };
     home.packages = [ cfg.package ];
     home.sessionPath = [ "${config.xdg.dataHome}/keyveil/current/bin" ];
     home.activation.keyveilPlugins = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
@@ -108,41 +137,39 @@ in
       fi
     '';
     systemd.user.services = {
-      keyveil-keyring = lib.mkIf cfg.gnomeKeyring {
-        Unit = {
-          Description = "Keyveil GNOME Keyring system prompter";
-          PartOf = [ "graphical-session.target" ];
-          After = [ "keyveild.service" ];
-          Requires = [ "keyveild.service" ];
-        };
-        Service = {
+      keyveil-keyring = lib.mkIf cfg.gnomeKeyring (
+        agent "GNOME Keyring system prompter" {
           Type = "dbus";
           BusName = "org.gnome.keyring.SystemPrompter";
           ExecStart = lib.getExe' cfg.package "keyveil-keyring";
-          UMask = "0077";
-        };
-        Install.WantedBy = [ "graphical-session.target" ];
-      };
-      keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (agent "polkit" "");
+        }
+      );
+      keyveil-polkit-agent = lib.mkIf cfg.polkitAgent (
+        agent "polkit authentication agent" {
+          ExecStart = lib.getExe' cfg.package "keyveil-polkit-agent";
+        }
+      );
       keyveil-systemd-agent-system = lib.mkIf cfg.systemdPasswordAgentSystemWide (
-        agent "systemd" " --system"
+        agent "systemd authentication agent" {
+          ExecStart = "${lib.getExe' cfg.package "keyveil-systemd-agent"} --system";
+        }
       );
     };
-    programs.git = lib.mkIf (cfg.gitSigning || cfg.gitAskpass) {
+    programs.git = lib.mkIf (cfg.gitSigning.openpgp || cfg.gitSigning.ssh || cfg.gitAskpass) {
       enable = true;
       includes = lib.mkAfter (
         lib.optional cfg.gitAskpass {
           contents.url."keyveil::https://".insteadOf = "https://";
         }
-        ++ lib.optional cfg.gitSigning {
-          contents.gpg = {
-            openpgp.program = lib.getExe' cfg.package "keyveil-gpg";
-            ssh.program = lib.getExe' cfg.package "keyveil-ssh-keygen";
-          };
+        ++ lib.optional cfg.gitSigning.openpgp {
+          contents.gpg.openpgp.program = lib.getExe' cfg.package "keyveil-gpg";
+        }
+        ++ lib.optional cfg.gitSigning.ssh {
+          contents.gpg.ssh.program = lib.getExe' cfg.package "keyveil-ssh-keygen";
         }
       );
     };
-    programs.gpg.enable = lib.mkIf (cfg.gitSigning || cfg.pinentry) true;
+    programs.gpg.enable = lib.mkIf (cfg.gitSigning.openpgp || cfg.pinentry) true;
     programs.bash.initExtra = sudoAliasInit;
     programs.zsh.initContent = sudoAliasInit;
     programs.fish.interactiveShellInit = lib.mkIf enableSudoAlias (

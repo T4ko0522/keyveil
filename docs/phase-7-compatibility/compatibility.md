@@ -78,6 +78,26 @@ Nix の `.#default` と `.#linux` でも同じ拒否・復元試験に成功し�
 | Hyprland | [KWin 上の仮想セッション](../poc/p15-compatibility/summary.md)で出力切替、全画面、入力、SSH AskPass の再クリックを検証。実機未確認 |
 | logind | [隔離 D-Bus での失効・拒否](../poc/p12-session-lock/implementation.md#logind-の直接照会)を確認 |
 
+### NixOS と Home Manager の設定
+
+[Home Manager の生成設定](../../crates/distribution/tests/home_manager.rs)を Git で読み、OpenPGP のみ、SSH のみ、両方、どちらも使わない場合に、未選択の署名コマンドと署名形式・鍵・自動署名設定が変わらないことを確認した。Polkit、GNOME Keyring、systemd のエージェントは単独・同時の 4 構成で `systemd-analyze --user verify` を実行し、修正前に発生した起動順の循環が解消した。
+
+[公開鍵の登録](../../crates/distribution/tests/nixos_module.rs)は一時鍵で再実行、更新、既存鍵の保持、秘密鍵の拒否を確認した。NixOS の隔離 VM で公開鍵を更新して構成を切り替えると、次のエージェント起動時に同じ鍵へ新しいユーザー ID が追加された。公開鍵の指定と [PC/SC](../poc/p19-managed-agent/implementation.md#pcsc-の接続制限) を外すと、中継ソケットと追加の Polkit ルールは消え、登録済みの鍵は残った。
+
+### Nix のプラグイン同梱と依存
+
+x86_64-linux で [同梱構成](../../plugin/README.md#nix-で同梱するプラグインを選ぶ)だけを変えて NixOS 版をビルドし、`nix path-info --closure-size` で実行時依存を含むサイズを測定した。
+
+| 同梱 | ストアパス数 | 合計 | 標準版からの削減 |
+| --- | ---: | ---: | ---: |
+| 標準の 4 種 | 159 | 1,829 MiB | — |
+| age、nh | 155 | 1,700 MiB | 7.0% |
+| なし | 114 | 1,360 MiB | 25.6% |
+
+age と nh に絞ると OpenSC と yubico-piv-tool が外れた。OpenSSH は本体の署名にも使うため残る。各構成で有効化・再適用・解除を確認した。未同梱の項目を有効にすると `keyveil plugins apply` は対象名を返して失敗し、既存のリンクは残った。
+
+NixOS 版の 16 通りと一般 Linux 版の 8 通りを x86_64-linux と aarch64-linux で評価した。全 48 構成で選択したプラグインの依存を確認し、指定順を逆にしても同じビルド定義になった。同梱内容が異なる場合は本体のビルド結果も別になる。CI の配布対象は増やさず、[回帰試験](../../crates/distribution/tests/distribution.rs)では代表的な組み合わせを評価する。
+
 ### 認可移行の再検証
 
 KVM を使える x86_64 Linux で次の試験を実行する。ホストのサービスとネットワークは共有しない。AppImage の通常起動も調べる場合は、`KEYVEIL_TEST_IMAGE` に検証済みの AppImage の絶対パスを指定する。

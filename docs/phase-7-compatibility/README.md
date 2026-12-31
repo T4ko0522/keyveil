@@ -1,5 +1,7 @@
 # Phase 7　対応環境の拡張
 
+NixOS の [PC/SC #119](https://github.com/T4ko0522/keyveil/issues/119)・[公開鍵登録 #120](https://github.com/T4ko0522/keyveil/issues/120) と Home Manager の [Git 署名 #121](https://github.com/T4ko0522/keyveil/issues/121)・[起動順 #122](https://github.com/T4ko0522/keyveil/issues/122) に対応。[生成設定と構成切り替え](compatibility.md#nixos-と-home-manager-の設定)に加え、[仮想カードでの Git 署名](../poc/p19-managed-agent/implementation.md#pcsc-の接続制限)を確認した。実機の YubiKey は未検証。[同梱プラグイン #124](https://github.com/T4ko0522/keyveil/issues/124) は [3 構成の依存とサイズ](compatibility.md#nix-のプラグイン同梱と依存)を比較した。
+
 `v1.0.0` の配布に向け、本体 13 クレートと PoC が参照する本体 6 クレートの版を `cargo metadata --locked` で確認した。Nix の `default` と `linux` も `1.0.0` と評価された。
 
 [製品仕様](../../spec.md)・導入手順・検証記録を現行実装と照合し、認可移行前の実測と AppImage のリリース別の制約を明記した。見出しの参照切れ 4 件を修正し、Markdown 101 件の内部リンク、関連する Rust 試験、NixOS と Home Manager の設定評価、AppImage の設定例 2 通りの配置計画を確認した。

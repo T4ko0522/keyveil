@@ -1,6 +1,7 @@
 {
   lib,
   pkgs,
+  utils,
   package,
   user,
   uid,
@@ -34,6 +35,10 @@ let
     no-allow-loopback-pinentry
     no-allow-external-cache
   '';
+  scdaemon = pkgs.writeText "keyveil-scdaemon.conf" "disable-ccid\n";
+  usePcsc = openpgp.enable && openpgp.pcsc.enable;
+  pcscSocket = "/run/pcscd/pcscd.comm";
+  pcscProxySocket = "/run/keyveil-gpg-pcsc.sock";
   sandbox = {
     LimitCORE = 0;
     UMask = "0077";
@@ -118,6 +123,7 @@ lib.mkMerge [
           && user != ""
           && user != "root"
           && !(builtins.elem user roles)
+          && (!usePcsc || user != "keyveil-gpg-pcsc")
           && user != "keyveil-sudo";
         message = "services.keyveil.credentialBroker requires a distinct non-root desktop user with a static UID.";
       }
@@ -175,9 +181,63 @@ lib.mkMerge [
       after = [ "keyveil-gpg-agent.socket" ];
       serviceConfig = owner "keyveil-gpg" // {
         ExecStart = "${pkgs.gnupg}/bin/gpg-agent --homedir ${home} --options ${settings} --supervised";
+        ExecStartPost = lib.mkIf (openpgp.publicKeys != [ ]) [
+          "${pkgs.gnupg}/bin/gpg --no-options --batch --no-tty --quiet --no-autostart --homedir ${home} --import-options only-pubkeys --import ${utils.escapeSystemdExecArgs openpgp.publicKeys}"
+        ];
         RestrictAddressFamilies = "AF_UNIX AF_NETLINK";
       };
     };
+  })
+  (lib.mkIf usePcsc {
+    # pcscd's process-based Polkit checks don't provide a systemd unit.
+    # Give only the agent unit access to the proxy, never the shared GPG UID.
+    users.groups.keyveil-gpg-pcsc = { };
+    users.users.keyveil-gpg-pcsc = {
+      isSystemUser = true;
+      group = "keyveil-gpg-pcsc";
+    };
+    systemd.sockets.keyveil-gpg-pcsc = {
+      partOf = [ "keyveil-gpg-agent.service" ];
+      listenStreams = [ pcscProxySocket ];
+      socketConfig = {
+        SocketGroup = "keyveil-gpg-pcsc";
+        SocketMode = "0660";
+        RemoveOnStop = true;
+      };
+    };
+    systemd.services.keyveil-gpg-pcsc = {
+      partOf = [ "keyveil-gpg-agent.service" ];
+      requires = [ "pcscd.socket" ];
+      after = [ "pcscd.socket" ];
+      serviceConfig = sandbox // {
+        User = "keyveil-gpg-pcsc";
+        PrivateDevices = true;
+        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${pcscSocket}";
+      };
+    };
+    systemd.services.keyveil-gpg-agent = rec {
+      requires = [
+        "pcscd.socket"
+        "keyveil-gpg-pcsc.socket"
+      ];
+      after = requires;
+      serviceConfig = {
+        SupplementaryGroups = [ "keyveil-gpg-pcsc" ];
+        BindReadOnlyPaths = [
+          "${scdaemon}:${home}/scdaemon.conf"
+          "${pcscProxySocket}:${pcscSocket}"
+        ];
+      };
+    };
+    security.polkit.extraConfig = ''
+      polkit.addRule(function(action, subject) {
+        if (subject.user === "keyveil-gpg-pcsc" &&
+            (action.id === "org.debian.pcsc-lite.access_pcsc" ||
+             action.id === "org.debian.pcsc-lite.access_card")) {
+          return polkit.Result.YES;
+        }
+      });
+    '';
   })
   (lib.mkIf git.enable (broker "keyveil-git" "git" [ ]))
   (lib.mkIf git.enable {

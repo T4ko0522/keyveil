@@ -22,6 +22,262 @@ fn assert_configuration(expression: &str) {
 }
 
 #[test]
+#[ignore = "evaluates PC/SC access for the dedicated GPG agent without activating it"]
+fn openpgp_pcsc_is_opt_in_and_limited_to_the_agent() {
+    assert_configuration(
+        r#"
+let
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ inherit (project.inputs.nixpkgs) lib;
+ evaluate = { enable ? true, pcsc ? true, pcscd ? true, polkit ? true }: (lib.nixosSystem {
+   system = builtins.currentSystem;
+   modules = [ project.nixosModules.default {
+     system.stateVersion = "26.05";
+     services.pcscd.enable = pcscd;
+     security.polkit.enable = polkit;
+     users.users.fixture = { isNormalUser = true; uid = 1100; };
+     services.keyveil = {
+       enable = true;
+       credentialBroker = {
+         user = "fixture";
+         compositorUnit = "fixture.service";
+         waylandSocket = "/run/fixture";
+         openpgp = { inherit enable; } // lib.optionalAttrs pcsc { pcsc.enable = true; };
+       };
+     };
+   } ];
+ }).config;
+ enabled = evaluate {};
+ disabled = evaluate { pcsc = false; };
+ other = evaluate { enable = false; };
+ agent = c: c.systemd.services.keyveil-gpg-agent.serviceConfig;
+ broker = enabled.systemd.services."keyveil-gpg@".serviceConfig;
+ socket = enabled.systemd.sockets.keyveil-gpg-pcsc;
+ proxy = enabled.systemd.services.keyveil-gpg-pcsc.serviceConfig;
+ mount = builtins.head (agent enabled).BindReadOnlyPaths;
+ source = builtins.head (lib.splitString ":" mount);
+ rejected = c: builtins.any (a: !a.assertion && lib.hasInfix "openpgp.pcsc" a.message) c.assertions;
+in {
+ config = lib.hasSuffix ":/var/lib/keyveil-gpg/scdaemon.conf" mount
+   && builtins.readFile source == "disable-ccid\n"
+   && !(broker ? BindReadOnlyPaths)
+   && !(enabled.environment.etc ? "gnupg/scdaemon.conf");
+ privateSocket = socket.listenStreams == [ "/run/keyveil-gpg-pcsc.sock" ]
+   && socket.socketConfig.SocketMode == "0660"
+   && socket.socketConfig.SocketGroup == "keyveil-gpg-pcsc"
+   && enabled.users.groups.keyveil-gpg-pcsc.members == []
+   && (agent enabled).SupplementaryGroups == [ "keyveil-gpg-pcsc" ]
+   && !(builtins.elem "keyveil-gpg-pcsc" (broker.SupplementaryGroups or []))
+   && builtins.elem "/run/keyveil-gpg-pcsc.sock:/run/pcscd/pcscd.comm" (agent enabled).BindReadOnlyPaths
+   && builtins.all (unit: builtins.elem unit enabled.systemd.services.keyveil-gpg-agent.requires
+                        && builtins.elem unit enabled.systemd.services.keyveil-gpg-agent.after)
+        [ "pcscd.socket" "keyveil-gpg-pcsc.socket" ];
+ scopedRule = (agent enabled).User == "keyveil-gpg" && (agent enabled).NoNewPrivileges
+   && proxy.User == "keyveil-gpg-pcsc" && proxy.NoNewPrivileges
+   && proxy.CapabilityBoundingSet == "" && proxy.PrivateDevices
+   && lib.hasSuffix "systemd-socket-proxyd /run/pcscd/pcscd.comm" proxy.ExecStart
+   && !(lib.hasInfix ''subject.user === "keyveil-gpg"'' enabled.security.polkit.extraConfig)
+   && builtins.all (field: lib.hasInfix field enabled.security.polkit.extraConfig) [
+     ''subject.user === "keyveil-gpg-pcsc"''
+     ''action.id === "org.debian.pcsc-lite.access_pcsc"''
+     ''action.id === "org.debian.pcsc-lite.access_card"''
+   ];
+ optIn = !(agent disabled ? BindReadOnlyPaths)
+   && !(disabled.systemd.sockets ? keyveil-gpg-pcsc)
+   && !(disabled.systemd.services ? keyveil-gpg-pcsc)
+   && !(disabled.users.users ? keyveil-gpg-pcsc)
+   && !(lib.hasInfix "keyveil-gpg" disabled.security.polkit.extraConfig)
+   && !(lib.hasInfix "keyveil-gpg" other.security.polkit.extraConfig)
+   && !(other.systemd.services ? keyveil-gpg-agent);
+ prerequisites = !rejected enabled && !rejected disabled
+   && rejected (evaluate { pcscd = false; })
+   && rejected (evaluate { polkit = false; });
+}
+"#,
+    );
+}
+
+#[test]
+#[ignore = "runs the NixOS public-key import in temporary GnuPG homes"]
+fn openpgp_import_merges_only_declared_public_keys_before_signing() {
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+    let output = evaluate(
+        r#"
+let
+ project = builtins.getFlake ("git+file://" + toString ./.);
+ evaluate = openpgp: (project.inputs.nixpkgs.lib.nixosSystem {
+   system = builtins.currentSystem;
+   modules = [ project.nixosModules.default {
+     system.stateVersion = "26.05";
+     users.users.fixture = { isNormalUser = true; uid = 1100; };
+     services.keyveil = {
+       enable = true;
+       credentialBroker = {
+         user = "fixture";
+         compositorUnit = "fixture.service";
+         waylandSocket = "/run/fixture";
+         openpgp = { enable = true; } // openpgp;
+       };
+     };
+   } ];
+ }).config.systemd.services;
+ key = contents: builtins.toFile "fixture.asc" contents;
+ fixture = key "first";
+ services = evaluate { publicKeys = [ fixture ]; };
+ command = file: (evaluate { publicKeys = [ file ]; }).keyveil-gpg-agent.serviceConfig.ExecStartPost;
+ rejected = file: !(builtins.tryEval (builtins.deepSeq (command file) true)).success;
+ # Exercise path coercion and systemd quoting without importing the sample files.
+ paths = evaluate { publicKeys = [ ./Cargo.toml "${project}/keys/with space-%u-$USER" ]; };
+ broker = services."keyveil-gpg@";
+ agent = services.keyveil-gpg-agent.serviceConfig;
+in {
+ command = agent.ExecStartPost;
+ inherit fixture;
+ changed = agent.ExecStartPost != command (key "updated");
+ mutablePath = rejected "/etc/keyveil/public.asc";
+ untrackedPath = rejected (builtins.unsafeDiscardStringContext fixture);
+ paths = project.inputs.nixpkgs.lib.hasSuffix ''"${./Cargo.toml}" "${project}/keys/with space-%%u-$$USER"''
+   (builtins.head paths.keyveil-gpg-agent.serviceConfig.ExecStartPost);
+ user = agent.User;
+ required = builtins.elem "keyveil-gpg-agent.service" broker.requires
+   && builtins.elem "keyveil-gpg-agent.service" broker.after;
+ default = (evaluate {}).keyveil-gpg-agent.serviceConfig.ExecStartPost or [];
+}
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["default"], serde_json::json!([]));
+    assert_eq!(result["user"], "keyveil-gpg");
+    assert_eq!(result["required"], true);
+    assert_eq!(result["paths"], true);
+    assert_eq!(result["changed"], true);
+    assert_eq!(result["mutablePath"], true);
+    assert_eq!(result["untrackedPath"], true);
+    let mut command = result["command"][0]
+        .as_str()
+        .unwrap()
+        .split_ascii_whitespace();
+    let gpg = Path::new(command.next().unwrap());
+    let args: Vec<_> = command.map(|s| s.trim_matches('"')).collect();
+    assert!(
+        args.windows(2)
+            .any(|a| a == ["--homedir", "/var/lib/keyveil-gpg"])
+    );
+    let store_key = result["fixture"].as_str().unwrap();
+    assert_eq!(args.last(), Some(&store_key));
+
+    let seed = tempfile::tempdir().unwrap();
+    let broker = tempfile::tempdir().unwrap();
+    for dir in [&seed, &broker] {
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(dir.path().join("gpg-agent.conf"), "disable-scdaemon\n").unwrap();
+    }
+    let run = |home: &Path, args: &[&str]| {
+        let out = Command::new(gpg)
+            .env_clear()
+            .env("HOME", home)
+            .arg("--homedir")
+            .arg(home)
+            .args([
+                "--batch",
+                "--no-options",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    let fixture = seed.path().join("fixture.asc");
+    let import = || {
+        Command::new(gpg)
+            .env_clear()
+            .env("HOME", broker.path())
+            .args(args.iter().map(|arg| match *arg {
+                "/var/lib/keyveil-gpg" => broker.path(),
+                path if path == store_key => fixture.as_path(),
+                arg => Path::new(arg),
+            }))
+            .output()
+            .unwrap()
+            .status
+    };
+    let list = |flag| run(broker.path(), &["--with-colons", flag]);
+    for (dir, name) in [(&broker, "existing"), (&seed, "declared"), (&seed, "other")] {
+        run(
+            dir.path(),
+            &["--quick-generate-key", name, "ed25519", "sign", "0"],
+        );
+    }
+    let export = || run(seed.path(), &["--armor", "--export", "declared"]);
+    fs::write(&fixture, export()).unwrap();
+    assert!(import().success());
+    assert!(import().success());
+    let keys = String::from_utf8(list("--list-keys")).unwrap();
+    assert_eq!(keys.matches("pub:").count(), 2);
+    assert!(keys.contains("existing") && keys.contains("declared"));
+    let record = String::from_utf8(run(
+        seed.path(),
+        &["--with-colons", "--list-keys", "declared"],
+    ))
+    .unwrap();
+    let fingerprint = record
+        .lines()
+        .find(|l| l.starts_with("fpr:"))
+        .unwrap()
+        .split(':')
+        .nth(9)
+        .unwrap();
+    run(seed.path(), &["--quick-add-uid", fingerprint, "updated"]);
+    fs::write(&fixture, export()).unwrap();
+    assert!(import().success());
+    assert!(
+        String::from_utf8(list("--list-keys"))
+            .unwrap()
+            .contains("updated")
+    );
+    fs::write(
+        &fixture,
+        run(seed.path(), &["--export-secret-keys", "other"]),
+    )
+    .unwrap();
+    assert!(!import().success());
+    assert!(
+        !String::from_utf8(list("--list-keys"))
+            .unwrap()
+            .contains("other")
+    );
+    let secrets = String::from_utf8(list("--list-secret-keys")).unwrap();
+    assert_eq!(secrets.matches("sec:").count(), 1);
+    assert!(secrets.contains("existing"));
+    for dir in [&seed, &broker] {
+        assert!(
+            Command::new(gpg.with_file_name("gpgconf"))
+                .arg("--homedir")
+                .arg(dir.path())
+                .args(["--kill", "gpg-agent"])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}
+
+#[test]
 #[ignore = "evaluates an incomplete display configuration without activating it"]
 fn missing_user_compositor_explains_which_option_to_set_when_forcing_the_broker() {
     let output = evaluate(

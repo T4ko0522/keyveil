@@ -2,7 +2,7 @@ use std::process::Command;
 
 #[test]
 #[ignore = "builds two minimal HM generations, then activates only inside bubblewrap"]
-fn claude_pre_tool_use_activation_preserves_existing_hooks_on_removal() {
+fn agent_hooks_survive_reapplication_and_preserve_user_entries_on_removal() {
     use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
     fn success(command: &mut Command) -> Vec<u8> {
         let out = command.output().unwrap();
@@ -50,7 +50,7 @@ fn claude_pre_tool_use_activation_preserves_existing_hooks_on_removal() {
         let generations = fs::read_to_string("/etc/generations").unwrap();
         let generations: Vec<_> = generations.lines().collect();
         assert_eq!(generations.len(), 2);
-        for (index, generation) in generations.iter().enumerate() {
+        for (index, generation) in [0, 0, 1].into_iter().map(|i| (i, generations[i])) {
             success(&mut Command::new(format!("{generation}/activate")));
             let settings: serde_json::Value =
                 serde_json::from_slice(&fs::read("/home/fixture/.claude/settings.json").unwrap())
@@ -60,6 +60,42 @@ fn claude_pre_tool_use_activation_preserves_existing_hooks_on_removal() {
             assert_eq!(hooks.len(), 2);
             assert_eq!(hooks.contains(&serde_json::json!({"matcher":"Write","hooks":[{"type":"command","command":"user-declared-hook"}]})), index == 1);
             assert_eq!(has_keyveil_hook(&settings), index == 0);
+            for event in ["SessionStart", "PostModelSwitch", "SessionEnd"] {
+                let groups = settings["hooks"][event].as_array().unwrap();
+                assert_eq!(groups.len(), 2 - index);
+                assert_eq!(groups[0]["hooks"][0]["command"], "user-command");
+                if index == 0 {
+                    assert!(
+                        groups[1]["hooks"][0]["command"]
+                            .as_str()
+                            .unwrap()
+                            .ends_with("/bin/keyveil claude-hook")
+                    );
+                }
+            }
+            let codex: serde_json::Value =
+                serde_json::from_slice(&fs::read("/home/fixture/.codex/hooks.json").unwrap())
+                    .unwrap();
+            let groups = codex["hooks"]["PreToolUse"].as_array().unwrap();
+            assert_eq!(groups.len(), 2 - index);
+            assert_eq!(groups[0]["hooks"][0]["command"], "user-command");
+            if index == 0 {
+                assert_eq!(groups[1]["matcher"], "Bash");
+                assert!(
+                    groups[1]["hooks"][0]["command"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with("/bin/keyveil pre-tool-use codex")
+                );
+            }
+            let plugins = Path::new("/home/fixture/.config/opencode/plugins");
+            assert_eq!(
+                fs::read_to_string(plugins.join("other.js")).unwrap(),
+                "user"
+            );
+            for file in ["keyveil.js", "keyveil-pre-tool-use.js"] {
+                assert_eq!(plugins.join(file).is_symlink(), index == 0);
+            }
         }
         println!("\nKEYVEIL_HM_ACTIVATION_COMPLETE");
         return;
@@ -88,6 +124,7 @@ fn claude_pre_tool_use_activation_preserves_existing_hooks_on_removal() {
 let
   p = builtins.getFlake ("git+file://" + toString ./.);
   pkgs = p.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  userHook = [ { hooks = [ { type = "command"; command = "user-command"; } ]; } ];
   make = enabled: (p.inputs.home-manager.lib.homeManagerConfiguration {
     inherit pkgs;
     modules = [ p.homeManagerModules.default {
@@ -97,10 +134,30 @@ let
       services.keyveil = {
         enable = true;
         claudePreToolUse = enabled;
-        package = pkgs.writeTextDir "lib/systemd/user/keyveild.service" "[Unit]\nDescription=fixture only\n";
+        claudeModelDisplay = enabled;
+        codexPreToolUse = enabled;
+        opencodeModelDisplay = enabled;
+        opencodePreToolUse = enabled;
+        package = pkgs.linkFarm "fixture" (map (name: {
+          inherit name;
+          path = pkgs.writeText "fixture-file" "[Unit]\nDescription=fixture only\n";
+        }) [
+          "lib/systemd/user/keyveild.service"
+          "share/keyveil/integrations/opencode/keyveil.js"
+          "share/keyveil/integrations/opencode/keyveil-pre-tool-use.js"
+        ]);
+      };
+      xdg.configFile."opencode/plugins/other.js".text = "user";
+      programs.codex = {
+        enable = true;
+        package = null;
+        hooks.PreToolUse = userHook;
       };
       programs.claude-code = {
         enable = true;
+        settings.hooks.SessionStart = userHook;
+        settings.hooks.PostModelSwitch = userHook;
+        settings.hooks.SessionEnd = userHook;
         package = null;
         settings.hooks.PreToolUse = [ { matcher = "Read"; hooks = []; } ]
           ++ pkgs.lib.optionals (!enabled) [ {
@@ -244,7 +301,7 @@ in [ (make true) (make false) ]
             "--",
             "/hm-test",
             "--exact",
-            "claude_pre_tool_use_activation_preserves_existing_hooks_on_removal",
+            "agent_hooks_survive_reapplication_and_preserve_user_entries_on_removal",
             "--ignored",
             "--nocapture",
         ]);
@@ -434,7 +491,7 @@ let
   home.homeDirectory = "/tmp/keyveil-eval";
   home.stateVersion = "26.05";
   xdg.enable = true;
-  services.keyveil = { inherit enable installSkill; gitSigning = true; pinentry = true; sshAskpass = true; };
+  services.keyveil = { inherit enable installSkill; gitSigning.openpgp = true; pinentry = true; sshAskpass = true; };
  } ]; }).config;
  in {
  packagePresent = builtins.elem keyveil c.home.packages;
@@ -739,7 +796,11 @@ let
   home.username = "keyveil-eval";
   home.homeDirectory = "/tmp/keyveil-eval";
   home.stateVersion = "26.05";
-  services.keyveil = { enable = true; inherit gitSigning pinentry sshAskpass; };
+  services.keyveil = {
+    enable = true;
+    inherit pinentry sshAskpass;
+    gitSigning = { openpgp = gitSigning; ssh = gitSigning; };
+  };
   programs.git.enable = true;
   programs.git.settings.gpg.program = "/existing/gpg";
   programs.git.settings.gpg.format = "ssh";
@@ -817,28 +878,167 @@ in {
 }
 
 #[test]
-#[ignore = "evaluates agent services without activating them"]
+#[ignore = "reads generated Home Manager Git configurations without activating them"]
+fn git_signing_only_overrides_the_selected_programs() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let expression = r#"
+let
+  project = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  package = pkgs.emptyDirectory;
+  evaluate = openpgp: ssh: let
+    c = (project.inputs.home-manager.lib.homeManagerConfiguration {
+      inherit pkgs;
+      modules = [ project.homeManagerModules.default {
+        home = { username = "fixture"; homeDirectory = "/home/fixture"; stateVersion = "26.05"; };
+        services.keyveil = { enable = true; inherit package; gitSigning = { inherit openpgp ssh; }; };
+        programs.git.enable = true;
+        programs.git.settings = {
+          gpg.openpgp.program = "/existing/gpg";
+          gpg.ssh.program = "/existing/ssh-keygen";
+          gpg.format = "ssh";
+          user.signingKey = "fixture-key";
+          commit.gpgSign = true;
+          tag.gpgSign = false;
+        };
+      } ];
+    }).config;
+    file = c.xdg.configFile."git/config".source;
+  in {
+    inherit openpgp ssh;
+    gpg = c.programs.gpg.enable;
+    config = builtins.seq (builtins.readFile file) (toString file);
+  };
+in {
+  package = toString package;
+  cases = [ (evaluate false false) (evaluate true false) (evaluate false true) (evaluate true true) ];
+}
+"#;
+    let output = Command::new("nix")
+        .current_dir(repo)
+        .args(["eval", "--json", "--impure", "--expr", expression])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let package = result["package"].as_str().unwrap();
+    for case in result["cases"].as_array().unwrap() {
+        let get = |key: &str| {
+            let output = Command::new("git")
+                .args([
+                    "config",
+                    "--includes",
+                    "--file",
+                    case["config"].as_str().unwrap(),
+                    "--get",
+                    key,
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{key}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        assert_eq!(case["gpg"], case["openpgp"]);
+        for (kind, program) in [("openpgp", "gpg"), ("ssh", "ssh-keygen")] {
+            let expected = if case[kind] == true {
+                format!("{package}/bin/keyveil-{program}")
+            } else {
+                format!("/existing/{program}")
+            };
+            assert_eq!(get(&format!("gpg.{kind}.program")), expected);
+        }
+        assert_eq!(get("gpg.format"), "ssh");
+        assert_eq!(get("user.signingKey"), "fixture-key");
+        assert_eq!(get("commit.gpgSign"), "true");
+        assert_eq!(get("tag.gpgSign"), "false");
+    }
+}
+
+fn verify_agent_order(agents: &serde_json::Value, systemd: &str) {
+    use std::{fs, os::unix::fs::symlink};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let wants = root.join("graphical-session.target.wants");
+    fs::create_dir(&wants).unwrap();
+    // Without the bus socket systemd drops the Type=dbus keyring job.
+    fs::write(root.join("dbus.socket"), "[Socket]\nListenStream=%t/bus\n").unwrap();
+    fs::write(root.join("dbus.service"), "[Service]\nExecStart=true\n").unwrap();
+    let install = |name: &str, unit: &str| {
+        let file = format!("{name}.service");
+        fs::write(root.join(&file), unit).unwrap();
+        symlink(root.join(&file), wants.join(file)).unwrap();
+    };
+    install(
+        "keyveild",
+        include_str!("../../../systemd/keyveild.service"),
+    );
+    for (name, unit) in agents.as_object().unwrap() {
+        install(name, unit.as_str().unwrap());
+    }
+    let output = Command::new(format!("{systemd}/bin/systemd-analyze"))
+        .env(
+            "SYSTEMD_UNIT_PATH",
+            format!("{}:{systemd}/example/systemd/user", root.display()),
+        )
+        .env("XDG_RUNTIME_DIR", root)
+        .env("LC_ALL", "C")
+        .args([
+            "--user",
+            "--man=no",
+            "--generators=no",
+            "verify",
+            "graphical-session.target",
+        ])
+        .output()
+        .unwrap();
+    // A cycle can be broken by deleting an agent job with a successful exit status.
+    assert!(
+        output.status.success()
+            && !String::from_utf8_lossy(&output.stderr).contains("ordering cycle"),
+        "{output:?}"
+    );
+}
+
+#[test]
+#[ignore = "generates and verifies Home Manager agent units without activating them"]
 fn desktop_agents_are_independently_opted_in() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = Command::new("nix").current_dir(repo).args(["eval", "--json", "--impure", "--expr", r#"
 let
  project = builtins.getFlake ("git+file://" + toString ./.);
  pkgs = project.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+ package = pkgs.emptyDirectory;
  evaluate = options:
  let c = (project.inputs.home-manager.lib.homeManagerConfiguration { inherit pkgs; modules = [ project.homeManagerModules.default {
    home.username = "keyveil-eval";
    home.homeDirectory = "/tmp/keyveil-eval";
    home.stateVersion = "26.05";
-   services.keyveil = { enable = true; } // options;
+   services.keyveil = { enable = true; inherit package; } // options;
  } ]; }).config;
- in builtins.mapAttrs (_: v: { inherit (v.Service) ExecStart; inherit (v.Install) WantedBy; })
+ in builtins.mapAttrs (name: _: let
+   unit = c.xdg.configFile."systemd/user/${name}.service".source;
+   link = c.xdg.configFile."systemd/user/graphical-session.target.wants/${name}.service".source;
+ in assert unit == link; builtins.readFile unit)
    (pkgs.lib.filterAttrs (n: _: pkgs.lib.hasPrefix "keyveil-" n) c.systemd.user.services);
+ all = { polkitAgent = true; gnomeKeyring = true; systemdPasswordAgentSystemWide = true; };
 in {
  default = evaluate {};
- disabled = evaluate { enable = false; polkitAgent = true; systemdPasswordAgentSystemWide = true; };
+ disabled = evaluate (all // { enable = false; });
  polkit = evaluate { polkitAgent = true; };
+ keyring = evaluate { gnomeKeyring = true; };
  systemd = evaluate { systemdPasswordAgentSystemWide = true; };
- package = toString project.packages.${builtins.currentSystem}.default;
+ together = evaluate all;
+ package = toString package;
+ systemdPackage = toString pkgs.systemd;
 }
 "#]).output().unwrap();
     assert!(
@@ -850,19 +1050,33 @@ in {
     for case in ["default", "disabled"] {
         assert_eq!(v[case], serde_json::json!({}));
     }
+    assert_eq!(v["together"].as_object().unwrap().len(), 3);
+    for scenario in ["polkit", "keyring", "systemd", "together"] {
+        verify_agent_order(&v[scenario], v["systemdPackage"].as_str().unwrap());
+    }
     for (kind, name, args) in [
         ("polkit", "keyveil-polkit-agent", ""),
+        ("keyring", "keyveil-keyring", ""),
         ("systemd", "keyveil-systemd-agent-system", " --system"),
     ] {
         let package = v["package"].as_str().unwrap();
         let executable = name.trim_end_matches("-system");
-        assert_eq!(
-            v[kind],
-            serde_json::json!({(name): {
-                "ExecStart": [format!("{package}/bin/{executable}{args}")],
-                "WantedBy": ["graphical-session.target"]
-            }})
-        );
+        assert_eq!(v[kind].as_object().unwrap().len(), 1);
+        assert_eq!(v[kind][name], v["together"][name]);
+        let unit = v[kind][name].as_str().unwrap();
+        for directive in [
+            "After=graphical-session.target",
+            "After=keyveild.service",
+            "Requires=keyveild.service",
+            "PartOf=graphical-session.target",
+            "WantedBy=graphical-session.target",
+            &format!("ExecStart={package}/bin/{executable}{args}"),
+        ] {
+            assert!(
+                unit.lines().any(|line| line == directive),
+                "{name}: {directive}"
+            );
+        }
     }
     let removed = Command::new("nix")
         .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
@@ -1000,5 +1214,58 @@ in {
             "mutable": {"rejected":true,"failures":["services.keyveil.claudePreToolUse requires immutable Claude Code settings so disabling it removes the hook."]},
             "hooksDisabled": {"rejected":true,"failures":["services.keyveil.claudePreToolUse requires Claude Code hooks to remain enabled."]}
         })
+    );
+}
+
+#[test]
+#[ignore = "evaluates independent Home Manager integrations"]
+fn agent_hooks_are_independent_and_leave_codex_settings_alone() {
+    let result = Command::new("nix")
+        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args(["eval", "--json", "--impure", "--expr", r#"
+let
+  p = builtins.getFlake ("git+file://" + toString ./.);
+  pkgs = p.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  evaluate = options: let
+    c = (p.inputs.home-manager.lib.homeManagerConfiguration {
+      inherit pkgs;
+      modules = [ p.homeManagerModules.default {
+        home.username = "test";
+        home.homeDirectory = "/tmp/test";
+        home.stateVersion = "26.05";
+        services.keyveil = { enable = true; } // options;
+        programs.claude-code = { enable = true; package = null; };
+        programs.codex = { enable = true; package = null; };
+      } ];
+    }).config;
+  in {
+    claude = builtins.attrNames (c.programs.claude-code.settings.hooks or {});
+    codex = builtins.attrNames c.programs.codex.hooks;
+    settings = c.programs.codex.settings;
+    plugins = builtins.filter (pkgs.lib.hasPrefix "opencode/plugins/") (builtins.attrNames c.xdg.configFile);
+  };
+in [
+  (evaluate {})
+  (evaluate { claudeModelDisplay = true; opencodeModelDisplay = true; })
+  (evaluate { claudePreToolUse = true; opencodePreToolUse = true; })
+  (evaluate { codexPreToolUse = true; })
+]
+"#])
+        .output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let cases: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let settings = &cases[0]["settings"];
+    assert_eq!(
+        cases,
+        serde_json::json!([
+            {"claude":[], "codex":[], "settings":settings, "plugins":[]},
+            {"claude":["PostModelSwitch","SessionEnd","SessionStart"], "codex":[], "settings":settings, "plugins":["opencode/plugins/keyveil.js"]},
+            {"claude":["PreToolUse"], "codex":[], "settings":settings, "plugins":["opencode/plugins/keyveil-pre-tool-use.js"]},
+            {"claude":[], "codex":["PreToolUse"], "settings":settings, "plugins":[]}
+        ])
     );
 }

@@ -1,15 +1,38 @@
 # Keyveil のプラグイン
 
-AppImage と Nix パッケージは SSH、age、PKCS#11 を同梱する。NixOS 版には nh も含む。すべて既定で無効。使う機能の認可サービスや鍵は先に設定する。
+AppImage と標準の Nix パッケージは SSH、age、PKCS#11 を同梱する。NixOS 版には nh も含む。すべて既定で無効。使う機能の認可サービスや鍵は先に設定する。
 
 - [普段の ssh で接続完了を表示する](ssh/README.md)
 - [age と agenix の YubiKey 認証](age/README.md)
 - [PIV ・ PKCS#11 の PIN 入力とタッチ通知](pkcs11/README.md)
 - [nh のローカルシステム切り替え](nh/README.md)
 
+## Nix で同梱するプラグインを選ぶ
+
+NixOS で age と nh だけを同梱する場合は、Flake の `inputs` と `pkgs` が参照できる場所で、NixOS と Home Manager の両方に次のパッケージを指定する。
+
+```nix
+services.keyveil.package = inputs.keyveil.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
+  bundledPlugins = [ "age" "nh" ];
+};
+```
+
+`bundledPlugins` は `ssh`、`age`、`pkcs11`、`nh` から選ぶ。一般 Linux 用の `.linux` では `nh` を指定できない。空リストなら同梱せず、指定を省くと標準構成になる。SSH 署名など本体も使う OpenSSH は `ssh` を外しても残る。
+
+同梱内容を変えると、標準版がキャッシュにあっても本体のビルドが必要になる場合がある。[依存とサイズの比較](../docs/phase-7-compatibility/compatibility.md#nix-のプラグイン同梱と依存)を参照。
+
+この例で両方を使うユーザーは、Home Manager で次の設定を追加する。パッケージから外すときは該当する `enable` も無効にする。
+
+```nix
+services.keyveil.settings.plugins = {
+  age.enable = true;
+  nh.enable = true;
+};
+```
+
 ## 有効化と解除
 
-`${XDG_CONFIG_HOME:-$HOME/.config}/keyveil/config.toml` に使う機能を指定する。
+`${XDG_CONFIG_HOME:-$HOME/.config}/keyveil/config.toml` に使う機能を指定する。次は標準パッケージで SSH だけを有効にする例。
 
 ```toml
 [plugins]

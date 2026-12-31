@@ -121,20 +121,22 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          plugins = {
+            age = self.packages.${system}.keyveil-plugin-age;
+            pkcs11 = self.packages.${system}.keyveil-plugin-pkcs11;
+          };
           package = pkgs.callPackage ./nix/package.nix {
-            plugins = self.packages.${system};
+            inherit plugins;
             fontPaths = fonts pkgs;
             runtimeLibraryPath = runtimeLibraryPath pkgs;
           };
         in
         {
           default = package.override {
-            programs =
-              hostPrograms pkgs
-              // nixosPrograms
-              // {
-                KEYVEIL_NH_PRESENTER = "${self.packages.${system}.keyveil-plugin-nh}/bin/.keyveil-nh-wrapped";
-              };
+            programs = hostPrograms pkgs // nixosPrograms;
+            plugins = plugins // {
+              nh = self.packages.${system}.keyveil-plugin-nh;
+            };
           };
           linux = package.override { programs = hostPrograms pkgs; };
           appimage = pkgs.callPackage ./nix/appimage.nix { fontPaths = fonts pkgs; };

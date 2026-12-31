@@ -3,6 +3,7 @@
   rustPlatform,
   rustc,
   plugins,
+  bundledPlugins ? null,
   makeWrapper,
   runtimeLibraryPath,
   fontPaths,
@@ -18,6 +19,11 @@
 }:
 let
   notificationIcon = "share/icons/hicolor/128x128/apps/keyveil.png";
+  available = lib.optionals (!preview) ([ "ssh" ] ++ builtins.attrNames plugins);
+  selected = if bundledPlugins == null then available else bundledPlugins;
+  includes = lib.checkListOfEnum "Keyveil bundledPlugins" available selected (
+    name: builtins.elem name selected
+  );
 in
 rustPlatform.buildRustPackage {
   pname = if preview then "keyveil-preview" else "keyveil";
@@ -42,6 +48,9 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [ makeWrapper ];
   env =
     programs
+    // lib.optionalAttrs (includes "nh") {
+      KEYVEIL_NH_PRESENTER = "${plugins.nh}/bin/.keyveil-nh-wrapped";
+    }
     // lib.optionalAttrs (!preview) {
       KEYVEIL_NOTIFICATION_ICON_URI = "file://${placeholder "out"}/${notificationIcon}";
     };
@@ -105,17 +114,20 @@ rustPlatform.buildRustPackage {
       test -x "$out/bin/$program" || { echo "missing $program" >&2; exit 1; }
     done
     bundle="$out/libexec/keyveil/plugins"
-    mkdir -p "$bundle/ssh/bin"
-    KEYVEIL_SSH_PROGRAM=${openssh}/bin/ssh KEYVEIL_SSH_WRAPPER="$out/bin/keyveil-ssh" \
-      ${rustc}/bin/rustc --edition 2024 -C opt-level=2 plugin/ssh/src/main.rs -o "$bundle/ssh/bin/ssh"
-    ln -s ${plugins.keyveil-plugin-age} "$bundle/age"
-    ln -s ${plugins.keyveil-plugin-pkcs11} "$bundle/pkcs11"
-    ${lib.optionalString (programs ? KEYVEIL_NH_PRESENTER) ''
-      ln -s ${plugins.keyveil-plugin-nh} "$bundle/nh"
+    mkdir -p "$bundle"
+    ${lib.optionalString (includes "ssh") ''
+      mkdir -p "$bundle/ssh/bin"
+      KEYVEIL_SSH_PROGRAM=${openssh}/bin/ssh KEYVEIL_SSH_WRAPPER="$out/bin/keyveil-ssh" \
+        ${rustc}/bin/rustc --edition 2024 -C opt-level=2 plugin/ssh/src/main.rs -o "$bundle/ssh/bin/ssh"
     ''}
+    ${lib.concatMapStrings (name: ''
+      ln -s ${plugins.${name}} "$bundle/${name}"
+    '') (builtins.filter includes (builtins.attrNames plugins))}
     install -Dm644 integrations/claude/settings.json "$out/share/keyveil/integrations/claude/settings.json"
     sed -i "s|keyveil claude-hook|$out/bin/keyveil claude-hook|g" "$out/share/keyveil/integrations/claude/settings.json"
     install -Dm644 integrations/opencode/keyveil.js "$out/share/keyveil/integrations/opencode/keyveil.js"
+    substitute integrations/opencode/pre-tool-use.js "$out/share/keyveil/integrations/opencode/keyveil-pre-tool-use.js" \
+      --replace-fail __KEYVEIL_EXECUTABLE__ "$out/bin/keyveil"
     install -Dm644 skills/keyveil-sudo/SKILL.md "$out/share/keyveil/skills/keyveil-sudo/SKILL.md"
     install -Dm644 ${../assets/keyveil.svg} "$out/share/icons/hicolor/scalable/apps/keyveil.svg"
     # Notification servers may lack both the Nix icon search path and an SVG loader.

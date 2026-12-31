@@ -24,7 +24,7 @@ P0 は関連する設計の確定前、P1 は該当機能の実装前、P2 は�
 | P16 | [デスクトップ認証エージェント](p16-desktop-agents/summary.md) | P1 | P10 | systemd ・ Polkit と GCR を隔離検証。製品は systemd のシステム要求と GCR 4 に対応 | [手順](p16-desktop-agents/implementation.md) |
 | P17 | [認可サービスの信頼境界](p17-broker/summary.md) | P0 | P04 ・ P10 ・ P12 | NixOS の隔離 VM で専用 UID の分離、許可の一回性と失効を確認 | [手順](p17-broker/implementation.md) |
 | P18 | [AI Sudo の表示セッション](p18-sudo-display/summary.md) | P0 | P04 ・ P12 ・ P17 | Niri ・ Sway ・ Labwc で本体の AI Sudo、専用 UID の提示、ロックと再ログインによる失効を確認 | [手順](p18-sudo-display/implementation.md) |
-| P19 | [Pinentry の依頼元](p19-managed-agent/summary.md) | P1 | P11 ・ P17 | 専用 UID で署名・復号、キャッシュ、失効、模擬タッチ待機を確認 | [手順](p19-managed-agent/implementation.md) |
+| P19 | [Pinentry の依頼元](p19-managed-agent/summary.md) | P1 | P11 ・ P17 | 署名・復号、キャッシュ、失効、模擬タッチ待機、PC/SC の接続制限と仮想カードでの Git 署名を確認 | [手順](p19-managed-agent/implementation.md) |
 | P20 | [常時監視を使わない表示先の照合](p20-session-controller/summary.md) | P0 | P18 | 状態ファイルを使う方式は不採用。比較試験は終了 | [記録](p20-session-controller/implementation.md) |
 | P21 | [logind 拡張](p21-logind-controller/summary.md) | P0 | P20 | OS の変更を必要とするため撤回 | [記録](p21-logind-controller/implementation.md) |
 | P22 | [ユーザー起動の Wayland 表示先](p22-user-wayland/summary.md) | P0 | P18 | Niri と Sway で追加権限なしの照合・提示・失効を確認。制御権の証明は対象外 | [手順](p22-user-wayland/implementation.md) |
